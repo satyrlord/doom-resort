@@ -47,24 +47,21 @@ type ButtonStyle<T> = (
 type MouseChanges<'w, 's, T> =
     Query<'w, 's, (&'static Interaction, &'static T), Changed<Interaction>>;
 
-// A click takes precedence over a simultaneous keyboard or controller confirmation.
-fn button_action<'a, T: Component, A>(
+// Action variants are in focus order. A click takes precedence over a simultaneous confirmation.
+fn button_action<'a, A: Component + Copy>(
     index: &mut usize,
     confirm: bool,
-    buttons: impl Iterator<Item = &'a T>,
-    changes: &MouseChanges<T>,
-    choice: impl Fn(&T) -> (usize, A),
+    buttons: impl Iterator<Item = &'a A>,
+    changes: &MouseChanges<A>,
+    index_of: impl Fn(A) -> usize,
 ) -> Option<A> {
     let mut confirmed = if confirm {
-        buttons
-            .map(&choice)
-            .find(|(pos, _)| *pos == *index)
-            .map(|(_, action)| action)
+        buttons.copied().find(|action| index_of(*action) == *index)
     } else {
         None
     };
-    for (interaction, button) in changes {
-        let (position, action) = choice(button);
+    for (interaction, &action) in changes {
+        let position = index_of(action);
         match interaction {
             Interaction::Hovered => *index = position,
             Interaction::Pressed => {

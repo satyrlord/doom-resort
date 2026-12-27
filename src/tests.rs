@@ -18,16 +18,21 @@ fn run_app(state: AppState, mode: GameMode) -> App {
     app
 }
 
-#[test]
-fn pause_toggles_preserve_levels_and_source_across_resume() {
-    use ui::menu::{MenuNav, PauseAction};
-
+fn pause_app() -> App {
     let mut app = run_app(AppState::Paused, GameMode::ResortTour);
     app.add_plugins(GameAudioPlugin { silent: true })
         .init_resource::<PlayerInput>()
         .add_event::<StartRunEvent>()
         .add_systems(Startup, spawn_menu_ui)
         .add_systems(Update, handle_pause_and_music_hotkeys);
+    app
+}
+
+#[test]
+fn pause_toggles_preserve_levels_and_source_across_resume() {
+    use ui::menu::{MenuNav, PauseAction};
+
+    let mut app = pause_app();
     app.world_mut()
         .resource_mut::<AudioEngine>()
         .custom_tracks
@@ -138,11 +143,9 @@ fn trench_bounds_follow_new_rows_downhill() {
     app.init_resource::<MountainTerrain>()
         .init_resource::<Assets<Mesh>>()
         .insert_resource(TerrainVisuals {
-            snow_material: default(),
-            chunks: default(),
             trench_entity: Some(trench),
             trench_rows: vec![(0.0, 3000.0, 1.0, true)],
-            last_trench_d: 3000.0,
+            ..default()
         })
         .add_systems(Update, (update_trench_ribbon, calculate_bounds).chain());
     app.update();
@@ -170,13 +173,7 @@ fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
         .init_resource::<MountainTerrain>()
         .init_resource::<CameraRig>()
         .init_resource::<Assets<Mesh>>()
-        .insert_resource(TerrainVisuals {
-            snow_material: default(),
-            chunks: default(),
-            trench_entity: None,
-            trench_rows: vec![],
-            last_trench_d: 3000.0,
-        })
+        .init_resource::<TerrainVisuals>()
         .insert_resource(WorldDirector {
             next_d: 3400.0,
             seg_count: 35,
@@ -213,7 +210,7 @@ fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
 }
 
 /// The complete game schedule without a window, GPU, audio device, or score file.
-fn headless_game(mode: GameMode, fps: f64) -> App {
+fn headless_menu(fps: f64) -> App {
     use bevy::input::gamepad::GamepadRumbleRequest;
     use bevy::time::TimeUpdateStrategy;
 
@@ -237,6 +234,12 @@ fn headless_game(mode: GameMode, fps: f64) -> App {
         .add_systems(OnEnter(AppState::Report), record_score);
     add_gameplay(&mut app);
     app.update();
+    assert_eq!(state(&app), AppState::Menu);
+    app
+}
+
+fn headless_game(mode: GameMode, fps: f64) -> App {
+    let mut app = headless_menu(fps);
     app.world_mut().send_event(StartRunEvent { mode });
     app.update();
     app.update();
@@ -301,14 +304,12 @@ fn a_slam_scores_even_if_pause_lands_on_the_same_frame() {
             score_value: 10,
             base_x: x,
             d,
-            y_offset: 0.0,
             phase: 0.0,
             speed_downhill: 0.0,
             weave_amp: 0.0,
             tumbled: false,
             vel: Vec3::ZERO,
             ang_vel: Vec3::ZERO,
-            tumble_age: 0.0,
         },
     ));
     tap(&mut app, KeyCode::Escape);
@@ -317,6 +318,43 @@ fn a_slam_scores_even_if_pause_lands_on_the_same_frame() {
     app.update();
     assert_eq!(state(&app), AppState::Paused);
     assert_eq!(app.world().resource::<RunStats>().total_lei, 100);
+}
+
+#[test]
+fn ski_school_bonus_applies_only_to_the_seventh_pupil_in_a_run() {
+    use bystanders::{Bystander, BystanderKind};
+
+    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let world = app.world_mut();
+    let pupils: Vec<_> = world
+        .query::<(Entity, &Bystander)>()
+        .iter(world)
+        .filter(|(_, b)| b.kind == BystanderKind::SkiSchool)
+        .take(8)
+        .map(|(entity, b)| (entity, b.lei_value))
+        .collect();
+    assert_eq!(pupils.len(), 8);
+    let mut total = 0;
+    for (index, (entity, lei)) in pupils.into_iter().enumerate() {
+        app.world_mut().send_event(BystanderReactionEvent {
+            entity,
+            impact_origin: Vec3::ZERO,
+            impact_velocity: Vec3::ZERO,
+            is_slam: false,
+        });
+        app.update();
+        total += lei;
+        if index == 6 {
+            total += 250_000;
+        }
+        assert_eq!(app.world().resource::<RunStats>().total_lei, total);
+    }
+    app.world_mut().send_event(StartRunEvent {
+        mode: GameMode::ResortTour,
+    });
+    app.update();
+    assert_eq!(app.world().resource::<GameSession>().ski_school_hits, 0);
+    assert_eq!(app.world().resource::<RunStats>().total_lei, 0);
 }
 
 #[test]
@@ -422,14 +460,17 @@ fn slam_reaches_wide_buildings_at_the_edge_of_the_ring() {
             material_sfx: SmashSfxKind::Concrete,
             mass_gain: 0.1,
             is_finale_palace: false,
-            debris_color: Color::WHITE,
-            crushed: false,
         },
     ));
-    app.world_mut()
-        .send_event(GroundSlamWaveEvent { origin, max_radius });
-    app.update();
-    assert_eq!(app.world().resource::<RunStats>().total_lei, 500);
+    // Overlapping waves and a later wave must all count the building only once.
+    for count in [2, 1] {
+        for _ in 0..count {
+            app.world_mut()
+                .send_event(GroundSlamWaveEvent { origin, max_radius });
+        }
+        app.update();
+        assert_eq!(app.world().resource::<RunStats>().total_lei, 500);
+    }
 }
 
 #[test]
@@ -511,6 +552,7 @@ fn output_flags_need_a_path() {
 #[test]
 fn all_spawned_ui_text_fits_the_embedded_ascii_font() {
     let mut app = headless_game(GameMode::ResortTour, 60.0);
+    clear_the_piste(&mut app);
     app.add_systems(OnEnter(AppState::Report), populate_report_on_enter);
     {
         let mut stats = app.world_mut().resource_mut::<RunStats>();
@@ -525,8 +567,13 @@ fn all_spawned_ui_text_fits_the_embedded_ascii_font() {
 
     let world = app.world_mut();
     let mut texts = world.query::<&Text>();
-    let count = texts.iter(world).count();
-    assert!(count >= 20);
+    // Include the populated high scores and the itemized report in the glyph check.
+    for expected in ["DAMAGE (LEI)", "1x  Dacia 1310", "GRAND TOTAL: 75,000 LEI"] {
+        assert!(
+            texts.iter(world).any(|text| text.0 == expected),
+            "Missing {expected}"
+        );
+    }
     for text in texts.iter(world) {
         assert!(
             text.0.chars().all(|c| c.is_ascii_graphic() || c == ' '),
@@ -537,56 +584,100 @@ fn all_spawned_ui_text_fits_the_embedded_ascii_font() {
 }
 
 #[test]
-fn diagonal_gamepad_stick_and_menu_confirm_click_do_not_cancel_or_double_toggle() {
-    use ui::menu::{HighScoresPanel, MenuAction, MenuBtn, MenuNav};
+fn diagonal_stick_moves_focus_once_on_the_dominant_axis() {
+    use ui::menu::MenuNav;
 
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
-    app.world_mut()
-        .resource_mut::<NextState<AppState>>()
-        .set(AppState::Menu);
-    app.update();
-    assert_eq!(state(&app), AppState::Menu);
-
-    // Diagonal up-right deflection (45 deg) picks the dominant axis and moves focus by 1.
+    let mut app = headless_menu(60.0);
     let mut gp = Gamepad::default();
     gp.analog_mut().set(GamepadAxis::LeftStickX, 0.70);
     gp.analog_mut().set(GamepadAxis::LeftStickY, 0.74);
-    let gp_entity = app.world_mut().spawn(gp).id();
+    let gamepad = app.world_mut().spawn(gp).id();
     app.world_mut().resource_mut::<MenuNav>().main_index = 2;
-    app.update();
-    assert_eq!(app.world().resource::<MenuNav>().main_index, 1);
-
-    // Simultaneous keyboard confirm + mouse press on ToggleScores opens the drawer in one frame.
-    app.world_mut().entity_mut(gp_entity).despawn();
-    app.world_mut().resource_mut::<MenuNav>().main_index = 2;
-    let world = app.world_mut();
-    let scores_btn = world
-        .query::<(Entity, &MenuBtn)>()
-        .iter(world)
-        .find(|(_, b)| b.action == MenuAction::ToggleScores)
+    for _ in 0..3 {
+        app.update();
+        assert_eq!(app.world().resource::<MenuNav>().main_index, 1);
+    }
+    app.world_mut()
+        .get_mut::<Gamepad>(gamepad)
         .unwrap()
-        .0;
-    *world.get_mut::<Interaction>(scores_btn).unwrap() = Interaction::Pressed;
-    tap(&mut app, KeyCode::Enter);
+        .analog_mut()
+        .set(GamepadAxis::LeftStickY, 0.0);
+    app.update();
+    assert_eq!(app.world().resource::<MenuNav>().main_index, 2);
+}
 
-    assert!(app.world().resource::<MenuNav>().showing_scores);
-    let world = app.world_mut();
-    let panel_node = world
-        .query_filtered::<&Node, With<HighScoresPanel>>()
-        .single(world);
-    assert_eq!(panel_node.display, Display::Flex);
+#[test]
+fn keyboard_and_controller_combine_held_controls_without_repeating_presses() {
+    let mut app = App::new();
+    app.init_resource::<PlayerInput>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(Update, read_player_input);
+    let mut gp = Gamepad::default();
+    gp.digital_mut().press(GamepadButton::East);
+    gp.digital_mut().press(GamepadButton::Start);
+    gp.analog_mut().set(GamepadButton::LeftTrigger2, 0.4);
+    gp.analog_mut().set(GamepadAxis::LeftStickX, 0.57);
+    let gamepad = app.world_mut().spawn(gp).id();
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::Space);
+    keys.press(KeyCode::KeyW);
+    keys.press(KeyCode::ArrowLeft);
+    app.update();
+    let input = app.world().resource::<PlayerInput>();
+    assert!(input.menu_up && input.menu_left && input.menu_back && input.menu_confirm);
+    assert!(input.hop_pressed && input.scoop_held && input.pause_pressed);
+
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    app.world_mut()
+        .get_mut::<Gamepad>(gamepad)
+        .unwrap()
+        .digital_mut()
+        .clear();
+    app.update();
+    let input = app.world().resource::<PlayerInput>();
+    assert!(!input.menu_up && !input.menu_left && !input.menu_back && !input.menu_confirm);
+    assert!(!input.hop_pressed && input.scoop_held && !input.pause_pressed);
+    assert!((input.steer + 0.5).abs() < 1e-6);
+    assert_eq!((input.ram, input.brake), (1.0, 0.4));
+}
+
+#[test]
+fn a_click_and_confirm_open_the_score_drawer_once() {
+    use ui::menu::{HighScoresPanel, MenuAction, MenuNav};
+
+    for focus in [MenuAction::ToggleScores, MenuAction::StartTour] {
+        let mut app = headless_menu(60.0);
+        app.world_mut().resource_mut::<MenuNav>().main_index = focus as usize;
+        let world = app.world_mut();
+        let scores_btn = world
+            .query::<(Entity, &MenuAction)>()
+            .iter(world)
+            .find(|(_, action)| **action == MenuAction::ToggleScores)
+            .unwrap()
+            .0;
+        *world.get_mut::<Interaction>(scores_btn).unwrap() = Interaction::Pressed;
+        tap(&mut app, KeyCode::Enter);
+
+        assert!(app.world().resource::<MenuNav>().showing_scores);
+        let world = app.world_mut();
+        let panel_node = world
+            .query_filtered::<&Node, With<HighScoresPanel>>()
+            .single(world);
+        assert_eq!(panel_node.display, Display::Flex);
+        tap(&mut app, KeyCode::Escape);
+        assert!(!app.world().resource::<MenuNav>().showing_scores);
+        assert_eq!(state(&app), AppState::Menu);
+        assert!(app.world().resource::<Events<StartRunEvent>>().is_empty());
+    }
 }
 
 #[test]
 fn pause_displays_and_expires_music_toast() {
     use ui::menu::PauseMusicLabel;
 
-    let mut app = run_app(AppState::Paused, GameMode::ResortTour);
-    app.add_plugins(GameAudioPlugin { silent: true })
-        .init_resource::<PlayerInput>()
-        .add_event::<StartRunEvent>()
-        .add_systems(Startup, spawn_menu_ui)
-        .add_systems(Update, handle_pause_and_music_hotkeys);
+    let mut app = pause_app();
     app.world_mut().resource_mut::<GameSession>().status_toast =
         Some(("No files in assets/music/".to_string(), 0.03));
     app.update();
@@ -610,8 +701,19 @@ fn pause_displays_and_expires_music_toast() {
 }
 
 #[test]
-fn returning_to_menu_clears_active_debris_particles_rings_and_popups() {
+fn returning_to_menu_clears_run_effects_and_hides_trophies() {
     let mut app = headless_game(GameMode::ResortTour, 60.0);
+    app.world_mut()
+        .send_event(TrophyAttachEvent { kind_index: 1 });
+    app.update();
+    let visible_trophies = |world: &mut World| {
+        world
+            .query_filtered::<&Visibility, With<TrophySlot>>()
+            .iter(world)
+            .filter(|&&v| v == Visibility::Visible)
+            .count()
+    };
+    assert_eq!(visible_trophies(app.world_mut()), 1);
     {
         let world = app.world_mut();
         let (mut chunk, mut vis) = world
@@ -652,6 +754,7 @@ fn returning_to_menu_clears_active_debris_particles_rings_and_popups() {
     app.update();
     assert_eq!(state(&app), AppState::Menu);
     assert!(app.world().get_entity(ring).is_err());
+    assert_eq!(visible_trophies(app.world_mut()), 0);
     assert!(app.world().get_entity(popup).is_err());
 
     let world = app.world_mut();
@@ -670,9 +773,7 @@ fn returning_to_menu_clears_active_debris_particles_rings_and_popups() {
 }
 
 #[test]
-fn multi_tier_growth_emits_all_crossed_tiers_and_trench_skips_teleports() {
-    use bevy::render::{primitives::Aabb, view::visibility::calculate_bounds};
-
+fn multi_tier_growth_emits_all_crossed_tiers() {
     let mut app = headless_game(GameMode::EndlessCarnival, 60.0);
     clear_the_piste(&mut app);
     ball(&mut app).radius = 4.1;
@@ -680,7 +781,12 @@ fn multi_tier_growth_emits_all_crossed_tiers_and_trench_skips_teleports() {
     let events = app.world().resource::<Events<TierUpEvent>>();
     let mut reader = events.get_cursor();
     let unlocked: Vec<u8> = reader.read(events).map(|e| e.new_tier).collect();
-    assert_eq!(unlocked, vec![2, 3, 4]);
+    assert_eq!(unlocked, [2, 3, 4]);
+}
+
+#[test]
+fn trench_discards_old_rows_after_a_teleport() {
+    use bevy::render::{primitives::Aabb, view::visibility::calculate_bounds};
 
     let mut trench_app = run_app(AppState::Playing, GameMode::ResortTour);
     let trench = trench_app.world_mut().spawn(Aabb::default()).id();
@@ -691,11 +797,9 @@ fn multi_tier_growth_emits_all_crossed_tiers_and_trench_skips_teleports() {
         .init_resource::<MountainTerrain>()
         .init_resource::<Assets<Mesh>>()
         .insert_resource(TerrainVisuals {
-            snow_material: default(),
-            chunks: default(),
             trench_entity: Some(trench),
             trench_rows: vec![(0.0, 18.0, 1.0, true), (0.0, 20.0, 1.0, true)],
-            last_trench_d: 20.0,
+            ..default()
         })
         .add_systems(Update, (update_trench_ribbon, calculate_bounds).chain());
     trench_app.update();
@@ -711,22 +815,35 @@ fn multi_tier_growth_emits_all_crossed_tiers_and_trench_skips_teleports() {
     assert_eq!(bounds.half_extents.z, 1.0);
 }
 
+pub(super) fn with_test_dir(test: impl FnOnce(&std::path::Path) + std::panic::UnwindSafe) {
+    let dir = std::env::temp_dir().join(format!("doom-resort-test-{}", rand::random::<u64>()));
+    std::fs::create_dir(&dir).unwrap();
+    let result = std::panic::catch_unwind(|| test(&dir));
+    let cleanup = std::fs::remove_dir_all(dir);
+    if let Err(cause) = result {
+        std::panic::resume_unwind(cause);
+    }
+    cleanup.unwrap();
+}
+
 #[test]
-fn preview_dir_error_and_failed_score_save_clean_up() {
-    let dir = std::env::temp_dir().join(format!("doom-resort-io-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let regular_file = dir.join("not-a-dir");
-    std::fs::write(&regular_file, b"file").unwrap();
-    assert!(PreviewCapture::create(regular_file).is_err());
+fn preview_rejects_an_existing_file_as_the_output_directory() {
+    with_test_dir(|dir| {
+        let path = dir.join("not-a-dir");
+        std::fs::write(&path, b"file").unwrap();
+        assert!(PreviewCapture::create(path.clone()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"file");
+    });
+}
 
-    // Renaming a temp score file onto an existing directory fails and removes `.tmp`.
-    let as_dir = dir.join("scores_dir.json");
-    std::fs::create_dir_all(&as_dir).unwrap();
-    let mut store = HighScoreStore::default();
-    assert!(store.save_to_path(&as_dir).is_err());
-    assert!(!dir.join("scores_dir.json.tmp").exists());
-
-    std::fs::remove_dir_all(dir).unwrap();
+#[test]
+fn failed_score_save_removes_the_temporary_file() {
+    with_test_dir(|dir| {
+        let path = dir.join("scores.json");
+        std::fs::create_dir(&path).unwrap();
+        assert!(HighScoreStore::default().save_to_path(&path).is_err());
+        assert!(!dir.join("scores.json.tmp").exists());
+    });
 }
 
 #[test]
@@ -758,8 +875,14 @@ fn dismissing_pause_on_its_first_frame_keeps_pause_labels_populated() {
         .single(world)
         .0
         .clone();
-    assert_ne!(source_text, "Music: Resort Soundtrack");
-    assert!(!source_text.is_empty());
+    let session = world.resource::<GameSession>();
+    assert!(
+        session
+            .status_toast
+            .as_ref()
+            .is_some_and(|(message, _)| message == &source_text),
+        "Pause must show the message from the music shortcut"
+    );
 
     let toggle_texts: Vec<String> = world
         .query::<(&Children, &PauseAction)>()
@@ -776,4 +899,139 @@ fn dismissing_pause_on_its_first_frame_keeps_pause_labels_populated() {
         .reset(KeyCode::KeyM);
     app.update();
     assert_eq!(state(&app), AppState::Playing);
+}
+
+#[test]
+fn collision_growth_unlocks_tiers_updates_diameter_and_freezes_across_pause() {
+    use bevy::input::gamepad::GamepadRumbleRequest;
+    use destructibles::Destructible;
+    use state::{ItemCategory, SmashSfxKind};
+
+    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    clear_the_piste(&mut app);
+    let gamepad = app.world_mut().spawn(Gamepad::default()).id();
+    let origin = {
+        let mut snowball = ball(&mut app);
+        snowball.radius = 1.60;
+        snowball.pos()
+    };
+    app.world_mut().spawn((
+        Transform::from_translation(origin),
+        WorldEntity { spawn_d: -origin.z },
+        Destructible {
+            name: "Kiosk",
+            category: ItemCategory::Building,
+            lei_value: 260_000,
+            score_value: 480,
+            required_tier: 1,
+            half_extents: Vec3::splat(2.0),
+            material_sfx: SmashSfxKind::Wood,
+            mass_gain: 0.14,
+            is_finale_palace: false,
+        },
+    ));
+
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(app.world().resource::<GameSession>().last_tier, 2);
+    assert!(app.world().resource::<RunStats>().max_diameter_m >= 3.48);
+    let shake_before_pause = app.world().resource::<CameraRig>().shake;
+    assert!(shake_before_pause > 0.0);
+
+    let rumbles = app.world().resource::<Events<GamepadRumbleRequest>>();
+    let mut cursor = rumbles.get_cursor();
+    let requests: Vec<_> = cursor.read(rumbles).collect();
+    assert!(
+        requests
+            .iter()
+            .all(|req| matches!(req, GamepadRumbleRequest::Stop { gamepad: gp } if *gp == gamepad))
+    );
+    assert!(!requests.is_empty());
+
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|t| t.0 == "TIER 2 UNLOCKED!")
+    );
+
+    for _ in 0..180 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Paused);
+    assert_eq!(
+        app.world().resource::<CameraRig>().shake,
+        shake_before_pause
+    );
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|t| t.0 == "TIER 2 UNLOCKED!")
+    );
+}
+
+#[test]
+fn stick_hysteresis_ignores_threshold_jitter_and_menu_shows_music_toast() {
+    use ui::menu::{MenuAction, MenuNav, MenuToastLabel};
+
+    let mut app = headless_menu(60.0);
+    let gamepad = app.world_mut().spawn(Gamepad::default()).id();
+    for (x, expected) in [
+        (0.63, 1),
+        (0.50, 1),
+        (0.64, 1),
+        (0.35, 1),
+        (0.65, 2),
+        (0.0, 2),
+    ] {
+        app.world_mut()
+            .get_mut::<Gamepad>(gamepad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickX, x);
+        app.update();
+        assert_eq!(
+            app.world().resource::<MenuNav>().main_index,
+            expected,
+            "x={x}"
+        );
+    }
+
+    // Open High Scores, then press Escape and Enter together: Escape closes without re-opening.
+    assert_eq!(
+        app.world().resource::<MenuNav>().main_index,
+        MenuAction::ToggleScores as usize
+    );
+    tap(&mut app, KeyCode::Enter);
+    assert!(app.world().resource::<MenuNav>().showing_scores);
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::Escape);
+        keys.press(KeyCode::Enter);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    assert!(!app.world().resource::<MenuNav>().showing_scores);
+
+    tap(&mut app, KeyCode::KeyM);
+    let world = app.world_mut();
+    let (node, text) = world
+        .query_filtered::<(&Node, &Text), With<MenuToastLabel>>()
+        .single(world);
+    assert_eq!(node.display, Display::Flex);
+    assert!(!text.0.is_empty());
+
+    for _ in 0..180 {
+        app.update();
+    }
+    let world = app.world_mut();
+    let (node, text) = world
+        .query_filtered::<(&Node, &Text), With<MenuToastLabel>>()
+        .single(world);
+    assert_eq!(node.display, Display::None);
+    assert!(text.0.is_empty());
 }

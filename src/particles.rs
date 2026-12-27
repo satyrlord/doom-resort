@@ -1,5 +1,4 @@
-//! Pooled 3D particle system: ambient snowfall, snowball powder plumes,
-//! scoop plumes, expanding ground-slam shockwave ring, chimney smoke, and confetti!
+//! Snowfall, pooled powder and confetti, and ground-slam rings.
 
 use bevy::prelude::*;
 use rand::Rng;
@@ -142,7 +141,7 @@ pub fn spawn_snow_bursts(
     let mut rng = rand::thread_rng();
     for ev in events.read() {
         for _ in 0..ev.count {
-            let slot = assets.next_slot % assets.pool.len();
+            let slot = assets.next_slot;
             assets.next_slot = (assets.next_slot + 1) % assets.pool.len();
             let ent = assets.pool[slot];
             if let Ok((mut tf, mut vis, mut p, mut mat)) = q.get_mut(ent) {
@@ -160,7 +159,7 @@ pub fn spawn_snow_bursts(
                 tf.scale = Vec3::splat(s);
                 *vis = Visibility::Visible;
                 mat.0 = if ev.confetti {
-                    assets.confetti_mats[rng.gen_range(0..3)].clone()
+                    assets.confetti_mats[rng.gen_range(0..assets.confetti_mats.len())].clone()
                 } else {
                     assets.snow_mat.clone()
                 };

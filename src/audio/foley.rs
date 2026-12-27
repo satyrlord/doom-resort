@@ -1,13 +1,9 @@
-//! Polyphonic whimsical zero-gore procedural foley synthesizer.
-//!
-//! Includes continuous rolling snow bed (filtered noise + seismic rumble),
-//! wood/glass/concrete destruction, vintage 1980s dual-tone car horn crush,
-//! playful cartoon bystander bonks, tuba hop, ground-slam, ram whoosh,
-//! brake scrape, rubbery oversize bounce, UI click, and dot-matrix receipt bell.
+//! Rolling snow and one-shot sound effects.
 
 use std::f32::consts::TAU;
 
-use crate::audio::balkan_synth::{SAMPLE_RATE, soft_limit};
+use super::NoiseRng;
+use super::balkan_synth::{SAMPLE_RATE, soft_limit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SfxKind {
@@ -23,37 +19,6 @@ pub enum SfxKind {
     OversizeBounce,
     UiClick,
     ReceiptPrint,
-}
-
-#[derive(Clone, Copy)]
-struct FastRng {
-    s: u32,
-}
-
-impl FastRng {
-    fn new(seed: u32) -> Self {
-        Self { s: seed.max(1) }
-    }
-
-    #[inline]
-    fn next_u32(&mut self) -> u32 {
-        let mut x = self.s;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.s = x;
-        x
-    }
-
-    #[inline]
-    fn bipolar(&mut self) -> f32 {
-        (self.next_u32() as f32 / u32::MAX as f32) * 2.0 - 1.0
-    }
-
-    #[inline]
-    fn unipolar(&mut self) -> f32 {
-        self.next_u32() as f32 / u32::MAX as f32
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -92,7 +57,7 @@ impl Default for Voice {
 pub struct FoleyMixer {
     voices: [Voice; 24],
     next_slot: usize,
-    rng: FastRng,
+    rng: NoiseRng,
     // Rolling snow bed state
     roll_lp: f32,
     roll_lp_hi: f32,
@@ -116,7 +81,7 @@ impl FoleyMixer {
         Self {
             voices: [Voice::default(); 24],
             next_slot: 0,
-            rng: FastRng::new(0x1984_CAFE),
+            rng: NoiseRng::new(0x1984_CAFE),
             roll_lp: 0.0,
             roll_lp_hi: 0.0,
             roll_rumble_phase: 0.0,
@@ -379,7 +344,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn foley_triggers_all_variants_bounded_and_audible() {
+    fn every_effect_produces_a_finite_bounded_signal() {
         let kinds = [
             SfxKind::CarCrush,
             SfxKind::GlassShatter,
@@ -387,13 +352,21 @@ mod tests {
             SfxKind::ConcreteCrumble,
             SfxKind::BystanderBonk,
             SfxKind::GroundSlam,
+            SfxKind::TreeCrash,
+            SfxKind::Hop,
+            SfxKind::RamBurst,
+            SfxKind::OversizeBounce,
+            SfxKind::UiClick,
+            SfxKind::ReceiptPrint,
         ];
         for kind in kinds {
             let mut m = FoleyMixer::new();
             m.trigger(kind);
             let mut peak = 0.0_f32;
             let mut sum_sq = 0.0_f32;
-            let n = (SAMPLE_RATE * 0.6) as usize;
+            // A menu click lasts only 70 ms. Exclude the silence after it from the RMS.
+            let seconds = if kind == SfxKind::UiClick { 0.07 } else { 0.6 };
+            let n = (SAMPLE_RATE * seconds) as usize;
             for _ in 0..n {
                 let (l, r) = m.next_frame();
                 assert!(l.is_finite() && r.is_finite());

@@ -171,8 +171,8 @@ def violations(root: Path) -> list[str]:
                 if not fragment:
                     continue
                 if CHAT_FILE.search(name):
-                    found.append(f"{where}: chat files cannot link to a #fragment;"
-                                 " link the file and name the section")
+                    found.append(f"{where}: chat files cannot link to a #fragment."
+                                 " Link to the file and name the section.")
                     continue
                 if resolved in labels and unquote(fragment) not in labels[resolved]:
                     found.append(f"{where}: no heading or anchor '{fragment}' in {resolved}")

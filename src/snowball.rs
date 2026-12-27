@@ -1,8 +1,5 @@
-//! Lumpy high-fidelity Snowball mesh, stuck trophy slots, relaxed physics,
-//! LT brake/carve, RT ram (+1 crush tier), A hop & ground-slam shockwave,
-//! B wide scoop-drift, zero-death oversize bounce, and elevated 3/4 chase camera.
+//! Snowball physics, crush tiers, attached trophies, and the chase camera.
 
-use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
@@ -12,9 +9,10 @@ use rand::Rng;
 use crate::audio::AudioEngine;
 use crate::audio::foley::SfxKind;
 use crate::config::{
-    BRAKE_MIN_SPEED, MAX_ENDLESS_RADIUS, MAX_TOUR_RADIUS, MAX_TROPHIES, PISTE_HALF_WIDTH,
-    RAM_BONUS_SPEED, RAM_DRAIN_RATE, RAM_MAX_STAMINA, RAM_RECHARGE_RATE, SLOPE_GRADE, START_RADIUS,
-    base_crush_tier, cruise_speed_for_distance, effective_crush_tier, oversize_bounce_radius,
+    BASE_CRUISE_SPEED, BRAKE_MIN_SPEED, MAX_ENDLESS_RADIUS, MAX_TOUR_RADIUS, MAX_TROPHIES,
+    PISTE_HALF_WIDTH, RAM_BONUS_SPEED, RAM_DRAIN_RATE, RAM_MAX_STAMINA, RAM_RECHARGE_RATE,
+    SLOPE_GRADE, START_RADIUS, base_crush_tier, cruise_speed_for_distance, effective_crush_tier,
+    oversize_bounce_radius,
 };
 use crate::input::{PlayerInput, RumbleEvent};
 use crate::preview::RequiredAssets;
@@ -53,7 +51,7 @@ impl Default for Snowball {
             d: 0.0,
             vx: 0.0,
             vy: 0.0,
-            speed: 13.5,
+            speed: BASE_CRUISE_SPEED,
             radius: START_RADIUS,
             grounded: true,
             airborne_time: 0.0,
@@ -119,7 +117,6 @@ impl Snowball {
         *self = Self {
             x: start_x,
             y: start_y + START_RADIUS,
-            d: 0.0,
             ..default()
         };
     }
@@ -137,10 +134,7 @@ impl Snowball {
 }
 
 #[derive(Component)]
-pub struct TrophySlot {
-    pub active: bool,
-    pub local_dir: Vec3,
-}
+pub struct TrophySlot;
 
 #[derive(Resource)]
 pub struct TrophyAssets {
@@ -157,12 +151,11 @@ pub struct CameraRig {
     pub menu_time: f32,
 }
 
-/// Build a seamless, pole-free lumpy noise-displaced cube-sphere snow mesh.
+/// Project six grids onto a sphere, then displace the surface with noise.
 fn build_snowball_mesh() -> Mesh {
     let perlin = Perlin::new(1984);
     let n = 14usize;
     let mut positions = Vec::with_capacity(6 * (n + 1) * (n + 1));
-    let mut normals = Vec::with_capacity(6 * (n + 1) * (n + 1));
     let mut uvs = Vec::with_capacity(6 * (n + 1) * (n + 1));
     let mut indices = Vec::with_capacity(6 * n * n * 6);
 
@@ -194,7 +187,6 @@ fn build_snowball_mesh() -> Mesh {
                 ]) as f32;
                 let disp = 1.0 + n1 * 0.08 + n2 * 0.03;
                 positions.push((dir * disp).to_array());
-                normals.push(dir.to_array());
                 uvs.push([u * 1.6, v * 1.6]);
             }
         }
@@ -205,23 +197,16 @@ fn build_snowball_mesh() -> Mesh {
                 let b = a + 1;
                 let c_idx = base + (r + 1) * stride + c;
                 let d_idx = c_idx + 1;
-                // Winding ensures outward normals matching (right x down) = -normal? Check below:
-                // Cross((b-a), (c-a)) = right x down. For +X face: Z x (-Y) = +X outward!
                 indices.extend_from_slice(&[a, b, c_idx, b, d_idx, c_idx]);
             }
         }
     }
 
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_indices(Indices::U32(indices));
-    mesh.compute_smooth_normals();
-    mesh
+    Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+        .with_computed_smooth_normals()
 }
 
 pub fn setup_snowball(
@@ -273,10 +258,7 @@ pub fn setup_snowball(
                 SceneRoot(scene),
                 Transform::IDENTITY,
                 Visibility::Hidden,
-                TrophySlot {
-                    active: false,
-                    local_dir: Vec3::Y,
-                },
+                TrophySlot,
             ))
             .id();
         commands.entity(ball_ent).add_child(child);
@@ -292,18 +274,13 @@ pub fn setup_snowball(
 pub fn attach_trophies(
     mut events: EventReader<TrophyAttachEvent>,
     mut trophies: ResMut<TrophyAssets>,
-    mut q: Query<(
-        &mut TrophySlot,
-        &mut Transform,
-        &mut Visibility,
-        &mut SceneRoot,
-    )>,
+    mut q: Query<(&mut Transform, &mut Visibility, &mut SceneRoot), With<TrophySlot>>,
 ) {
     let mut rng = rand::thread_rng();
     for ev in events.read() {
-        let target_idx = trophies.next_slot % MAX_TROPHIES;
+        let target_idx = trophies.next_slot;
         trophies.next_slot = (trophies.next_slot + 1) % MAX_TROPHIES;
-        if let Some((mut slot, mut tf, mut vis, mut root)) = q.iter_mut().nth(target_idx) {
+        if let Some((mut tf, mut vis, mut root)) = q.iter_mut().nth(target_idx) {
             let dir = Vec3::new(
                 rng.gen_range(-1.0..1.0),
                 rng.gen_range(-1.0..1.0),
@@ -315,23 +292,14 @@ pub fn attach_trophies(
             } else {
                 dir
             };
-            slot.active = true;
-            slot.local_dir = dir;
             *vis = Visibility::Visible;
-            root.0 = trophies.scenes[(ev.kind_index as usize) % 4].clone();
+            root.0 = trophies.scenes[ev.kind_index as usize % trophies.scenes.len()].clone();
             let rot = Quat::from_rotation_arc(Vec3::Y, dir)
                 * Quat::from_rotation_z(rng.gen_range(-0.6..0.6));
             tf.translation = dir * 0.86;
             tf.rotation = rot;
             tf.scale = Vec3::splat(0.45);
         }
-    }
-}
-
-pub fn clear_stuck_trophies(mut q: Query<(&mut TrophySlot, &mut Visibility)>) {
-    for (mut slot, mut vis) in &mut q {
-        slot.active = false;
-        *vis = Visibility::Hidden;
     }
 }
 
@@ -373,28 +341,44 @@ impl RunProgress<'_> {
                 stats.combo = 0;
             }
         }
-
-        // Detect base Crush Tier progression upgrades!
-        let new_tier = base_crush_tier(ball.radius);
-        if new_tier > session.last_tier {
-            for tier in (session.last_tier + 1)..=new_tier {
-                let label = crate::config::CRUSH_TIERS[(tier - 1) as usize].label;
-                effects.tier.send(TierUpEvent {
-                    new_tier: tier,
-                    unlocked_label: label,
-                });
-            }
-            session.last_tier = new_tier;
-            effects.feedback.audio.play_fanfare(false);
-            effects.feedback.snow.send(SnowBurstEvent {
-                origin: ball.pos(),
-                velocity: Vec3::new(0.0, 6.0, -ball.speed * 0.5),
-                count: 26,
-                spread: 8.5,
-                confetti: true,
-            });
-        }
     }
+}
+
+pub fn update_ball_growth(
+    state: Res<State<AppState>>,
+    ball_q: Query<&Snowball>,
+    mut progress: RunProgress,
+    mut feedback: ImpactFeedback,
+    mut tier_w: EventWriter<TierUpEvent>,
+) {
+    if !matches!(*state.get(), AppState::Playing | AppState::FinaleClimax) {
+        return;
+    }
+    let Ok(ball) = ball_q.get_single() else {
+        return;
+    };
+    progress.stats.max_diameter_m = progress.stats.max_diameter_m.max(ball.radius * 2.0);
+
+    // A single frame can cross several tier thresholds.
+    let new_tier = base_crush_tier(ball.radius);
+    if new_tier <= progress.session.last_tier {
+        return;
+    }
+    for tier in (progress.session.last_tier + 1)..=new_tier {
+        tier_w.send(TierUpEvent {
+            new_tier: tier,
+            unlocked_label: crate::config::CRUSH_TIERS[(tier - 1) as usize].label,
+        });
+    }
+    progress.session.last_tier = new_tier;
+    feedback.audio.play_fanfare(false);
+    feedback.snow.send(SnowBurstEvent {
+        origin: ball.pos(),
+        velocity: Vec3::new(0.0, 6.0, -ball.speed * 0.5),
+        count: 26,
+        spread: 8.5,
+        confetti: true,
+    });
 }
 
 /// Shared channels for snowball actions, bystander reactions and property impacts.
@@ -411,7 +395,6 @@ pub struct BallEffects<'w> {
     feedback: ImpactFeedback<'w>,
     shake: EventWriter<'w, ScreenShakeEvent>,
     wave: EventWriter<'w, GroundSlamWaveEvent>,
-    tier: EventWriter<'w, TierUpEvent>,
 }
 
 impl Snowball {
@@ -469,7 +452,7 @@ impl Snowball {
             let excess = u.abs() - (PISTE_HALF_WIDTH - 4.0);
             self.vx -= u.signum() * (14.0 + excess * 4.5) * dt;
         }
-        // Subtle corner drift hint so turns feel alive without throwing the player unfairly.
+        // Drift with the curve of the valley.
         self.vx += terrain.center_slope_dx(self.d) * self.speed * 0.14 * dt;
         self.vx = self.vx.clamp(-max_vx, max_vx);
 
@@ -668,6 +651,29 @@ pub fn step_snowball_physics(
         .set_roll_state(ball.speed, ball.radius, ball.grounded, ball.braking);
 }
 
+fn apply_menu_camera(
+    terrain: &MountainTerrain,
+    rig: &mut CameraRig,
+    tf: &mut Transform,
+    proj: &mut Projection,
+    dt: f32,
+) {
+    rig.menu_time += dt;
+    let sweep_d = 95.0 + (rig.menu_time * 0.14).sin() * 28.0;
+    let cx = terrain.center_x(sweep_d);
+    let gy = terrain.height_at(cx, sweep_d);
+    tf.translation = Vec3::new(
+        cx + (rig.menu_time * 0.18).sin() * 24.0,
+        gy + 16.5,
+        -(sweep_d - 42.0),
+    );
+    tf.look_at(Vec3::new(cx, gy + 2.5, -(sweep_d + 22.0)), Vec3::Y);
+    if let Projection::Perspective(ref mut p) = *proj {
+        p.fov = 52.0_f32.to_radians();
+    }
+    rig.initialized = false;
+}
+
 pub fn update_camera_rig(
     time: Res<Time>,
     state: Res<State<AppState>>,
@@ -677,6 +683,9 @@ pub fn update_camera_rig(
     mut shake_r: EventReader<ScreenShakeEvent>,
     mut cam_q: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
 ) {
+    if *state.get() == AppState::Paused {
+        return;
+    }
     let dt = time.delta_secs().min(0.05);
     let Ok((mut tf, mut proj)) = cam_q.get_single_mut() else {
         return;
@@ -688,22 +697,7 @@ pub fn update_camera_rig(
     rig.shake = (rig.shake - dt * 3.2).max(0.0);
 
     if *state.get() == AppState::Menu {
-        rig.menu_time += dt;
-        let sweep_d = 95.0 + (rig.menu_time * 0.14).sin() * 28.0;
-        let cx = terrain.center_x(sweep_d);
-        let gy = terrain.height_at(cx, sweep_d);
-        let cam_pos = Vec3::new(
-            cx + (rig.menu_time * 0.18).sin() * 24.0,
-            gy + 16.5,
-            -(sweep_d - 42.0),
-        );
-        let look = Vec3::new(cx, gy + 2.5, -(sweep_d + 22.0));
-        tf.translation = cam_pos;
-        tf.look_at(look, Vec3::Y);
-        if let Projection::Perspective(ref mut p) = *proj {
-            p.fov = 52.0_f32.to_radians();
-        }
-        rig.initialized = false;
+        apply_menu_camera(&terrain, &mut rig, &mut tf, &mut proj, dt);
         return;
     }
 
@@ -711,7 +705,7 @@ pub fn update_camera_rig(
         return;
     };
 
-    // Elevated 3/4 downhill chase camera giving 5-8 seconds of clear advance sightlines!
+    // Pull the camera back as the ball grows.
     let back = 17.0 + ball.radius * 3.8;
     let up = 11.5 + ball.radius * 2.4;
     let look_ahead = 26.0 + ball.radius * 2.5;

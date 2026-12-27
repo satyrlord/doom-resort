@@ -1,7 +1,6 @@
 //! Curved Carpathian valley terrain, leveled terraces, chunked mesh streaming,
 //! 360-degree distant alpine mountain ring, and carved snow trench ribbon.
 
-use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
@@ -47,7 +46,7 @@ pub struct MountainTerrain {
 
 impl Default for MountainTerrain {
     fn default() -> Self {
-        Self::new(1984)
+        Self::new(crate::config::MENU_SEED)
     }
 }
 
@@ -107,10 +106,11 @@ impl MountainTerrain {
 
     #[inline]
     pub fn base_height(&self, x: f32, d: f32) -> f32 {
-        let u = (x - self.center_x(d)).abs();
+        let offset = x - self.center_x(d);
+        let u = offset.abs();
         let roll = (d * 0.017 + self.p2).sin() * 1.15
             + (d * 0.007 + self.p1).cos() * 1.45
-            + ((x - self.center_x(d)) * 0.055).cos() * 0.25;
+            + (offset * 0.055).cos() * 0.25;
         let piste = -d * SLOPE_GRADE + roll;
         if u <= PISTE_HALF_WIDTH {
             piste
@@ -121,7 +121,7 @@ impl MountainTerrain {
         }
     }
 
-    /// Height including smoothstep-blended leveled resort terraces (zero floating corners!).
+    /// Blend the slope into each terrace over its outer nine metres.
     pub fn height_at(&self, x: f32, d: f32) -> f32 {
         let mut h = self.base_height(x, d);
         let margin = 9.0_f32;
@@ -179,21 +179,17 @@ impl MountainTerrain {
 }
 
 #[derive(Component)]
-pub struct TerrainChunk;
-
-#[derive(Component)]
 pub struct AlpineRing;
 
-#[derive(Component)]
-pub struct TrenchMesh;
+const MAX_TRENCH_ROWS: usize = 140;
+const MAX_TRENCH_GAP: f32 = 8.0;
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct TerrainVisuals {
     pub snow_material: Handle<StandardMaterial>,
     pub chunks: HashMap<i32, Entity>,
     pub trench_entity: Option<Entity>,
     pub trench_rows: Vec<(f32, f32, f32, bool)>, // (x, d, half_width, on_ground)
-    pub last_trench_d: f32,
 }
 
 pub(crate) fn load_repeating_tex(
@@ -257,7 +253,6 @@ pub fn setup_terrain_visuals(
         ..default()
     });
 
-    // Spawn 360-degree distant Carpathian alpine mountain ring following camera.
     let ring_mesh = meshes.add(build_alpine_ring_mesh());
     commands.spawn((
         Mesh3d(ring_mesh),
@@ -266,24 +261,28 @@ pub fn setup_terrain_visuals(
         AlpineRing,
     ));
 
-    // Spawn empty carved snow trench ribbon.
-    let trench_mesh = meshes.add(build_trench_mesh(&[]));
+    let trench_mesh = meshes.add(empty_trench_mesh());
     let trench_entity = commands
         .spawn((
             Mesh3d(trench_mesh),
             MeshMaterial3d(trench_material),
             Transform::default(),
-            TrenchMesh,
         ))
         .id();
 
     commands.insert_resource(TerrainVisuals {
         snow_material,
-        chunks: HashMap::new(),
         trench_entity: Some(trench_entity),
-        trench_rows: Vec::with_capacity(140),
-        last_trench_d: -999.0,
+        trench_rows: Vec::with_capacity(MAX_TRENCH_ROWS),
+        ..default()
     });
+}
+
+fn surface_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, indices: Vec<u32>) -> Mesh {
+    Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_indices(Indices::U32(indices))
 }
 
 fn build_chunk_mesh(terrain: &MountainTerrain, chunk_idx: i32) -> Mesh {
@@ -306,12 +305,10 @@ fn build_chunk_mesh(terrain: &MountainTerrain, chunk_idx: i32) -> Mesh {
             let u = (fc * 2.0 - 1.0) * TERRAIN_HALF_WIDTH;
             let x = cx + u;
             let y = terrain.height_at(x, d);
-            let n = terrain.normal_at(x, d);
             positions.push([x, y, -d]);
-            normals.push([n.x, n.y, n.z]);
+            normals.push(terrain.normal_at(x, d).to_array());
             uvs.push([u * 0.14, d * 0.14]);
 
-            // Subtle alpine tinting on outer embankments so the central piste reads crisply.
             let bank = ((u.abs() - PISTE_HALF_WIDTH) / (TERRAIN_HALF_WIDTH - PISTE_HALF_WIDTH))
                 .clamp(0.0, 1.0);
             let edge_tint = Color::srgb(1.0 - bank * 0.14, 1.0 - bank * 0.09, 1.0 - bank * 0.01);
@@ -326,25 +323,14 @@ fn build_chunk_mesh(terrain: &MountainTerrain, chunk_idx: i32) -> Mesh {
             let b = a + 1;
             let c_idx = ((r + 1) * (cols + 1) + c) as u32;
             let d_idx = c_idx + 1;
-            // Counter-clockwise winding facing +Y up in Bevy (z decreases with r).
-            indices.push(a);
-            indices.push(b);
-            indices.push(c_idx);
-            indices.push(b);
-            indices.push(d_idx);
-            indices.push(c_idx);
+            // Counter-clockwise when seen from above. Each row moves towards -Z.
+            indices.extend_from_slice(&[a, b, c_idx, b, d_idx, c_idx]);
         }
     }
 
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices))
+    surface_mesh(positions, normals, indices)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
 fn build_alpine_ring_mesh() -> Mesh {
@@ -393,14 +379,7 @@ fn build_alpine_ring_mesh() -> Mesh {
         indices.extend_from_slice(&[b + 1, n + 1, b + 2, b + 2, n + 1, n + 2]);
     }
 
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices))
+    surface_mesh(positions, normals, indices).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
 const TRENCH_PROFILE: [(f32, f32); 7] = [
@@ -413,23 +392,19 @@ const TRENCH_PROFILE: [(f32, f32); 7] = [
     (1.35, -0.02),
 ];
 
-fn build_trench_mesh(_rows: &[(f32, f32, f32, bool)]) -> Mesh {
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+// A degenerate triangle keeps the mesh valid until two rows form a strip.
+fn empty_trench_mesh() -> Mesh {
+    surface_mesh(
+        vec![[0.0, -50.0, 0.0]; 3],
+        vec![[0.0, 1.0, 0.0]; 3],
+        vec![0, 1, 2],
     )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, -50.0, 0.0]; 3])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 3])
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 3])
-    .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
 }
 
-fn build_trench_mesh_with_terrain(
-    terrain: &MountainTerrain,
-    rows: &[(f32, f32, f32, bool)],
-) -> Mesh {
+fn build_trench_mesh(terrain: &MountainTerrain, rows: &[(f32, f32, f32, bool)]) -> Mesh {
     if rows.len() < 2 {
-        return build_trench_mesh(&[]);
+        return empty_trench_mesh();
     }
 
     let k = TRENCH_PROFILE.len();
@@ -455,7 +430,7 @@ fn build_trench_mesh_with_terrain(
     }
 
     for r in 0..(rows.len() - 1) {
-        if rows[r + 1].1 - rows[r].1 > 8.0 {
+        if rows[r + 1].1 - rows[r].1 > MAX_TRENCH_GAP {
             continue;
         }
         for c in 0..(k - 1) {
@@ -468,17 +443,10 @@ fn build_trench_mesh_with_terrain(
     }
 
     if indices.is_empty() {
-        return build_trench_mesh(&[]);
+        return empty_trench_mesh();
     }
 
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_indices(Indices::U32(indices))
+    surface_mesh(positions, normals, indices).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
 }
 
 pub fn reset_terrain_chunks(
@@ -490,14 +458,13 @@ pub fn reset_terrain_chunks(
         commands.entity(ent).despawn_recursive();
     }
     visuals.trench_rows.clear();
-    visuals.last_trench_d = -999.0;
     if let Some(te) = visuals.trench_entity {
-        let empty = meshes.add(build_trench_mesh(&[]));
+        let empty = meshes.add(empty_trench_mesh());
         commands.entity(te).insert(Mesh3d(empty)).remove::<Aabb>();
     }
 }
 
-/// Force-rebuild existing chunk meshes in-place after new terrace pads are registered.
+/// Create a chunk or rebuild it after a terrace changes the terrain.
 pub fn refresh_chunk_mesh(
     commands: &mut Commands,
     terrain: &MountainTerrain,
@@ -514,7 +481,6 @@ pub fn refresh_chunk_mesh(
                 Mesh3d(mesh),
                 MeshMaterial3d(visuals.snow_material.clone()),
                 Transform::default(),
-                TerrainChunk,
             ))
             .id();
         visuals.chunks.insert(chunk_idx, ent);
@@ -570,28 +536,25 @@ pub fn update_trench_ribbon(
     let Ok(ball) = ball_q.get_single() else {
         return;
     };
-    if ball.d >= visuals.last_trench_d && ball.d - visuals.last_trench_d < 1.05 {
-        return;
+    if let Some(&(_, last_d, _, _)) = visuals.trench_rows.last() {
+        let step = ball.d - last_d;
+        if (0.0..1.05).contains(&step) {
+            return;
+        }
+        if !(0.0..=MAX_TRENCH_GAP).contains(&step) {
+            visuals.trench_rows.clear();
+        }
     }
-    if ball.d < visuals.last_trench_d
-        || (visuals.last_trench_d >= 0.0 && ball.d - visuals.last_trench_d > 8.0)
-    {
-        visuals.trench_rows.clear();
-    }
-    visuals.last_trench_d = ball.d;
     let width_mult = if ball.scooping { 1.65 } else { 1.0 };
     let hw = (ball.radius * 0.92 * width_mult).max(0.8);
     visuals
         .trench_rows
         .push((ball.x, ball.d, hw, ball.grounded));
-    if visuals.trench_rows.len() > 140 {
+    if visuals.trench_rows.len() > MAX_TRENCH_ROWS {
         visuals.trench_rows.remove(0);
     }
     if let Some(te) = visuals.trench_entity {
-        let m = meshes.add(build_trench_mesh_with_terrain(
-            &terrain,
-            &visuals.trench_rows,
-        ));
+        let m = meshes.add(build_trench_mesh(&terrain, &visuals.trench_rows));
         // Bevy recalculates bounds only for entities without an Aabb.
         commands.entity(te).insert(Mesh3d(m)).remove::<Aabb>();
     }
@@ -603,7 +566,7 @@ mod tests {
 
     #[test]
     fn terrace_pad_flattens_terrain_accurately() {
-        let mut t = MountainTerrain::new(1984);
+        let mut t = MountainTerrain::default();
         let pad_x = t.center_x(600.0);
         let target = t.add_terrace(pad_x, 600.0, 14.0, 12.0);
         assert!((t.height_at(pad_x, 600.0) - target).abs() < 1e-3);

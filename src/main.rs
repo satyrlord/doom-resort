@@ -33,8 +33,8 @@ use particles::{
 };
 use preview::{PreviewCapture, RequiredAssets, run_preview_capture};
 use snowball::{
-    CameraRig, Snowball, TrophySlot, attach_trophies, clear_stuck_trophies, setup_snowball,
-    step_snowball_physics, update_camera_rig,
+    CameraRig, Snowball, TrophySlot, attach_trophies, setup_snowball, step_snowball_physics,
+    update_ball_growth, update_camera_rig,
 };
 use state::{
     AppState, BystanderReactionEvent, DebrisBurstEvent, DestructionPopupEvent, FinishRunEvent,
@@ -63,7 +63,7 @@ struct RunWorld<'w, 's> {
     rig: ResMut<'w, CameraRig>,
     ball: Query<'w, 's, (&'static mut Snowball, &'static mut Transform)>,
     entities: Query<'w, 's, Entity, With<WorldEntity>>,
-    trophies: Query<'w, 's, (&'static mut TrophySlot, &'static mut Visibility)>,
+    trophies: Query<'w, 's, &'static mut Visibility, With<TrophySlot>>,
 }
 
 fn reset_world_on_start_or_menu(
@@ -74,36 +74,31 @@ fn reset_world_on_start_or_menu(
     mut session: ResMut<GameSession>,
     mut stats: ResMut<RunStats>,
 ) {
-    if let Some(ev) = events.read().last() {
+    let seed = if let Some(ev) = events.read().last() {
         session.mode = ev.mode;
-        session.run_seed = rand::random();
         next_state.set(AppState::Playing);
+        rand::random()
     } else if state.is_changed() && *state.get() == AppState::Menu {
-        session.run_seed = GameSession::default().run_seed;
+        config::MENU_SEED
     } else {
         return;
-    }
+    };
 
-    let seed = session.run_seed;
     session.lap = 1;
     session.finale_timer = 0.0;
     session.ski_school_hits = 0;
-    session.ski_school_awarded = false;
     session.last_tier = 1;
     session.status_toast = None;
 
-    stats.reset();
+    *stats = RunStats::default();
     clear_world_entities(&mut world.commands, &world.entities);
-    clear_stuck_trophies(world.trophies);
+    for mut visibility in &mut world.trophies {
+        *visibility = Visibility::Hidden;
+    }
     reset_terrain_chunks(&mut world.commands, &mut world.visuals, &mut world.meshes);
 
     *world.terrain = MountainTerrain::new(seed);
-    *world.director = WorldDirector {
-        next_d: 36.0,
-        seg_count: 0,
-        palace_spawned_lap: 0,
-        rng: rand::SeedableRng::seed_from_u64(seed as u64),
-    };
+    *world.director = WorldDirector::new(seed);
 
     if let Ok((mut ball, mut transform)) = world.ball.get_single_mut() {
         let sx = world.terrain.center_x(0.0);
@@ -161,7 +156,7 @@ fn handle_finish_run(
             session.mode == GameMode::ResortTour && stats.distance_m >= config::TOUR_DISTANCE
         }
         AppState::FinaleClimax => {
-            session.finale_timer -= time.delta_secs();
+            session.finale_timer -= time.delta_secs().min(0.05);
             session.finale_timer <= 0.0
         }
         AppState::Paused => requested,
@@ -226,7 +221,7 @@ fn path_after<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, Str
 fn add_gameplay(app: &mut App) {
     app.init_resource::<RequiredAssets>()
         .insert_resource(RunStats::default())
-        .insert_resource(MountainTerrain::new(1984))
+        .init_resource::<MountainTerrain>()
         .insert_resource(PlayerInput::default())
         .add_event::<RumbleEvent>()
         .add_event::<DestructionPopupEvent>()
@@ -259,22 +254,22 @@ fn add_gameplay(app: &mut App) {
             (
                 (
                     read_player_input,
-                    dispatch_rumble,
                     reset_world_on_start_or_menu,
                     clear_run_effects,
                     step_snowball_physics,
-                    update_camera_rig,
-                    stream_terrain_chunks,
-                    update_trench_ribbon,
-                    update_zone_lighting,
                     stream_world_segments,
-                )
-                    .chain(),
-                (
                     update_gondolas,
                     resolve_destructible_collisions,
                     update_bystanders_and_collisions,
                     handle_bystander_reactions,
+                    update_ball_growth,
+                )
+                    .chain(),
+                (
+                    update_camera_rig,
+                    stream_terrain_chunks,
+                    update_trench_ribbon,
+                    update_zone_lighting,
                     spawn_debris_bursts,
                     update_debris_and_remnants,
                     spawn_snow_bursts,
@@ -292,6 +287,7 @@ fn add_gameplay(app: &mut App) {
                     tick_popups,
                     spawn_popups,
                     update_hud,
+                    dispatch_rumble,
                 )
                     .chain(),
             )
@@ -312,7 +308,6 @@ fn main() -> AppExit {
         }
     };
 
-    // Offline WAV audio preview export for direct listening verification.
     if let Some(out_path) = audio_path {
         if let Err(err) = export_audio_preview(out_path) {
             eprintln!("Failed to export audio preview: {err}");

@@ -1,16 +1,4 @@
-//! 4-Zone Pure Destruction Buffet Director & GLB Scene Loader.
-//!
-//! Streams authentic 1980s Eastern Bloc ski resort setpieces ahead of the player:
-//!   - Zone 1 (0..1350m):    Varful Cetatii — Welcome Arch, Ski-School Snakes, Mici Plazas,
-//!     Jump Ramps aimed at Vintage Gondolas, Carpathian Spruce Glades.
-//!   - Zone 2 (1350..2750m): Satul Cabanelor — Timber Cabana Streets, Dacia/Trabant/Lada
-//!     Parking Lots, Thermal Hot-Tub Terraces, Brass-Band Gazebos.
-//!   - Zone 3 (2750..4350m): Bulevardul Sanatoriului — Brutalist Concrete Hotels (Hotel Carpati),
-//!     Ikarus-260 Bus Depots, Snow-Tractor Yards, Grand Slalom Plazas.
-//!   - Zone 4 (4350..5400m): Piata Congresului — Ceremonial Parade Gates, VIP Convoys,
-//!     and Palatul Sporturilor de Iarna '84 Grand Finale Palace!
-//!
-//! Zero enemies, zero tunnels/caves, zero yeti/monsters, zero powerup icons, zero gore!
+//! Stream resort segments ahead of the snowball. Both modes use the same zone layouts.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -69,17 +57,23 @@ pub struct ResortAssets {
 pub struct WorldDirector {
     pub next_d: f32,
     pub seg_count: u32,
-    pub palace_spawned_lap: u32,
+    pub palace_spawned: bool,
     pub rng: StdRng,
 }
 
 impl Default for WorldDirector {
     fn default() -> Self {
+        Self::new(crate::config::MENU_SEED)
+    }
+}
+
+impl WorldDirector {
+    pub fn new(seed: u32) -> Self {
         Self {
             next_d: 36.0,
             seg_count: 0,
-            palace_spawned_lap: 0,
-            rng: StdRng::seed_from_u64(1984),
+            palace_spawned: false,
+            rng: StdRng::seed_from_u64(u64::from(seed)),
         }
     }
 }
@@ -184,7 +178,6 @@ fn spawn_skier(
             score_value: 140,
             base_x: x,
             d,
-            y_offset: 0.0,
             phase: rng.gen_range(0.0..std::f32::consts::TAU),
             speed_downhill: rng.gen_range(2.6..4.8),
             weave_amp: if kind == BystanderKind::SkiSchool {
@@ -195,7 +188,6 @@ fn spawn_skier(
             tumbled: false,
             vel: Vec3::ZERO,
             ang_vel: Vec3::ZERO,
-            tumble_age: 0.0,
         },
     ));
 }
@@ -227,14 +219,12 @@ fn spawn_tourist(
             score_value: 180,
             base_x: x,
             d,
-            y_offset: 0.0,
             phase: rng.gen_range(0.0..std::f32::consts::TAU),
             speed_downhill: 0.0,
             weave_amp: 0.0,
             tumbled: false,
             vel: Vec3::ZERO,
             ang_vel: Vec3::ZERO,
-            tumble_age: 0.0,
         },
     ));
 }
@@ -259,8 +249,6 @@ fn random_retro_car(assets: &ResortAssets, rng: &mut StdRng) -> (Handle<Scene>, 
             material_sfx: SmashSfxKind::Car,
             mass_gain: 0.095,
             is_finale_palace: false,
-            debris_color: Color::srgb(0.75, 0.2, 0.16),
-            crushed: false,
         },
     )
 }
@@ -310,8 +298,6 @@ fn spawn_scenic_edges(
                     material_sfx: SmashSfxKind::Tree,
                     mass_gain: if tall { 0.06 } else { 0.035 },
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.32, 0.22, 0.14),
-                    crushed: false,
                 },
             );
         }
@@ -346,8 +332,6 @@ fn cabana(name: &'static str) -> Destructible {
         material_sfx: SmashSfxKind::Wood,
         mass_gain: 0.22,
         is_finale_palace: false,
-        debris_color: Color::srgb(0.45, 0.28, 0.14),
-        crushed: false,
     }
 }
 
@@ -362,8 +346,6 @@ fn streetlamp(name: &'static str) -> Destructible {
         material_sfx: SmashSfxKind::Glass,
         mass_gain: 0.04,
         is_finale_palace: false,
-        debris_color: Color::srgb(0.95, 0.80, 0.35),
-        crushed: false,
     }
 }
 
@@ -378,8 +360,6 @@ fn bus(name: &'static str, lei_value: u64, score_value: u64) -> Destructible {
         material_sfx: SmashSfxKind::Car,
         mass_gain: 0.22,
         is_finale_palace: false,
-        debris_color: Color::srgb(0.84, 0.58, 0.14),
-        crushed: false,
     }
 }
 
@@ -470,12 +450,9 @@ impl Segment<'_, '_, '_> {
                 material_sfx: SmashSfxKind::Concrete,
                 mass_gain: 0.25,
                 is_finale_palace: false,
-                debris_color: Color::srgb(0.65, 0.62, 0.58),
-                crushed: false,
             },
         );
         self.commands.entity(arch).insert(Arch);
-        // Immediate Tier-1 buffet right in front of the arch!
         for i in -2..=2 {
             let fx = acx + i as f32 * 5.2;
             let fy = self.terrain.height_at(fx, arch_d - 6.0);
@@ -495,12 +472,9 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Wood,
                     mass_gain: 0.03,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.45, 0.28, 0.14),
-                    crushed: false,
                 },
             );
         }
-        // Ski school welcoming line straight down the slope!
         for i in 0..10 {
             let sd = arch_d + 16.0 + i as f32 * 4.5;
             spawn_skier(
@@ -534,8 +508,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Wood,
                     mass_gain: 0.035,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.5, 0.3, 0.15),
-                    crushed: false,
                 },
             );
         }
@@ -562,11 +534,8 @@ impl Segment<'_, '_, '_> {
                 material_sfx: SmashSfxKind::Concrete,
                 mass_gain: 0.4,
                 is_finale_palace: true,
-                debris_color: Color::srgb(0.75, 0.72, 0.68),
-                crushed: false,
             },
         );
-        // Festive plaza crowd & glowing floodlight streetlamps flanking the Palace steps!
         for sx in [-18.0_f32, -10.0, 10.0, 18.0] {
             let lx = pcx + sx;
             let ld = pd - 20.0;
@@ -604,7 +573,6 @@ impl Segment<'_, '_, '_> {
     fn mici_plaza(mut self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Mici & Vin Fiert Plaza
         let py = self.terrain.add_terrace(cx0, d0 + 36.0, 26.0, 24.0);
         for kx in [-12.0_f32, 0.0, 12.0] {
             spawn_destr(
@@ -623,8 +591,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Wood,
                     mass_gain: 0.14,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.65, 0.25, 0.18),
-                    crushed: false,
                 },
             );
         }
@@ -645,8 +611,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Wood,
                     mass_gain: 0.03,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.42, 0.28, 0.15),
-                    crushed: false,
                 },
             );
         }
@@ -667,8 +631,6 @@ impl Segment<'_, '_, '_> {
                 material_sfx: SmashSfxKind::Wood,
                 mass_gain: 0.05,
                 is_finale_palace: false,
-                debris_color: Color::srgb(0.85, 0.80, 0.68),
-                crushed: false,
             },
         );
         88.0
@@ -677,7 +639,6 @@ impl Segment<'_, '_, '_> {
     fn gondola_line(self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Jump Ramp aimed straight at Vintage Gondola Line!
         let ramp_x = cx0 + self.rng.gen_range(-8.0..8.0);
         let ramp_y = self.terrain.add_ramp(ramp_x, d0 + 10.0, 12.4, 4.2, 3.65);
         self.commands.spawn((
@@ -705,8 +666,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Concrete,
                     mass_gain: 0.14,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.45, 0.48, 0.52),
-                    crushed: false,
                 },
             );
         }
@@ -734,8 +693,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Glass,
                     mass_gain: 0.18,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.75, 0.14, 0.14),
-                    crushed: false,
                 },
             ));
         }
@@ -757,7 +714,6 @@ impl Segment<'_, '_, '_> {
     fn ski_school(self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Festive Ski-School Snake + Small Spruce Slalom + Benches
         let lead_u = self.rng.gen_range(-10.0..10.0);
         for i in 0..11 {
             let sd = d0 + 12.0 + i as f32 * 4.8;
@@ -790,8 +746,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Wood,
                     mass_gain: 0.032,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.42, 0.27, 0.14),
-                    crushed: false,
                 },
             );
         }
@@ -818,8 +772,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Tree,
                     mass_gain: 0.05,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.18, 0.32, 0.18),
-                    crushed: false,
                 },
             );
         }
@@ -829,7 +781,6 @@ impl Segment<'_, '_, '_> {
     fn parking_lot(mut self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // 1980s Eastern-Bloc Resort Parking Lot (Dacias, Trabants, Ladas!)
         let py = self.terrain.add_terrace(cx0, d0 + 40.0, 28.0, 28.0);
         for row in 0..3 {
             let rd = d0 + 22.0 + row as f32 * 16.0;
@@ -856,7 +807,6 @@ impl Segment<'_, '_, '_> {
     fn cabana_street(mut self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Timber Cabana Village Street + Streetlamps
         let py = self.terrain.add_terrace(cx0, d0 + 42.0, 32.0, 28.0);
         for side in [-1.0_f32, 1.0] {
             spawn_destr(
@@ -885,7 +835,6 @@ impl Segment<'_, '_, '_> {
     fn thermal_terrace(mut self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Thermal Hot-Tub Terrace & Brass-Band Gazebo
         let py = self.terrain.add_terrace(cx0, d0 + 38.0, 26.0, 24.0);
         spawn_destr(
             self.commands,
@@ -903,8 +852,6 @@ impl Segment<'_, '_, '_> {
                 material_sfx: SmashSfxKind::Wood,
                 mass_gain: 0.16,
                 is_finale_palace: false,
-                debris_color: Color::srgb(0.68, 0.14, 0.14),
-                crushed: false,
             },
         );
         spawn_destr(
@@ -923,8 +870,6 @@ impl Segment<'_, '_, '_> {
                 material_sfx: SmashSfxKind::Wood,
                 mass_gain: 0.12,
                 is_finale_palace: false,
-                debris_color: Color::srgb(0.22, 0.72, 0.78),
-                crushed: false,
             },
         );
         self.spawn_crowd(16, 18.0, 20.0..54.0, "Festival Dancer", 65_000);
@@ -934,7 +879,6 @@ impl Segment<'_, '_, '_> {
     fn hotel_strip(mut self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Brutalist Hotel Carpati Strip (emissive warm windows + glowing lamps!)
         let py = self.terrain.add_terrace(cx0, d0 + 48.0, 36.0, 30.0);
         for side in [-1.0_f32, 1.0] {
             spawn_destr(
@@ -953,12 +897,9 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Concrete,
                     mass_gain: 0.30,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.58, 0.56, 0.52),
-                    crushed: false,
                 },
             );
         }
-        // Warm streetlamp glow down the hotel boulevard
         for ld in [d0 + 20.0, d0 + 46.0] {
             for side in [-1.0_f32, 1.0] {
                 let lx = cx0 + side * 8.5;
@@ -982,7 +923,6 @@ impl Segment<'_, '_, '_> {
                 ));
             }
         }
-        // Cars parked along the center
         for col in [-4.5_f32, 4.5] {
             let (scene, car) = random_retro_car(self.assets, self.rng);
             spawn_destr(
@@ -1001,7 +941,6 @@ impl Segment<'_, '_, '_> {
     fn bus_depot(mut self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Ikarus-260 Ski Bus Depot & Snow-Tractor Yard!
         let py = self.terrain.add_terrace(cx0, d0 + 44.0, 32.0, 28.0);
         for bx in [-14.0_f32, 0.0, 14.0] {
             spawn_destr(
@@ -1030,8 +969,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Car,
                     mass_gain: 0.15,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.82, 0.25, 0.09),
-                    crushed: false,
                 },
             );
         }
@@ -1042,7 +979,6 @@ impl Segment<'_, '_, '_> {
     fn slalom_jump(self) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Grand Slalom Jump Plaza + Cabana Row + Crowds
         let rx = cx0 + self.rng.gen_range(-10.0..10.0);
         let ry = self.terrain.add_ramp(rx, d0 + 12.0, 12.4, 4.2, 3.65);
         self.commands.spawn((
@@ -1077,7 +1013,6 @@ impl Segment<'_, '_, '_> {
     fn parade(mut self, seg: u32) -> f32 {
         let d0 = self.d0;
         let cx0 = self.terrain.center_x(d0);
-        // Zone 4: Piata Congresului Ceremonial Parade Approach!
         let py = self.terrain.add_terrace(cx0, d0 + 40.0, 34.0, 28.0);
         if seg.is_multiple_of(2) {
             let arch = spawn_destr(
@@ -1096,8 +1031,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Concrete,
                     mass_gain: 0.24,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.65, 0.62, 0.58),
-                    crushed: false,
                 },
             );
             self.commands.entity(arch).insert(Arch);
@@ -1118,8 +1051,6 @@ impl Segment<'_, '_, '_> {
                         material_sfx: SmashSfxKind::Wood,
                         mass_gain: 0.06,
                         is_finale_palace: false,
-                        debris_color: Color::srgb(0.75, 0.14, 0.14),
-                        crushed: false,
                     },
                 );
             }
@@ -1150,8 +1081,6 @@ impl Segment<'_, '_, '_> {
                     material_sfx: SmashSfxKind::Wood,
                     mass_gain: 0.18,
                     is_finale_palace: false,
-                    debris_color: Color::srgb(0.68, 0.14, 0.14),
-                    crushed: false,
                 },
             );
         }
@@ -1178,9 +1107,7 @@ impl WorldGeneration<'_> {
 
         let d_mod = d0.rem_euclid(TOUR_DISTANCE);
         let want_palace = match mode {
-            GameMode::ResortTour => {
-                d0 >= PALACE_DISTANCE - 40.0 && director.palace_spawned_lap == 0
-            }
+            GameMode::ResortTour => d0 >= PALACE_DISTANCE - 40.0 && !director.palace_spawned,
             GameMode::EndlessCarnival => {
                 (PALACE_DISTANCE - 60.0..=PALACE_DISTANCE + 40.0).contains(&d_mod)
             }
@@ -1197,7 +1124,7 @@ impl WorldGeneration<'_> {
             segment.opening();
             (80.0, 5.0)
         } else if want_palace {
-            director.palace_spawned_lap += 1;
+            director.palace_spawned = true;
             segment.palace();
             (130.0, 10.0)
         } else {
@@ -1268,13 +1195,7 @@ fn only_endless_carnival_repeats_the_palace_on_the_second_lap() {
             .init_resource::<Assets<Mesh>>()
             .init_resource::<MountainTerrain>()
             .init_resource::<WorldDirector>()
-            .insert_resource(TerrainVisuals {
-                snow_material: default(),
-                chunks: default(),
-                trench_entity: None,
-                trench_rows: vec![],
-                last_trench_d: -999.0,
-            })
+            .init_resource::<TerrainVisuals>()
             .add_systems(
                 Update,
                 move |mut commands: Commands, mut generation: WorldGeneration| {

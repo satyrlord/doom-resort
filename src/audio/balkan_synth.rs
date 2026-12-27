@@ -1,12 +1,8 @@
-//! Real-time Balkan Gypsy Brass Band (fanfara / trubaci) synthesizer.
-//!
-//! Features D Hijaz / Phrygian Dominant and G Harmonic Minor harmonies,
-//! 6 synthesized instruments (Helicon/Tuba, Baritone Horns, Lead Trumpet with
-//! vibrato & grace-note triluri ornaments, Harmonized 2nd Trumpet, Accordion/Clarinet
-//! counter-voice, and Tapan/Snare/Cymbal percussion), 3 rotating 16-bar melodic
-//! sections, shared stereo Schroeder reverb, and one-shot brass fanfares.
+//! The fallback brass band and the fanfares used with all music sources.
 
 use std::f32::consts::TAU;
+
+use super::NoiseRng;
 
 pub const SAMPLE_RATE: f32 = 44_100.0;
 
@@ -56,29 +52,7 @@ impl BandPass {
     }
 }
 
-/// Tiny deterministic PRNG for snare/cymbal bursts inside the audio thread.
-#[derive(Clone, Copy)]
-struct NoiseRng {
-    state: u32,
-}
-
-impl NoiseRng {
-    fn new(seed: u32) -> Self {
-        Self { state: seed.max(1) }
-    }
-
-    #[inline]
-    fn next_bipolar(&mut self) -> f32 {
-        let mut x = self.state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.state = x;
-        ((x as f32) / (u32::MAX as f32)) * 2.0 - 1.0
-    }
-}
-
-/// Compact Schroeder stereo reverb simulating a lively alpine valley brass hall.
+/// Stereo Schroeder reverb for the brass band.
 struct StereoReverb {
     comb_l: [Vec<f32>; 4],
     comb_r: [Vec<f32>; 4],
@@ -210,8 +184,8 @@ impl ToneVoice {
     }
 }
 
-/// One-shot fanfare stab voice (tier up / palace collapse).
-#[derive(Clone, Copy)]
+/// One-shot fanfare for a new tier or the palace collapse.
+#[derive(Default)]
 struct FanfareState {
     active: bool,
     elapsed: f32,
@@ -220,20 +194,7 @@ struct FanfareState {
     lp: OnePole,
 }
 
-impl Default for FanfareState {
-    fn default() -> Self {
-        Self {
-            active: false,
-            elapsed: 0.0,
-            grand: false,
-            phases: [0.0; 4],
-            lp: OnePole::default(),
-        }
-    }
-}
-
-// Note encoding: (midi_note, harm_interval_semitones, duration_16ths, trill_flag)
-// 0 = rest. Scale reference: D Hijaz (D, Eb, F#, G, A, Bb, C) + G minor colors.
+// MIDI notes used by the backing band.
 const D3: u8 = 50;
 const EB3: u8 = 51;
 const FS3: u8 = 54;
@@ -278,8 +239,7 @@ const BASS_C: [u8; 32] = [
     C4, G3, EB3, BB3, A3, A3, D3, A3, // 13-16
 ];
 
-// Chord roots for baritone off-beat horn stabs (3rd & 5th built on top).
-// Tuples of 3 MIDI notes per bar (16 bars per section).
+// Each bar supplies three MIDI notes for the offbeat horns.
 const CHORDS_A: [[u8; 3]; 16] = [
     [D4, FS4, A4],
     [D4, FS4, A4],
@@ -338,9 +298,8 @@ const CHORDS_C: [[u8; 3]; 16] = [
     [D4, FS4, A4],
 ];
 
-// Melodic patterns: 8 bars x 8 eighth-notes per half-section (64 eighth-notes = 8 bars, repeated
-// with variation for 16 bars!). Each entry: (lead_note, harmony_offset_semitones, trill).
-// Use 0 for rest.
+// Each pair of 32-entry tables plays twice per 16-bar section.
+// Entries give the MIDI note (0 for a rest), harmony offset in semitones, and trill flag.
 const MELODY_A1: [(u8, i8, bool); 32] = [
     // Festive Romanian fanfara resort promenade in D Hijaz
     (A4, -4, false),
@@ -615,7 +574,7 @@ impl BalkanBrassSynth {
         self.fanfare.grand = grand;
     }
 
-    /// Rich brassy oscillator using band-limited harmonic sum (warm, punchy, never buzzy harsh).
+    /// Brightness controls the upper harmonics.
     #[inline]
     fn brass_wave(phase: f32, brightness: f32) -> f32 {
         let p = phase * TAU;
@@ -739,27 +698,10 @@ impl BalkanBrassSynth {
         self.sixteenth_index = self.sixteenth_index.wrapping_add(1);
     }
 
-    pub fn next_frame(&mut self) -> (f32, f32) {
-        let dt = 1.0 / SAMPLE_RATE;
-        // Smooth tempo & intensity ramp (114 BPM calm -> 134 BPM peak combo!)
-        self.smoothed_intensity +=
-            (self.intensity.clamp(0.0, 1.0) - self.smoothed_intensity) * 0.00025;
-        let bpm = 114.0 + 20.0 * self.smoothed_intensity;
-        let step_dur = 60.0 / (bpm * 4.0); // 16th-note duration
-
-        self.step_accum += dt;
-        if self.step_accum >= step_dur {
-            self.step_accum -= step_dur;
-            self.on_sixteenth(step_dur);
-        }
-
-        let t = self.sample_pos as f32 * dt;
-        self.sample_pos = self.sample_pos.wrapping_add(1);
-
+    fn low_brass(&mut self, dt: f32) -> (f32, f32) {
         let mut left = 0.0_f32;
         let mut right = 0.0_f32;
 
-        // 1. Helicon / Tuba (center)
         if self.tuba.active {
             let env = self.tuba.env(0.012, 0.055);
             let scoop = self.tuba.scoop * (-self.tuba.age * 38.0).exp();
@@ -772,7 +714,6 @@ impl BalkanBrassSynth {
             self.tuba.advance(dt, 0.055);
         }
 
-        // 2. Baritone Horns (stereo pair spread left/right)
         for (i, h) in self.horn.iter_mut().enumerate() {
             if h.active {
                 let env = h.env(0.010, 0.04);
@@ -793,38 +734,61 @@ impl BalkanBrassSynth {
             }
         }
 
-        // 3. Lead Trumpet (vibrato + crisp brass attack + Balkan triluri ornaments, slightly right)
-        if self.lead.active {
-            let env = self.lead.env(0.009, 0.05);
-            let scoop = self.lead.scoop * (-self.lead.age * 46.0).exp();
-            let vib = (t * TAU * 5.8).sin() * 0.17 * (self.lead.age * 4.5).clamp(0.0, 1.0);
-            let trill = if self.lead.trill_dir > 0.0 && self.lead.age < 0.11 {
-                if ((self.lead.age * 38.0) as i32) % 2 == 0 {
-                    1.0
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            };
-            let hz = midi_hz(self.lead.note + scoop + vib + trill);
-            self.lead.phase = (self.lead.phase + hz * dt).fract();
-            let bite = (-self.lead.age * 28.0).exp();
-            let raw = Self::brass_wave(
-                self.lead.phase,
-                0.88 + 0.18 * self.smoothed_intensity + 0.35 * bite,
-            );
-            let lip_puff = self.rng.next_bipolar() * (-self.lead.age * 95.0).exp() * 0.14;
-            let cutoff = 1200.0 + 720.0 * (1.0 - (-self.lead.age * 32.0).exp());
-            let formed = self.lead.bp.process(raw + lip_puff, cutoff, 0.44) * 0.76
-                + self.lead.lp.lp(raw, 0.44) * 0.50;
-            let s = formed * env * self.lead.vel * 0.27;
-            left += s * 0.38;
-            right += s * 0.70;
-            self.lead.advance(dt, 0.05);
+        (left, right)
+    }
+
+    fn lead_sample(&mut self, t: f32, dt: f32) -> f32 {
+        let env = self.lead.env(0.009, 0.05);
+        let scoop = self.lead.scoop * (-self.lead.age * 46.0).exp();
+        let vib = (t * TAU * 5.8).sin() * 0.17 * (self.lead.age * 4.5).clamp(0.0, 1.0);
+        let trill = if self.lead.trill_dir > 0.0
+            && self.lead.age < 0.11
+            && ((self.lead.age * 38.0) as i32) % 2 == 0
+        {
+            1.0
+        } else {
+            0.0
+        };
+        let hz = midi_hz(self.lead.note + scoop + vib + trill);
+        self.lead.phase = (self.lead.phase + hz * dt).fract();
+        let bite = (-self.lead.age * 28.0).exp();
+        let raw = Self::brass_wave(
+            self.lead.phase,
+            0.88 + 0.18 * self.smoothed_intensity + 0.35 * bite,
+        );
+        let lip_puff = self.rng.bipolar() * (-self.lead.age * 95.0).exp() * 0.14;
+        let cutoff = 1200.0 + 720.0 * (1.0 - (-self.lead.age * 32.0).exp());
+        let formed = self.lead.bp.process(raw + lip_puff, cutoff, 0.44) * 0.76
+            + self.lead.lp.lp(raw, 0.44) * 0.50;
+        let sample = formed * env * self.lead.vel * 0.27;
+        self.lead.advance(dt, 0.05);
+        sample
+    }
+
+    pub fn next_frame(&mut self) -> (f32, f32) {
+        let dt = 1.0 / SAMPLE_RATE;
+        self.smoothed_intensity +=
+            (self.intensity.clamp(0.0, 1.0) - self.smoothed_intensity) * 0.00025;
+        let bpm = 114.0 + 20.0 * self.smoothed_intensity;
+        let step_dur = 60.0 / (bpm * 4.0); // 16th-note duration
+
+        self.step_accum += dt;
+        if self.step_accum >= step_dur {
+            self.step_accum -= step_dur;
+            self.on_sixteenth(step_dur);
         }
 
-        // 4. Harmonized 2nd Trumpet (slightly left)
+        let t = self.sample_pos as f32 * dt;
+        self.sample_pos = self.sample_pos.wrapping_add(1);
+
+        let (mut left, mut right) = self.low_brass(dt);
+        if self.lead.active {
+            let s = self.lead_sample(t, dt);
+            left += s * 0.38;
+            right += s * 0.70;
+        }
+
+        // Harmony trumpet
         if self.harm.active {
             let env = self.harm.env(0.013, 0.05);
             let scoop = self.harm.scoop * (-self.harm.age * 40.0).exp();
@@ -840,7 +804,7 @@ impl BalkanBrassSynth {
             self.harm.advance(dt, 0.05);
         }
 
-        // 5. Accordion / Clarinet counter-voice (left-center)
+        // Reed counter-melody
         if self.reed.active {
             let env = self.reed.env(0.008, 0.03);
             let hz = midi_hz(self.reed.note);
@@ -852,12 +816,12 @@ impl BalkanBrassSynth {
             self.reed.advance(dt, 0.03);
         }
 
-        // 6. Tapan / Davul (booming bass drum)
+        // Bass drum
         if self.kick_age < 0.26 {
             let pitch = 48.0 + 108.0 * (-self.kick_age * 28.0).exp();
             self.kick_phase = (self.kick_phase + pitch * dt).fract();
             let body = (self.kick_phase * TAU).sin() * (-self.kick_age * 11.5).exp();
-            let slap = self.rng.next_bipolar() * (-self.kick_age * 70.0).exp() * 0.22;
+            let slap = self.rng.bipolar() * (-self.kick_age * 70.0).exp() * 0.22;
             let s = (body * 0.42 + slap) * (0.72 + 0.28 * self.smoothed_intensity);
             left += s;
             right += s;
@@ -866,7 +830,7 @@ impl BalkanBrassSynth {
 
         // Marching snare
         if self.snare_age < 0.13 {
-            let noise = self.rng.next_bipolar();
+            let noise = self.rng.bipolar();
             let hp = noise - self.snare_lp.lp(noise, 0.18);
             let s = hp * (-self.snare_age * 32.0).exp() * self.snare_accent * 0.16;
             left += s * 0.48;
@@ -874,9 +838,9 @@ impl BalkanBrassSynth {
             self.snare_age += dt;
         }
 
-        // Brass cymbal splash on phrase turnarounds (kept crisp and airy)
+        // Cymbal
         if self.cym_age < 0.48 {
-            let noise = self.rng.next_bipolar();
+            let noise = self.rng.bipolar();
             let hp = noise - self.cym_lp.lp(noise, 0.28);
             let s =
                 hp * (-self.cym_age * 7.2).exp() * 0.055 * (0.5 + 0.5 * self.smoothed_intensity);

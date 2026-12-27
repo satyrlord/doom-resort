@@ -6,7 +6,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
-use crate::config::{TOUR_DISTANCE, ZONE_1_END, ZONE_2_END, ZONE_3_END};
+use crate::config::{TOUR_DISTANCE, zone_for_distance};
 use crate::snowball::Snowball;
 
 #[derive(Component)]
@@ -25,7 +25,7 @@ struct LightPreset {
 }
 
 const PRESETS: [LightPreset; 4] = [
-    // Zone 1: Crisp sunny golden Carpathian afternoon (balanced contrast)
+    // Zone 1: Afternoon
     LightPreset {
         sky: [0.34, 0.60, 0.89],
         fog: [0.74, 0.85, 0.96],
@@ -36,7 +36,7 @@ const PRESETS: [LightPreset; 4] = [
         ambient_color: [0.68, 0.81, 0.99],
         ambient_brightness: 620.0,
     },
-    // Zone 2: Warm golden-hour Carpathian alpenglow
+    // Zone 2: Alpenglow
     LightPreset {
         sky: [0.68, 0.56, 0.68],
         fog: [0.89, 0.78, 0.74],
@@ -47,7 +47,7 @@ const PRESETS: [LightPreset; 4] = [
         ambient_color: [0.76, 0.82, 0.98],
         ambient_brightness: 640.0,
     },
-    // Zone 3: Dramatic amber-violet dusk where hotel windows & streetlamps pop with Bloom!
+    // Zone 3: Dusk
     LightPreset {
         sky: [0.22, 0.24, 0.44],
         fog: [0.38, 0.36, 0.56],
@@ -58,7 +58,7 @@ const PRESETS: [LightPreset; 4] = [
         ambient_color: [0.58, 0.66, 0.96],
         ambient_brightness: 580.0,
     },
-    // Zone 4: Festive cobalt blue-hour twilight floodlighting the Winter Congress Palace
+    // Zone 4: Twilight
     LightPreset {
         sky: [0.11, 0.18, 0.38],
         fog: [0.22, 0.30, 0.52],
@@ -83,24 +83,14 @@ fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-pub fn preset_for_distance(d: f32) -> (Color, Color, f32, Color, f32, Vec3, Color, f32) {
-    let m = d.rem_euclid(TOUR_DISTANCE);
-    let (i0, i1, t) = if m < ZONE_1_END {
-        (0, 1, ((m - (ZONE_1_END - 240.0)) / 240.0).clamp(0.0, 1.0))
-    } else if m < ZONE_2_END {
-        (1, 2, ((m - (ZONE_2_END - 240.0)) / 240.0).clamp(0.0, 1.0))
-    } else if m < ZONE_3_END {
-        (2, 3, ((m - (ZONE_3_END - 240.0)) / 240.0).clamp(0.0, 1.0))
-    } else {
-        (
-            3,
-            0,
-            ((m - (TOUR_DISTANCE - 220.0)) / 220.0).clamp(0.0, 1.0),
-        )
-    };
+fn preset_for_distance(d: f32) -> (Color, Color, f32, Color, f32, Vec3, Color, f32) {
+    let zone = zone_for_distance(d);
+    let next = zone.index as usize % PRESETS.len();
+    let fade = if next == 0 { 220.0 } else { 240.0 };
+    let t = ((d.rem_euclid(TOUR_DISTANCE) - (zone.end_d - fade)) / fade).clamp(0.0, 1.0);
     let s = t * t * (3.0 - 2.0 * t);
-    let a = PRESETS[i0];
-    let b = PRESETS[i1];
+    let a = PRESETS[zone.index as usize - 1];
+    let b = PRESETS[next];
     (
         lerp3(a.sky, b.sky, s),
         lerp3(a.fog, b.fog, s),
@@ -194,5 +184,26 @@ pub fn update_zone_lighting(
     if let Ok(mut fog) = fog_q.get_single_mut() {
         fog.color = fog_col;
         fog.falloff = FogFalloff::ExponentialSquared { density: fog_dens };
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn lighting_blends_into_the_next_zone_and_wraps_at_the_finish() {
+    use crate::config::{ZONE_1_END, ZONE_2_END, ZONE_3_END};
+
+    for (end, fade, from, to) in [
+        (ZONE_1_END, 240.0, 0, 1),
+        (ZONE_2_END, 240.0, 1, 2),
+        (ZONE_3_END, 240.0, 2, 3),
+        (TOUR_DISTANCE, 220.0, 3, 0),
+    ] {
+        let start = PRESETS[from].sun_lux;
+        let finish = PRESETS[to].sun_lux;
+        let lux = |d| preset_for_distance(d).4;
+        assert_eq!(lux(end - fade), start);
+        assert_eq!(lux(end - fade * 0.5), (start + finish) * 0.5);
+        assert_eq!(lux(end), finish);
+        assert_eq!(lux(end + TOUR_DISTANCE), finish);
     }
 }

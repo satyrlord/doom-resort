@@ -1,5 +1,4 @@
-//! Official 1980s bureaucratic cream-paper State Tourism Damage Protocol
-//! ("COMITETUL DE STAT PENTRU TURISM -- PROCES-VERBAL DE DAUNE #1984").
+//! End-of-run damage report and local records.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -21,13 +20,7 @@ pub struct ReportRoot;
 #[derive(Component)]
 pub struct ReportContentBox;
 
-#[derive(Component)]
-pub struct ReportBtn {
-    pub index: usize,
-    pub action: ReportAction,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportAction {
     RollAgain,
     SwitchMode,
@@ -44,7 +37,7 @@ pub struct ReportNav {
 /// Ignore a late hop or slam press, which shares its button with confirm.
 const CONFIRM_DELAY_SECS: f32 = 0.6;
 
-fn spawn_report_btn(parent: &mut ChildBuilder, label: &str, marker: ReportBtn) {
+fn spawn_report_btn(parent: &mut ChildBuilder, label: &str, marker: ReportAction) {
     parent
         .spawn((
             Button,
@@ -109,7 +102,6 @@ pub fn spawn_report_ui(mut commands: Commands) {
                     BackgroundColor(COL_CREAM),
                 ))
                 .with_children(|paper| {
-                    // Header crimson stripe
                     paper
                         .spawn((
                             Node {
@@ -149,30 +141,9 @@ pub fn spawn_report_ui(mut commands: Commands) {
                             ..default()
                         })
                         .with_children(|row| {
-                            spawn_report_btn(
-                                row,
-                                "ROLL AGAIN",
-                                ReportBtn {
-                                    index: 0,
-                                    action: ReportAction::RollAgain,
-                                },
-                            );
-                            spawn_report_btn(
-                                row,
-                                "SWITCH MODE",
-                                ReportBtn {
-                                    index: 1,
-                                    action: ReportAction::SwitchMode,
-                                },
-                            );
-                            spawn_report_btn(
-                                row,
-                                "MAIN MENU",
-                                ReportBtn {
-                                    index: 2,
-                                    action: ReportAction::MainMenu,
-                                },
-                            );
+                            spawn_report_btn(row, "ROLL AGAIN", ReportAction::RollAgain);
+                            spawn_report_btn(row, "SWITCH MODE", ReportAction::SwitchMode);
+                            spawn_report_btn(row, "MAIN MENU", ReportAction::MainMenu);
                         });
                 });
         });
@@ -183,22 +154,16 @@ pub fn populate_report_on_enter(
     stats: Res<RunStats>,
     store: Res<HighScoreStore>,
     box_q: Query<Entity, With<ReportContentBox>>,
-    children_q: Query<&Children>,
 ) {
     let Ok(container) = box_q.get_single() else {
         return;
     };
-    if let Ok(children) = children_q.get(container) {
-        for &c in children.iter() {
-            commands.entity(c).despawn_recursive();
-        }
-    }
+    commands.entity(container).despawn_descendants();
 
     let mut items: Vec<(&String, &(u32, u64))> = stats.itemized.iter().collect();
     items.sort_by_key(|item| std::cmp::Reverse(item.1.1));
 
     commands.entity(container).with_children(|p| {
-        // Bold whimsical official stamp
         p.spawn((
             Node {
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
@@ -221,36 +186,32 @@ pub fn populate_report_on_enter(
             ));
         });
 
-        // Summary metrics line
-        p.spawn((
-            Text::new(format!(
-                "SCORE: {}   |   GUESTS: {}   |   HATS: {}   |   \
-                MAX DIAM: {:.1}m   |   PEAK COMBO: x{}   |   TIME: {}",
+        for line in [
+            format!(
+                "SCORE: {}   |   GUESTS: {}   |   HATS: {}",
                 fmt_commas(stats.score),
                 stats.bystanders_tumbled,
                 stats.hats_knocked_off,
+            ),
+            format!(
+                "MAX DIAM: {:.1}m   |   PEAK COMBO: x{}   |   TIME: {}",
                 stats.max_diameter_m,
                 stats.max_combo,
                 fmt_time(stats.elapsed_secs),
-            )),
-            TextFont {
-                font_size: 13.0,
-                ..default()
-            },
-            TextColor(COL_INK),
-        ));
+            ),
+        ] {
+            p.spawn((
+                Text::new(line),
+                TextFont {
+                    font_size: 13.0,
+                    ..default()
+                },
+                TextColor(COL_INK),
+            ));
+        }
 
-        p.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(2.0),
-                margin: UiRect::vertical(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(COL_INK.with_alpha(0.35)),
-        ));
+        spawn_divider(p, 4.0, COL_INK.with_alpha(0.35));
 
-        // Top 8 itemized destroyed lines
         for &(name, &(count, lei)) in items.iter().take(8) {
             p.spawn(Node {
                 width: Val::Percent(100.0),
@@ -288,15 +249,7 @@ pub fn populate_report_on_enter(
             ));
         }
 
-        p.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(2.0),
-                margin: UiRect::vertical(Val::Px(5.0)),
-                ..default()
-            },
-            BackgroundColor(COL_INK),
-        ));
+        spawn_divider(p, 5.0, COL_INK);
 
         p.spawn((
             Text::new(format!("GRAND TOTAL: {}", fmt_lei(stats.total_lei))),
@@ -309,6 +262,18 @@ pub fn populate_report_on_enter(
 
         spawn_local_records(p, &store);
     });
+}
+
+fn spawn_divider(parent: &mut ChildBuilder, margin: f32, color: Color) {
+    parent.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(2.0),
+            margin: UiRect::vertical(Val::Px(margin)),
+            ..default()
+        },
+        BackgroundColor(color),
+    ));
 }
 
 fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
@@ -326,11 +291,8 @@ fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
             },
         ));
         for (i, e) in store.entries.iter().take(5).enumerate() {
-            let mark = if store.last_inserted_index == Some(i) {
-                " <-- THIS RUN"
-            } else {
-                ""
-            };
+            let current = store.last_inserted_index == Some(i);
+            let mark = if current { " <-- THIS RUN" } else { "" };
             p.spawn((
                 Text::new(format!(
                     "#{}  {} pts  |  {}  |  {}{}",
@@ -344,11 +306,7 @@ fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
                     font_size: 13.0,
                     ..default()
                 },
-                TextColor(if store.last_inserted_index == Some(i) {
-                    COL_CRIMSON
-                } else {
-                    COL_INK
-                }),
+                TextColor(if current { COL_CRIMSON } else { COL_INK }),
             ));
         }
     }
@@ -357,8 +315,8 @@ fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
 #[derive(SystemParam)]
 pub struct ReportUi<'w, 's> {
     root: Query<'w, 's, &'static mut Node, With<ReportRoot>>,
-    buttons: Query<'w, 's, ButtonStyle<ReportBtn>>,
-    mouse: MouseChanges<'w, 's, ReportBtn>,
+    buttons: Query<'w, 's, ButtonStyle<ReportAction>>,
+    mouse: MouseChanges<'w, 's, ReportAction>,
     nav: ResMut<'w, ReportNav>,
     audio: Res<'w, AudioEngine>,
 }
@@ -393,17 +351,22 @@ pub fn update_report_ui(
 
 impl ReportUi<'_, '_> {
     fn handle_input(&mut self, input: &PlayerInput) -> Option<ReportAction> {
-        move_focus(input, &mut self.nav.index, 3, &self.audio);
+        move_focus(
+            input,
+            &mut self.nav.index,
+            ReportAction::MainMenu as usize + 1,
+            &self.audio,
+        );
         let confirm = input.menu_confirm && self.nav.open_secs > CONFIRM_DELAY_SECS;
         let triggered = button_action(
             &mut self.nav.index,
             confirm,
             self.buttons.iter().map(|(btn, _, _)| btn),
             &self.mouse,
-            |btn| (btn.index, btn.action),
+            |action| action as usize,
         );
         for (b, mut bg, mut border) in &mut self.buttons {
-            if b.index == self.nav.index {
+            if *b as usize == self.nav.index {
                 bg.0 = COL_CRIMSON;
                 border.0 = COL_GOLD;
             } else {

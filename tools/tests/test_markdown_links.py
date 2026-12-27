@@ -12,7 +12,8 @@ CHECKER = ROOT / "tools/check-markdown-links.py"
 
 
 class MarkdownLinkTests(unittest.TestCase):
-    def run_checker(self, files: dict[str, str], ignore: str = "") -> subprocess.CompletedProcess:
+    def run_checker(self, files: dict[str, str], ignore: str = "", *,
+                    untracked: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         env = {key: value for key, value in os.environ.items()
                if not key.upper().startswith("GIT_")}
         folder = tempfile.TemporaryDirectory(prefix="markdown-links-")
@@ -21,31 +22,33 @@ class MarkdownLinkTests(unittest.TestCase):
         subprocess.run(["git", "init", "--quiet"], cwd=repo, env=env,
                        capture_output=True, check=True)
         (repo / ".gitignore").write_text(ignore, encoding="utf-8")
-        for name, text in files.items():
-            path = repo / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+        def write_files(entries):
+            for name, text in entries.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+
+        write_files(files)
         subprocess.run(["git", "add", "--all"], cwd=repo, env=env,
                        capture_output=True, check=True)
+        write_files(untracked or {})
         return subprocess.run([sys.executable, str(CHECKER), "--root", str(repo)],
                               env=env, capture_output=True, text=True)
 
-    def test_valid_links_pass(self):
+    def test_valid_links_to_tracked_and_untracked_files_pass(self):
         checked = self.run_checker({
             "docs/guide.md": "# Guide\n\n## Set up the `tool`\n\n## Notes\n\n## Notes\n",
-            "docs/new.md": "# New\n",
             "src/main.rs": "fn main() {}\n",
             "README.md": (
                 "# Read me\n\n"
                 "[Guide](docs/guide.md), [tool](docs/guide.md#set-up-the-tool),\n"
                 "[second notes](docs/guide.md#notes-1), [top](#read-me),\n"
-                "[source](src/main.rs), [folder](src/), [site](https://example.com),\n"
+                "[new](docs/new.md#new), [source](src/main.rs), [folder](src/), [site](https://example.com),\n"
                 "[ref]: <docs/guide.md#notes>\n\n"
                 "Code is not a link: `[x](missing.md)`.\n\n"
                 "```text\n[y](missing.md)\n```\n"
             ),
-        }, ignore="")
-        # A file that Git does not ignore is a valid target before its commit.
+        }, untracked={"docs/new.md": "# New\n"})
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertIn("PASS", checked.stdout)
 

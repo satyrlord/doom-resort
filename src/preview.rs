@@ -1,10 +1,4 @@
-//! CLI screenshot verification mode (`--capture-preview <dir>`).
-//! Waits until key textures & GLB models finish loading, then captures 5 live 3D frames:
-//!   1. `01_menu_vista.png`
-//!   2. `02_zone1_piste.png`
-//!   3. `03_zone2_cabanas_dacias.png`
-//!   4. `04_zone3_hotels_dusk.png`
-//!   5. `05_zone4_palace_finale.png`
+//! Capture the menu and one live frame in each zone after the required assets load.
 
 use bevy::app::AppExit;
 use bevy::asset::{LoadState, UntypedAssetId, UntypedAssetLoadFailedEvent};
@@ -172,7 +166,6 @@ impl PreviewScene<'_, '_> {
         }
         self.session.last_tier = base_crush_tier(zone.radius);
         self.visuals.trench_rows.clear();
-        self.visuals.last_trench_d = -999.0;
         for popup in &self.popups {
             commands.entity(popup).despawn_recursive();
         }
@@ -273,7 +266,7 @@ pub fn run_preview_capture(
 #[test]
 fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
     let mut app = App::new();
-    let mut terrain = MountainTerrain::new(1984);
+    let mut terrain = MountainTerrain::default();
     let zone = &ZONES[3];
     let cx = terrain.center_x(zone.distance);
     let pad_y = terrain.add_terrace(cx, zone.distance - 10.0, 34.0, 28.0);
@@ -294,11 +287,8 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
             ..default()
         })
         .insert_resource(TerrainVisuals {
-            snow_material: default(),
-            chunks: default(),
-            trench_entity: None,
             trench_rows: vec![(0.0, 10.0, 1.0, true)],
-            last_trench_d: 10.0,
+            ..default()
         })
         .add_systems(Update, |mut commands: Commands, mut scene: PreviewScene| {
             scene.stage_ball(&mut commands, &ZONES[3]);
@@ -318,4 +308,10 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
     );
     assert!((staged.y - (pad_y + zone.radius * 0.94)).abs() < 1e-3);
     assert!(!app.world().resource::<CameraRig>().initialized);
+    assert!(
+        app.world()
+            .resource::<TerrainVisuals>()
+            .trench_rows
+            .is_empty()
+    );
 }

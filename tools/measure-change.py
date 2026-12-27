@@ -15,9 +15,12 @@ The script compares the worktree, untracked Rust files included, with REV
 - Each jscpd clone of which one copy has a changed line. Each clone is a
   finding.
 
-Only Rust files under src/ are measured. Exclude files under a
-tests folder, files named tests.rs or *_tests.rs, the files of external
-#[cfg(test)] modules and their child modules, and inline #[cfg(test)] items.
+The script measures only Rust files in src/. It excludes this test code:
+
+- files in a tests folder and files named tests.rs or *_tests.rs
+- the files of external #[cfg(test)] modules and their child modules
+- inline #[cfg(test)] items
+
 The exit code is 1 if there is a finding, Git cannot read the change, or a
 required tool or the requested coverage file is missing. Otherwise it is 0.
 """
@@ -324,7 +327,7 @@ def complexity_units(paths):
     """rust-code-analysis-cli output for each path."""
     analyser = tool('rust-code-analysis-cli')
     if analyser is None:
-        raise SystemExit('rust-code-analysis-cli is missing: see the quality gate in README.md.')
+        raise SystemExit('rust-code-analysis-cli is missing. Install it with the command in README.md.')
     units = {}
     for path in paths:
         try:
@@ -340,7 +343,7 @@ def complexity_units(paths):
 def duplication_report():
     jscpd = shutil.which('jscpd', path=str(ROOT / 'node_modules' / '.bin'))
     if jscpd is None:
-        raise SystemExit('jscpd is missing: run npm ci.')
+        raise SystemExit('jscpd is missing. Run npm ci.')
     OUTPUT.mkdir(parents=True, exist_ok=True)
     folder = OUTPUT / 'jscpd'
     pattern = f'{SOURCE_ROOT}/**/*.rs'
@@ -396,7 +399,7 @@ def main(arguments=None):
     if options.lcov is not None:
         lcov = Path(options.lcov)
         if not lcov.is_file():
-            print(f'No coverage file at {lcov}. Run cargo llvm-cov first (only when explicitly ordered).')
+            print(f'No coverage file at {lcov}. Specify an existing LCOV file or omit --lcov.')
             return 1
         stale = stale_files(lcov, ROOT, changed)
         if stale:

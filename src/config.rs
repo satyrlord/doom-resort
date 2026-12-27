@@ -1,4 +1,6 @@
-//! Core gameplay, pacing, zone, and crush-tier constants for Doom Resort: Piscu Rosu '84.
+//! Tour distances, terrain, and snowball tuning.
+
+pub const MENU_SEED: u32 = 1984;
 
 pub const TOUR_DISTANCE: f32 = 5400.0;
 pub const PALACE_DISTANCE: f32 = 5180.0;
@@ -12,7 +14,6 @@ pub const CHUNK_ROWS: usize = 10;
 pub const SPAWN_AHEAD: f32 = 360.0;
 pub const DESPAWN_BEHIND: f32 = 95.0;
 
-// Relaxed, readable pacing (~4.5 - 5.5 minutes for the 5400m Resort Tour).
 pub const BASE_CRUISE_SPEED: f32 = 13.5;
 pub const MAX_CRUISE_SPEED: f32 = 20.5;
 pub const BRAKE_MIN_SPEED: f32 = 8.5;
@@ -38,8 +39,6 @@ pub const ZONE_3_END: f32 = 4350.0;
 pub struct ZoneInfo {
     pub index: u8,
     pub name: &'static str,
-    pub subtitle: &'static str,
-    pub start_d: f32,
     pub end_d: f32,
 }
 
@@ -47,29 +46,21 @@ pub const ZONES: [ZoneInfo; 4] = [
     ZoneInfo {
         index: 1,
         name: "ZONE 1: VARFUL CETATII",
-        subtitle: "Ski School, Mici Plazas & Vintage Gondolas",
-        start_d: 0.0,
         end_d: ZONE_1_END,
     },
     ZoneInfo {
         index: 2,
         name: "ZONE 2: SATUL CABANELOR",
-        subtitle: "Timber Lodges, Hot Tubs & Dacia Lots",
-        start_d: ZONE_1_END,
         end_d: ZONE_2_END,
     },
     ZoneInfo {
         index: 3,
         name: "ZONE 3: BULEVARDUL SANATORIULUI",
-        subtitle: "Brutalist Hotels & Ikarus Bus Depots",
-        start_d: ZONE_2_END,
         end_d: ZONE_3_END,
     },
     ZoneInfo {
         index: 4,
         name: "ZONE 4: PIATA CONGRESULUI",
-        subtitle: "Parade Gates & The Winter Congress Palace",
-        start_d: ZONE_3_END,
         end_d: TOUR_DISTANCE,
     },
 ];
@@ -81,15 +72,10 @@ pub fn lap_for_distance(distance: f32) -> u32 {
 
 pub fn zone_for_distance(distance: f32) -> ZoneInfo {
     let d = distance.rem_euclid(TOUR_DISTANCE);
-    if d < ZONE_1_END {
-        ZONES[0]
-    } else if d < ZONE_2_END {
-        ZONES[1]
-    } else if d < ZONE_3_END {
-        ZONES[2]
-    } else {
-        ZONES[3]
-    }
+    ZONES
+        .into_iter()
+        .find(|zone| d < zone.end_d)
+        .unwrap_or(ZONES[3])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,7 +133,6 @@ pub fn cruise_speed_for_distance(distance: f32) -> f32 {
     BASE_CRUISE_SPEED + (MAX_CRUISE_SPEED - BASE_CRUISE_SPEED) * t
 }
 
-/// Apply the zero-death oversize bounce radius penalty.
 pub fn oversize_bounce_radius(radius: f32) -> f32 {
     (radius * 0.94).max(0.95)
 }
@@ -166,7 +151,6 @@ mod tests {
             let d = (i as f32 + 0.5) * step_d;
             time_s += step_d / cruise_speed_for_distance(d);
         }
-        // ~321 seconds = 5.35 minutes.
         assert!(
             (240.0..=360.0).contains(&time_s),
             "Expected tour cruise time in 240..=360s, got {time_s:.1}s"
@@ -187,11 +171,12 @@ mod tests {
     }
 
     #[test]
-    fn oversize_bounce_never_kills_or_shrinks_below_floor() {
-        let mut r = 2.0;
+    fn oversize_bounce_shrinks_the_ball_to_a_minimum_radius() {
+        let mut r = oversize_bounce_radius(2.0);
+        assert_eq!(r, 1.88);
         for _ in 0..50 {
             r = oversize_bounce_radius(r);
         }
-        assert!(r >= 0.95);
+        assert_eq!(r, 0.95);
     }
 }

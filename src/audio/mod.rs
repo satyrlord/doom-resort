@@ -32,31 +32,67 @@ enum TrackStatus {
     Failed(u32),
 }
 
-#[derive(Clone)]
-struct SharedAudioParams {
-    music_vol: Arc<AtomicU32>,
-    sfx_vol: Arc<AtomicU32>,
-    intensity: Arc<AtomicU32>,
-    roll_speed: Arc<AtomicU32>,
-    roll_radius: Arc<AtomicU32>,
-    grounded: Arc<AtomicBool>,
-    braking: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
-    synth_music_enabled: Arc<AtomicBool>,
+impl TrackStatus {
+    fn id(&self) -> u32 {
+        match *self {
+            Self::Ended(id) | Self::Failed(id) => id,
+        }
+    }
 }
 
-impl SharedAudioParams {
-    fn new() -> Self {
+/// Each mixer keeps its own noise sequence, independent of gameplay randomness.
+struct NoiseRng {
+    state: u32,
+}
+
+impl NoiseRng {
+    fn new(seed: u32) -> Self {
+        Self { state: seed.max(1) }
+    }
+
+    fn next_u32(&mut self) -> u32 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.state = x;
+        x
+    }
+
+    fn unipolar(&mut self) -> f32 {
+        self.next_u32() as f32 / u32::MAX as f32
+    }
+
+    fn bipolar(&mut self) -> f32 {
+        self.unipolar() * 2.0 - 1.0
+    }
+}
+
+struct SharedAudioParams {
+    music_vol: AtomicU32,
+    sfx_vol: AtomicU32,
+    intensity: AtomicU32,
+    roll_speed: AtomicU32,
+    roll_radius: AtomicU32,
+    grounded: AtomicBool,
+    braking: AtomicBool,
+    paused: AtomicBool,
+    synth_music_enabled: AtomicBool,
+}
+
+impl Default for SharedAudioParams {
+    fn default() -> Self {
+        let session = GameSession::default();
         Self {
-            music_vol: Arc::new(AtomicU32::new(0.65_f32.to_bits())),
-            sfx_vol: Arc::new(AtomicU32::new(0.85_f32.to_bits())),
-            intensity: Arc::new(AtomicU32::new(0.20_f32.to_bits())),
-            roll_speed: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
-            roll_radius: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
-            grounded: Arc::new(AtomicBool::new(false)),
-            braking: Arc::new(AtomicBool::new(false)),
-            paused: Arc::new(AtomicBool::new(false)),
-            synth_music_enabled: Arc::new(AtomicBool::new(false)),
+            music_vol: AtomicU32::new(session.music_volume.to_bits()),
+            sfx_vol: AtomicU32::new(session.sfx_volume.to_bits()),
+            intensity: AtomicU32::new(0.20_f32.to_bits()),
+            roll_speed: AtomicU32::new(0.0_f32.to_bits()),
+            roll_radius: AtomicU32::new(1.0_f32.to_bits()),
+            grounded: AtomicBool::new(false),
+            braking: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            synth_music_enabled: AtomicBool::new(false),
         }
     }
 }
@@ -68,7 +104,7 @@ struct CombinedSource {
     rx: Receiver<AudioCmd>,
     status_tx: Sender<TrackStatus>,
     track_id: u32,
-    params: SharedAudioParams,
+    params: Arc<SharedAudioParams>,
     channel_idx: usize,
     cached_r: f32,
 }
@@ -77,7 +113,7 @@ impl CombinedSource {
     fn new(
         rx: Receiver<AudioCmd>,
         status_tx: Sender<TrackStatus>,
-        params: SharedAudioParams,
+        params: Arc<SharedAudioParams>,
     ) -> Self {
         Self {
             player: music::Player::default(),
@@ -178,7 +214,7 @@ pub struct AudioEngine {
     track_id: u32,
     soundtrack: [Option<PathBuf>; 5],
     playing: Option<PathBuf>,
-    params: SharedAudioParams,
+    params: Arc<SharedAudioParams>,
     pub custom_tracks: Vec<PathBuf>,
     pub current_track_index: usize,
 }
@@ -195,7 +231,7 @@ impl AudioEngine {
             track_id: 0,
             soundtrack: music::soundtrack(),
             playing: None,
-            params: SharedAudioParams::new(),
+            params: Arc::default(),
             custom_tracks: Vec::new(),
             current_track_index: 0,
         };
@@ -255,19 +291,15 @@ impl AudioEngine {
         self.params.braking.store(braking, Ordering::Relaxed);
     }
 
-    pub fn current_music_label(&self, mode: MusicMode) -> String {
-        match mode {
-            MusicMode::Soundtrack => "Resort Soundtrack".to_string(),
-            MusicMode::CustomPlaylist => {
-                if let Some(path) = self.custom_tracks.get(self.current_track_index) {
-                    path.file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("Custom Track")
-                        .to_string()
-                } else {
-                    "Resort Soundtrack".to_string()
-                }
-            }
+    pub fn current_music_label(&self, mode: MusicMode) -> &str {
+        if mode == MusicMode::CustomPlaylist
+            && let Some(path) = self.custom_tracks.get(self.current_track_index)
+        {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Custom Track")
+        } else {
+            "Resort Soundtrack"
         }
     }
 
@@ -296,30 +328,50 @@ impl AudioEngine {
         }
     }
 
-    /// Move the custom playlist on when a track ends, and drop unplayable files.
+    /// Advance the playlist after each track and remove files that fail to load.
     fn advance_playlist(&mut self, session: &mut GameSession) {
         while let Ok(status) = self.status_rx.try_recv() {
-            let (TrackStatus::Ended(id) | TrackStatus::Failed(id)) = status;
             // Ignore late reports about a track that was already replaced.
-            if id != self.track_id || session.music_mode != MusicMode::CustomPlaylist {
+            if status.id() != self.track_id || session.music_mode != MusicMode::CustomPlaylist {
                 continue;
             }
-            if matches!(status, TrackStatus::Failed(_)) {
-                if self.current_track_index < self.custom_tracks.len() {
-                    self.custom_tracks.remove(self.current_track_index);
-                }
-                if self.custom_tracks.is_empty() {
-                    session.music_mode = MusicMode::Soundtrack;
-                    session.status_toast =
-                        Some(("No playable files in assets/music/".to_string(), 2.8));
-                    continue;
-                }
-            } else {
-                self.current_track_index += 1;
-            }
-            self.current_track_index %= self.custom_tracks.len().max(1);
-            self.playing = None;
+            self.apply_track_status(status, session);
         }
+    }
+
+    fn apply_track_status(&mut self, status: TrackStatus, session: &mut GameSession) {
+        let failed = matches!(status, TrackStatus::Failed(_));
+        if failed {
+            if self.remove_current_track(session) {
+                return;
+            }
+        } else {
+            self.current_track_index += 1;
+        }
+        self.current_track_index %= self.custom_tracks.len().max(1);
+        self.playing = None;
+        if failed {
+            session.status_toast = Some((
+                format!(
+                    "Music: {}",
+                    self.current_music_label(MusicMode::CustomPlaylist)
+                ),
+                2.6,
+            ));
+        }
+    }
+
+    fn remove_current_track(&mut self, session: &mut GameSession) -> bool {
+        if self.current_track_index < self.custom_tracks.len() {
+            self.custom_tracks.remove(self.current_track_index);
+        }
+        if !self.custom_tracks.is_empty() {
+            return false;
+        }
+        session.music_mode = MusicMode::Soundtrack;
+        session.status_toast = Some(("No playable files in assets/music/".to_string(), 2.8));
+        self.playing = None;
+        true
     }
 
     fn sync_track(&mut self, state: AppState, session: &GameSession, distance: f32) {
@@ -380,7 +432,7 @@ pub fn export_audio_preview(path: impl AsRef<Path>) -> Result<(), Box<dyn std::e
     let tracks = music::soundtrack();
     let finale = tracks[4].as_ref().ok_or("Cannot find the finale track.")?;
     let (tx, rx) = unbounded();
-    let mut source = CombinedSource::new(rx, unbounded().0, SharedAudioParams::new());
+    let mut source = CombinedSource::new(rx, unbounded().0, Arc::default());
     source.player.switch(Some(music::open(finale, true)?));
     let mut writer = hound::WavWriter::create(path, spec)?;
     render_preview(&mut writer, source, tx)?;
@@ -543,6 +595,10 @@ mod tests {
         status_tx.send(TrackStatus::Failed(second.id)).unwrap();
         let third = step(&mut engine, &mut session).unwrap();
         assert_eq!(third.path, Some("c.wav".into()));
+        assert_eq!(
+            session.status_toast.as_ref().map(|(msg, _)| msg.as_str()),
+            Some("Music: c")
+        );
         status_tx.send(TrackStatus::Ended(third.id)).unwrap();
         let wrapped = step(&mut engine, &mut session).unwrap();
         assert_eq!(wrapped.path, Some("a.wav".into()));
@@ -551,15 +607,17 @@ mod tests {
         assert_eq!(only.path, Some("c.wav".into()));
         assert!(only.looped);
         status_tx.send(TrackStatus::Failed(only.id)).unwrap();
+        engine.soundtrack = [const { None }; 5];
         step(&mut engine, &mut session);
         assert_eq!(session.music_mode, MusicMode::Soundtrack);
+        assert_eq!(engine.playing, None);
     }
 
     #[test]
     fn mixer_reports_the_end_of_a_track_once() {
         let (tx, rx) = unbounded();
         let (status_tx, status_rx) = unbounded();
-        let mut output = CombinedSource::new(rx, status_tx, SharedAudioParams::new());
+        let mut output = CombinedSource::new(rx, status_tx, Arc::default());
         let stream: music::Stream = Box::new(vec![0.1; 20].into_iter());
         tx.send(AudioCmd::Track(7, Some(stream))).unwrap();
         output.by_ref().take(200).for_each(drop);
@@ -588,7 +646,7 @@ mod tests {
     fn finale_decodes_pauses_and_mutes_independently_of_effects() {
         let tracks = music::soundtrack();
         let (tx, rx) = unbounded();
-        let params = SharedAudioParams::new();
+        let params = Arc::<SharedAudioParams>::default();
         let mut output = CombinedSource::new(rx, unbounded().0, params.clone());
         let stream = music::open(tracks[4].as_ref().unwrap(), true).unwrap();
         tx.send(AudioCmd::Track(1, Some(stream))).unwrap();

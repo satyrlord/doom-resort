@@ -1,7 +1,6 @@
 """
-Doom Resort: Piscu Rosu '84 — High-Fidelity 1980s Eastern Bloc Asset Pipeline
-Run via Blender 5.3.1 CLI:
-  "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe" --background --python tools/generate_assets.py
+Generate Doom Resort models and textures with Blender 5.3.1.
+See README.md for the command. Output goes to the assets folder next to tools.
 
 Coordinate convention:
   - Origin at bottom-center (0, 0, 0) resting on Z = 0 in Blender (Y = 0 in Bevy).
@@ -17,7 +16,7 @@ import random
 import bpy
 import bmesh
 import numpy as np
-from mathutils import Vector, Matrix, Euler
+from mathutils import Euler, Matrix
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MODELS_DIR = os.path.join(ROOT, "assets", "models")
@@ -80,20 +79,14 @@ def draw_text(img, text, cx, cy, scale_x, scale_y, color):
                     y0 = max(0, start_y + r * scale_y)
                     y1 = min(h, start_y + (r + 1) * scale_y)
                     if x1 > x0 and y1 > y0:
-                        img[y0:y1, x0:x1, :3] = color
-                        if img.shape[2] == 4:
-                            img[y0:y1, x0:x1, 3] = 1.0
+                        img[y0:y1, x0:x1] = color
 
 
-def save_png(arr_rgb_or_rgba, filepath, colorspace="sRGB", flip_y=True):
-    h, w = arr_rgb_or_rgba.shape[:2]
-    if arr_rgb_or_rgba.shape[2] == 3:
-        rgba = np.ones((h, w, 4), dtype=np.float32)
-        rgba[:, :, :3] = np.clip(arr_rgb_or_rgba, 0.0, 1.0)
-    else:
-        rgba = np.clip(arr_rgb_or_rgba.astype(np.float32), 0.0, 1.0)
-    if flip_y:
-        rgba = np.flipud(rgba)
+def save_png(rgb, filepath, colorspace="sRGB"):
+    h, w, _ = rgb.shape
+    # Blender stores the first row at the bottom of the image.
+    rgba = np.ones((h, w, 4), dtype=np.float32)
+    rgba[:, :, :3] = np.clip(np.flipud(rgb), 0.0, 1.0)
     name = os.path.basename(filepath)
     if name in bpy.data.images:
         bpy.data.images.remove(bpy.data.images[name])
@@ -155,7 +148,7 @@ def generate_textures():
     n = 512
     macro = tileable_fbm(n, base_freq=4, octaves=5, seed=11)
     micro = tileable_fbm(n, base_freq=32, octaves=2, seed=22)
-    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32) / float(n)
+    xx = np.arange(n, dtype=np.float32) / float(n)
     corduroy = 0.5 + 0.5 * np.sin(xx * 2.0 * math.pi * 16.0 + macro * 1.1)
     snow_h = macro * 0.55 + corduroy * 0.25 + micro * 0.20
     snow_alb = np.zeros((n, n, 3), dtype=np.float32)
@@ -174,7 +167,7 @@ def generate_textures():
     # 2. Compacted trench snow albedo / normal (256x256 seamless)
     m = 256
     tm = tileable_fbm(m, base_freq=6, octaves=4, seed=33)
-    ty, tx = np.mgrid[0:m, 0:m].astype(np.float32) / float(m)
+    tx = np.arange(m, dtype=np.float32) / float(m)
     stripes = 0.5 + 0.5 * np.cos(tx * 2.0 * math.pi * 8.0 + tm * 1.2)
     tr_h = tm * 0.55 + stripes * 0.45
     tr_alb = np.zeros((m, m, 3), dtype=np.float32)
@@ -252,7 +245,7 @@ def generate_textures():
         img[196:212, 24:488] = stripe
         draw_text(img, line1, 256, 86, 6, 7, fg1)
         draw_text(img, line2, 256, 152, 4, 5, fg2)
-        return save_png(img, os.path.join(TEX_DIR, fname), "sRGB", flip_y=True)
+        return save_png(img, os.path.join(TEX_DIR, fname))
 
     tex["sign_welcome"] = make_sign(
         bg=[0.95, 0.90, 0.78],
@@ -325,7 +318,6 @@ def make_mat(
     roughness=0.5,
     emission=None,
     emission_strength=0.0,
-    alpha=1.0,
     coat=0.0,
     coat_rough=0.15,
     albedo_img=None,
@@ -343,42 +335,32 @@ def make_mat(
     bsdf.inputs["Base Color"].default_value = (*color, 1.0)
     bsdf.inputs["Metallic"].default_value = metallic
     bsdf.inputs["Roughness"].default_value = roughness
-    bsdf.inputs["Alpha"].default_value = alpha
     bsdf.inputs["Coat Weight"].default_value = coat
     bsdf.inputs["Coat Roughness"].default_value = coat_rough
     if emission is not None and emission_strength > 0.0:
         bsdf.inputs["Emission Color"].default_value = (*emission, 1.0)
         bsdf.inputs["Emission Strength"].default_value = emission_strength
 
-    if albedo_img is not None:
-        tnode = nt.nodes.new("ShaderNodeTexImage")
-        tnode.image = albedo_img
-        nt.links.new(tnode.outputs["Color"], bsdf.inputs["Base Color"])
+    def texture_color(image):
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.image = image
         try:
-            albedo_img.pack()
-        except Exception:
-            pass
+            image.pack()
+        except Exception as error:
+            # Blender can still export the texture from its PNG file.
+            print(f"Cannot pack {image.name}. {error}")
+        return node.outputs["Color"]
+
+    if albedo_img is not None:
+        nt.links.new(texture_color(albedo_img), bsdf.inputs["Base Color"])
     if normal_img is not None:
-        tnode = nt.nodes.new("ShaderNodeTexImage")
-        tnode.image = normal_img
+        normal_color = texture_color(normal_img)
         nmap = nt.nodes.new("ShaderNodeNormalMap")
         nmap.inputs["Strength"].default_value = normal_strength
-        nt.links.new(tnode.outputs["Color"], nmap.inputs["Color"])
+        nt.links.new(normal_color, nmap.inputs["Color"])
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
-        try:
-            normal_img.pack()
-        except Exception:
-            pass
     if rough_img is not None:
-        tnode = nt.nodes.new("ShaderNodeTexImage")
-        tnode.image = rough_img
-        nt.links.new(tnode.outputs["Color"], bsdf.inputs["Roughness"])
-        try:
-            rough_img.pack()
-        except Exception:
-            pass
-    if alpha < 0.99:
-        mat.blend_method = "BLEND" if hasattr(mat, "blend_method") else "OPAQUE"
+        nt.links.new(texture_color(rough_img), bsdf.inputs["Roughness"])
     return mat
 
 
@@ -515,10 +497,6 @@ def build_materials(tex):
 # ---------------------------------------------------------------------------
 # Geometry Builder Helpers
 # ---------------------------------------------------------------------------
-def clear_scene():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-
-
 def reset_objects():
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
@@ -653,7 +631,7 @@ class AssetBuilder:
             o.select_set(True)
         if self.objs:
             bpy.context.view_layer.objects.active = self.objs[0]
-        # Join by material to dramatically reduce draw calls per asset!
+        # Keep each model in a single object with separate material slots.
         if len(self.objs) > 1:
             bpy.ops.object.join()
         out_path = os.path.join(MODELS_DIR, filename)
@@ -977,7 +955,7 @@ def build_gondola_cabin(mats):
 
 def build_gazebo(mats):
     b = AssetBuilder("prop_gazebo")
-    # Octagonal timber deck + steps
+    # Octagonal timber deck
     b.cyl(4.1, 4.2, 0.55, (0, 0, 0.275), mats["wood_dark"], segs=8, smooth=False, name="deck")
     for i in range(8):
         ang = i * (2 * math.pi / 8.0) + math.pi / 8.0
@@ -1153,9 +1131,7 @@ def build_props(mats):
     b.box((3.95, 0.12, 0.08), (0, 0, 1.02), mats["snow"], bevel=0.03, name="snow")
     b.export("prop_fence.glb")
 
-    # Wooden Kicker Jump Ramp (low side facing +Y uphill, high launch lip facing -Y?
-    # Wait: in Bevy player rolls toward -Z (downhill). Front of assets = Blender -Y = Bevy +Z.
-    # So ramp low entry at Blender -Y (+Z in Bevy, uphill!) rising toward Blender +Y (-Z in Bevy, downhill!).
+    # The ramp rises from Blender -Y to +Y, downhill along Bevy -Z.
     b = AssetBuilder("ramp")
     ramp_pts = [(-6.2, 0.0), (6.2, 0.0), (6.2, 3.65)]
     b.prism_x(ramp_pts, 8.2, (0, 0, 0), mats["wood_dark"], bevel=0.04, name="base")
@@ -1217,7 +1193,7 @@ def build_bystander(mats, parka_mat, ski_mat, skin_mat, fur_mat, is_skier, filen
             b.box((0.12, 1.78, 0.035), (sx, -0.08, 0.02), ski_mat, bevel=0.01, name="ski")
             b.box((0.12, 0.24, 0.035), (sx, -1.04, 0.08), ski_mat, rot=(-0.48, 0, 0), name="skitip")
     else:
-        # Cheerful tourist with waving arm and steaming mulled-wine mug
+        # Tourist with a raised arm and a mulled-wine mug
         b.cyl(0.08, 0.07, 0.54, (-0.36, -0.06, 1.12), parka_mat, segs=8, rot=(0.6, 0.35, 0), name="arml")
         b.cyl(0.08, 0.07, 0.52, (0.36, -0.10, 1.26), parka_mat, segs=8, rot=(0.5, -0.8, 0), name="armr")
         b.cyl(0.075, 0.07, 0.16, (-0.42, -0.28, 1.08), mats["crimson"], segs=10, name="mug")
@@ -1251,10 +1227,10 @@ def build_trophies(mats):
 # Entry Point
 # ---------------------------------------------------------------------------
 def main():
-    clear_scene()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
     tex = generate_textures()
     mats = build_materials(tex)
-    print("[models] Building high-fidelity 1980s Eastern Bloc GLB assets...")
+    print("[models] Building GLB models...")
 
     # Vehicles
     build_dacia(mats, mats["dacia_cream"], "dacia_cream.glb")
@@ -1289,7 +1265,7 @@ def main():
     build_bystander(mats, mats["parka_olive"], mats["ski_teal"], mats["skin_b"], mats["fur_brown"], False, "tourist_olive.glb")
     build_trophies(mats)
 
-    print("[done] All textures and GLB assets exported cleanly.")
+    print("[done] Export complete.")
 
 
 if __name__ == "__main__":

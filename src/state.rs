@@ -63,11 +63,9 @@ pub enum SmashSfxKind {
 #[derive(Resource, Clone, Debug)]
 pub struct GameSession {
     pub mode: GameMode,
-    pub run_seed: u32,
     pub lap: u32,
     pub finale_timer: f32,
     pub ski_school_hits: u32,
-    pub ski_school_awarded: bool,
     pub last_tier: u8,
     pub music_mode: MusicMode,
     pub music_enabled: bool,
@@ -81,11 +79,9 @@ impl Default for GameSession {
     fn default() -> Self {
         Self {
             mode: GameMode::ResortTour,
-            run_seed: 1984,
             lap: 1,
             finale_timer: 0.0,
             ski_school_hits: 0,
-            ski_school_awarded: false,
             last_tier: 1,
             music_mode: MusicMode::Soundtrack,
             music_enabled: true,
@@ -114,26 +110,16 @@ pub struct RunStats {
 }
 
 impl RunStats {
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-
     pub fn multiplier(&self) -> f32 {
         1.0 + (self.combo.min(80) as f32) * 0.08
     }
 
-    pub fn register_hit(&mut self) {
+    pub fn record_property(&mut self, name: &str, lei: u64, base_score: u64) -> u64 {
         self.combo += 1;
         self.combo_timer = COMBO_TIMEOUT;
-        if self.combo > self.max_combo {
-            self.max_combo = self.combo;
-        }
-    }
-
-    pub fn record_property(&mut self, name: &str, lei: u64, base_score: u64) -> u64 {
-        self.register_hit();
+        self.max_combo = self.max_combo.max(self.combo);
         self.total_lei += lei;
-        let entry = self.itemized.entry(name.to_string()).or_insert((0, 0));
+        let entry = self.itemized.entry(name.to_string()).or_default();
         entry.0 += 1;
         entry.1 += lei;
         let gained = ((base_score as f32) * self.multiplier()).round() as u64;
@@ -188,12 +174,22 @@ fn score_sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+fn score_order(a: &HighScoreEntry, b: &HighScoreEntry) -> std::cmp::Ordering {
+    b.score
+        .cmp(&a.score)
+        .then_with(|| b.total_lei.cmp(&a.total_lei))
+}
+
 impl HighScoreStore {
     pub fn load_from_path(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
         let error = match std::fs::read_to_string(path) {
-            Ok(data) => match serde_json::from_str(&data) {
-                Ok(store) => return store,
+            Ok(data) => match serde_json::from_str::<Self>(&data) {
+                Ok(mut store) => {
+                    store.entries.sort_by(score_order);
+                    store.entries.truncate(10);
+                    return store;
+                }
                 Err(error) => error.to_string(),
             },
             Err(error) if error.kind() == ErrorKind::NotFound => return Self::default(),
@@ -243,16 +239,16 @@ impl HighScoreStore {
     }
 
     pub fn record(&mut self, entry: HighScoreEntry) -> Option<usize> {
-        self.entries.push(entry.clone());
-        self.entries.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| b.total_lei.cmp(&a.total_lei))
-        });
-        if self.entries.len() > 10 {
-            self.entries.truncate(10);
-        }
-        let idx = self.entries.iter().position(|e| e == &entry);
+        let mut tagged: Vec<(bool, HighScoreEntry)> = self
+            .entries
+            .drain(..)
+            .map(|existing| (false, existing))
+            .chain(std::iter::once((true, entry)))
+            .collect();
+        tagged.sort_by(|(_, a), (_, b)| score_order(a, b));
+        tagged.truncate(10);
+        let idx = tagged.iter().position(|(inserted, _)| *inserted);
+        self.entries = tagged.into_iter().map(|(_, item)| item).collect();
         self.last_inserted_index = idx;
         idx
     }
@@ -272,8 +268,7 @@ pub struct TierUpEvent {
     pub unlocked_label: &'static str,
 }
 
-/// Clean abstraction for bystander collision reactions.
-/// Current implementation is strictly zero-gore whimsical cartoon tumbling.
+/// Handle scoring and the cartoon tumble together, once per bystander.
 #[derive(Event, Clone, Debug)]
 pub struct BystanderReactionEvent {
     pub entity: Entity,
@@ -288,7 +283,6 @@ pub struct DebrisBurstEvent {
     pub velocity: Vec3,
     pub count: u32,
     pub kind: SmashSfxKind,
-    pub color: Color,
     pub scale: f32,
 }
 
@@ -325,7 +319,6 @@ pub struct StartRunEvent {
 #[derive(Event, Clone, Copy, Debug)]
 pub struct FinishRunEvent;
 
-/// Format integer with thousands commas cleanly without pulling extra crates.
 pub fn fmt_commas(n: u64) -> String {
     let s = n.to_string();
     let bytes = s.as_bytes();
@@ -382,42 +375,77 @@ mod tests {
 
     #[test]
     fn saving_keeps_an_unreadable_score_file() {
-        let dir = std::env::temp_dir().join(format!("doom-resort-scores-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("scores.json");
-        let entry = HighScoreEntry {
-            mode: GameMode::ResortTour,
-            score: 1200,
-            total_lei: 500_000,
-            bystanders: 12,
-            max_combo: 9,
-            elapsed_secs: 280,
-        };
+        crate::tests::with_test_dir(|dir| {
+            let path = dir.join("scores.json");
+            let entry = HighScoreEntry {
+                mode: GameMode::ResortTour,
+                score: 1200,
+                total_lei: 500_000,
+                bystanders: 12,
+                max_combo: 9,
+                elapsed_secs: 280,
+            };
 
-        // The first run has no score file.
-        let mut store = HighScoreStore::load_from_path(&path);
-        store.record(entry.clone());
-        store.save_to_path(&path).unwrap();
-        store = HighScoreStore::load_from_path(&path);
-        store.save_to_path(&path).unwrap();
-        assert_eq!(HighScoreStore::load_from_path(&path).entries, [entry]);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-
-        for (n, damaged) in [&b"{\"entries\": ["[..], &[0xff, 0xfe][..]]
-            .iter()
-            .enumerate()
-        {
-            std::fs::write(&path, damaged).unwrap();
+            // The first run has no score file.
             let mut store = HighScoreStore::load_from_path(&path);
-            assert!(store.entries.is_empty());
-            // Loading must not touch the file.
-            assert_eq!(std::fs::read(&path).unwrap(), *damaged);
+            store.record(entry.clone());
             store.save_to_path(&path).unwrap();
+            store = HighScoreStore::load_from_path(&path);
             store.save_to_path(&path).unwrap();
-            let backup = dir.join(format!("scores.json.unreadable-{}", n + 1));
-            assert_eq!(std::fs::read(backup).unwrap(), *damaged);
+            assert_eq!(HighScoreStore::load_from_path(&path).entries, [entry]);
+            assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+
+            for (n, damaged) in [&b"{\"entries\": ["[..], &[0xff, 0xfe][..]]
+                .iter()
+                .enumerate()
+            {
+                std::fs::write(&path, damaged).unwrap();
+                let mut store = HighScoreStore::load_from_path(&path);
+                assert!(store.entries.is_empty());
+                // Loading must not touch the file.
+                assert_eq!(std::fs::read(&path).unwrap(), *damaged);
+                store.save_to_path(&path).unwrap();
+                store.save_to_path(&path).unwrap();
+                let backup = dir.join(format!("scores.json.unreadable-{}", n + 1));
+                assert_eq!(std::fs::read(backup).unwrap(), *damaged);
+            }
+            assert_eq!(std::fs::read_dir(dir).unwrap().count(), 3);
+        });
+    }
+
+    #[test]
+    fn tied_scores_track_the_inserted_run_and_normalize_loaded_files() {
+        let tie = HighScoreEntry {
+            mode: GameMode::ResortTour,
+            score: 500,
+            total_lei: 100_000,
+            bystanders: 2,
+            max_combo: 2,
+            elapsed_secs: 30,
+        };
+        let mut store = HighScoreStore::default();
+        assert_eq!(store.record(tie.clone()), Some(0));
+        assert_eq!(store.record(tie.clone()), Some(1));
+        for _ in 2..10 {
+            store.record(tie.clone());
         }
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
-        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(store.record(tie.clone()), None);
+        assert_eq!(store.last_inserted_index, None);
+
+        crate::tests::with_test_dir(|dir| {
+            let path = dir.join("scores.json");
+            let mut entries: Vec<HighScoreEntry> = (0..12)
+                .map(|score| HighScoreEntry {
+                    score,
+                    ..tie.clone()
+                })
+                .collect();
+            let raw = serde_json::json!({ "entries": entries });
+            std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+            let loaded = HighScoreStore::load_from_path(&path);
+            entries.reverse();
+            entries.truncate(10);
+            assert_eq!(loaded.entries, entries);
+        });
     }
 }

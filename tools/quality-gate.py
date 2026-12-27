@@ -43,5 +43,5 @@ def run(commands):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="HEAD", help="Git revision for change checks")
+    parser.add_argument("--base", default="HEAD", help="Git revision to compare with the worktree")
     sys.exit(run(checks(parser.parse_args().base)))

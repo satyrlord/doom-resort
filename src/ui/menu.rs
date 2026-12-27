@@ -1,5 +1,4 @@
-//! Main Menu, High Scores Panel, and Pause Menu with full Xbox Controller,
-//! Keyboard, and Mouse navigation.
+//! Main menu, high scores, Pause, and music shortcuts.
 
 use bevy::{app::AppExit, ecs::system::SystemParam, prelude::*};
 
@@ -11,7 +10,7 @@ use crate::audio::{AudioEngine, foley::SfxKind};
 use crate::input::PlayerInput;
 use crate::state::{
     AppState, FinishRunEvent, GameMode, GameSession, HighScoreStore, StartRunEvent, fmt_commas,
-    fmt_lei, fmt_time,
+    fmt_time,
 };
 
 #[derive(Component)]
@@ -23,13 +22,7 @@ pub struct HighScoresPanel;
 #[derive(Component)]
 pub struct PauseRoot;
 
-#[derive(Component)]
-pub struct MenuBtn {
-    pub index: usize,
-    pub action: MenuAction,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     StartTour,
     StartEndless,
@@ -37,7 +30,6 @@ pub enum MenuAction {
     Quit,
 }
 
-// Declaration order is the keyboard and controller focus order.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseAction {
     Resume,
@@ -55,6 +47,9 @@ pub enum PauseAction {
 
 #[derive(Component)]
 pub struct PauseMusicLabel;
+
+#[derive(Component)]
+pub struct MenuToastLabel;
 
 #[derive(Component)]
 pub struct ScoresListContainer;
@@ -114,7 +109,6 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<GameSession>) {
             MenuRoot,
         ))
         .with_children(|root| {
-            // Top Retro Poster Title Banner
             root.spawn((
                 Node {
                     flex_direction: FlexDirection::Column,
@@ -167,13 +161,13 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<GameSession>) {
                 ));
             });
 
-            // Center High Scores toggleable drawer
             root.spawn((
                 Node {
                     display: Display::None,
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    width: Val::Px(620.0),
+                    width: Val::Px(700.0),
+                    max_width: Val::Percent(100.0),
                     padding: UiRect::all(Val::Px(20.0)),
                     border: UiRect::all(Val::Px(2.0)),
                     row_gap: Val::Px(8.0),
@@ -196,7 +190,9 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<GameSession>) {
                 panel.spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
+                        display: Display::Grid,
+                        grid_template_columns: RepeatedGridTrack::auto(6),
+                        column_gap: Val::Px(14.0),
                         row_gap: Val::Px(4.0),
                         ..default()
                     },
@@ -204,7 +200,6 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<GameSession>) {
                 ));
             });
 
-            // Bottom Action Stack + Controller Hint Strip
             root.spawn(Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -212,6 +207,19 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<GameSession>) {
                 ..default()
             })
             .with_children(|bottom| {
+                bottom.spawn((
+                    Node {
+                        display: Display::None,
+                        ..default()
+                    },
+                    Text::new(""),
+                    TextFont {
+                        font_size: 15.0,
+                        ..default()
+                    },
+                    TextColor(COL_TEAL),
+                    MenuToastLabel,
+                ));
                 bottom
                     .spawn(Node {
                         flex_direction: FlexDirection::Row,
@@ -225,38 +233,16 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<GameSession>) {
                             row,
                             "START RESORT TOUR (5 MIN)",
                             260.0,
-                            MenuBtn {
-                                index: 0,
-                                action: MenuAction::StartTour,
-                            },
+                            MenuAction::StartTour,
                         );
                         spawn_styled_button(
                             row,
                             "ENDLESS CARNIVAL",
                             200.0,
-                            MenuBtn {
-                                index: 1,
-                                action: MenuAction::StartEndless,
-                            },
+                            MenuAction::StartEndless,
                         );
-                        spawn_styled_button(
-                            row,
-                            "HIGH SCORES",
-                            155.0,
-                            MenuBtn {
-                                index: 2,
-                                action: MenuAction::ToggleScores,
-                            },
-                        );
-                        spawn_styled_button(
-                            row,
-                            "QUIT",
-                            100.0,
-                            MenuBtn {
-                                index: 3,
-                                action: MenuAction::Quit,
-                            },
-                        );
+                        spawn_styled_button(row, "HIGH SCORES", 155.0, MenuAction::ToggleScores);
+                        spawn_styled_button(row, "QUIT", 100.0, MenuAction::Quit);
                     });
 
                 bottom
@@ -403,7 +389,6 @@ pub fn refresh_highscores_list(
     mut commands: Commands,
     store: Res<HighScoreStore>,
     container_q: Query<Entity, With<ScoresListContainer>>,
-    children_q: Query<&Children>,
 ) {
     if !store.is_changed() {
         return;
@@ -411,14 +396,14 @@ pub fn refresh_highscores_list(
     let Ok(container) = container_q.get_single() else {
         return;
     };
-    if let Ok(children) = children_q.get(container) {
-        for &c in children.iter() {
-            commands.entity(c).despawn_recursive();
-        }
-    }
+    commands.entity(container).despawn_descendants();
     commands.entity(container).with_children(|p| {
         if store.entries.is_empty() {
             p.spawn((
+                Node {
+                    grid_column: GridPlacement::span(6),
+                    ..default()
+                },
                 Text::new("No damage protocols filed yet. Go flatten something!"),
                 TextFont {
                     font_size: 16.0,
@@ -428,32 +413,53 @@ pub fn refresh_highscores_list(
             ));
             return;
         }
-        for (i, e) in store.entries.iter().enumerate() {
-            let line = format!(
-                "#{:<2}  {}  |  {} pts  |  {}  |  {} guests  |  {}",
-                i + 1,
-                e.mode.label(),
-                fmt_commas(e.score),
-                fmt_lei(e.total_lei),
-                e.bystanders,
-                fmt_time(e.elapsed_secs as f32),
+        spawn_score_row(
+            p,
+            ["#", "MODE", "SCORE (PTS)", "DAMAGE (LEI)", "GUESTS", "TIME"],
+            COL_MUTED,
+        );
+        for (i, entry) in store.entries.iter().enumerate() {
+            spawn_score_row(
+                p,
+                [
+                    &(i + 1).to_string(),
+                    entry.mode.label(),
+                    &fmt_commas(entry.score),
+                    &fmt_commas(entry.total_lei),
+                    &entry.bystanders.to_string(),
+                    &fmt_time(entry.elapsed_secs as f32),
+                ],
+                if i == 0 { COL_GOLD } else { COL_CREAM },
             );
-            p.spawn((
-                Text::new(line),
-                TextFont {
-                    font_size: 15.0,
-                    ..default()
-                },
-                TextColor(if i == 0 { COL_GOLD } else { COL_CREAM }),
-            ));
         }
     });
 }
 
+fn spawn_score_row(parent: &mut ChildBuilder, cells: [&str; 6], color: Color) {
+    for (column, text) in cells.into_iter().enumerate() {
+        parent.spawn((
+            Node {
+                justify_self: if column < 2 {
+                    JustifySelf::Start
+                } else {
+                    JustifySelf::End
+                },
+                ..default()
+            },
+            Text::new(text),
+            TextFont {
+                font_size: 15.0,
+                ..default()
+            },
+            TextColor(color),
+        ));
+    }
+}
+
 #[derive(SystemParam)]
 pub struct MainMenu<'w, 's> {
-    buttons: Query<'w, 's, ButtonStyle<MenuBtn>>,
-    mouse: MouseChanges<'w, 's, MenuBtn>,
+    buttons: Query<'w, 's, ButtonStyle<MenuAction>>,
+    mouse: MouseChanges<'w, 's, MenuAction>,
     nav: ResMut<'w, MenuNav>,
 }
 
@@ -474,10 +480,17 @@ pub fn handle_menu_input(
         mouse,
         mut nav,
     } = menu;
-    move_focus(&input, &mut nav.main_index, 4, &audio);
+    move_focus(
+        &input,
+        &mut nav.main_index,
+        MenuAction::Quit as usize + 1,
+        &audio,
+    );
     if input.menu_back && nav.showing_scores {
         nav.showing_scores = false;
         audio.play_sfx(SfxKind::UiClick);
+        highlight_main_button(&mut buttons, nav.main_index);
+        return;
     }
 
     let triggered = button_action(
@@ -485,7 +498,7 @@ pub fn handle_menu_input(
         input.menu_confirm,
         buttons.iter().map(|(btn, _, _)| btn),
         &mouse,
-        |btn| (btn.index, btn.action),
+        |action| action as usize,
     );
     highlight_main_button(&mut buttons, nav.main_index);
     if let Some(action) = triggered {
@@ -493,17 +506,17 @@ pub fn handle_menu_input(
     }
 }
 
-fn highlight_main_button(buttons: &mut Query<ButtonStyle<MenuBtn>>, index: usize) {
+fn highlight_main_button(buttons: &mut Query<ButtonStyle<MenuAction>>, index: usize) {
     for (b, mut bg, mut border) in buttons {
-        if b.index == index {
-            bg.0 = if b.index == 0 {
+        if *b as usize == index {
+            bg.0 = if *b == MenuAction::StartTour {
                 COL_CRIMSON_HOVER
             } else {
                 COL_CRIMSON
             };
             border.0 = COL_GOLD;
         } else {
-            bg.0 = if b.index == 0 {
+            bg.0 = if *b == MenuAction::StartTour {
                 COL_CRIMSON.with_alpha(0.92)
             } else {
                 COL_NAVY_SOLID
@@ -554,8 +567,10 @@ type PauseButton = (
 pub struct PauseMenu<'w, 's> {
     buttons: Query<'w, 's, PauseButton>,
     mouse: MouseChanges<'w, 's, PauseAction>,
-    label: Query<'w, 's, &'static mut Text, With<PauseMusicLabel>>,
-    button_labels: Query<'w, 's, &'static mut Text, Without<PauseMusicLabel>>,
+    label: Query<'w, 's, &'static mut Text, (With<PauseMusicLabel>, Without<MenuToastLabel>)>,
+    button_labels:
+        Query<'w, 's, &'static mut Text, (Without<PauseMusicLabel>, Without<MenuToastLabel>)>,
+    menu_toast: Query<'w, 's, (&'static mut Node, &'static mut Text), With<MenuToastLabel>>,
     nav: ResMut<'w, MenuNav>,
 }
 
@@ -579,10 +594,11 @@ pub fn handle_pause_and_music_hotkeys(
         controls.audio.toggle_music_mode(&mut controls.session);
     }
     let current = *state.get();
-    if matches!(current, AppState::Menu | AppState::Paused) {
+    if !matches!(current, AppState::Playing | AppState::FinaleClimax) {
         super::tick_toast(&mut controls.session, time.delta_secs());
     }
     controls.handle_pause_input(current, &input, &mut menu);
+    menu.refresh_toast(&controls.session);
     if current == AppState::Paused {
         menu.refresh(&controls.session, &controls.audio);
     }
@@ -669,10 +685,22 @@ impl PauseMenu<'_, '_> {
             input.menu_confirm,
             self.buttons.iter().map(|(_, btn, _, _)| btn),
             &self.mouse,
-            |btn| (*btn as usize, *btn),
+            |action| action as usize,
         );
         if let Some(action) = triggered {
             controls.execute(action);
+        }
+    }
+
+    fn refresh_toast(&mut self, session: &GameSession) {
+        if let Ok((mut node, mut text)) = self.menu_toast.get_single_mut() {
+            if let Some((msg, _)) = &session.status_toast {
+                node.display = Display::Flex;
+                text.0 = msg.clone();
+            } else {
+                node.display = Display::None;
+                text.0.clear();
+            }
         }
     }
 

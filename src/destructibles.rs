@@ -1,5 +1,4 @@
-//! Destructible property entities, physical debris chunk pool (MAX_DEBRIS = 220),
-//! collision resolution against the rolling snowball, stuck trophies, and ground-slam shockwaves.
+//! Property collisions, gondolas, and the debris pool.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -26,8 +25,6 @@ pub struct Destructible {
     pub material_sfx: SmashSfxKind,
     pub mass_gain: f32,
     pub is_finale_palace: bool,
-    pub debris_color: Color,
-    pub crushed: bool,
 }
 
 #[derive(Component)]
@@ -207,7 +204,7 @@ pub fn spawn_debris_bursts(
     let mut rng = rand::thread_rng();
     for ev in events.read() {
         for i in 0..ev.count {
-            let slot = assets.next_slot % assets.pool.len();
+            let slot = assets.next_slot;
             assets.next_slot = (assets.next_slot + 1) % assets.pool.len();
             let ent = assets.pool[slot];
             if let Ok((mut tf, mut vis, mut chunk, mut mesh, mut mat)) = q.get_mut(ent) {
@@ -219,7 +216,6 @@ pub fn spawn_debris_bursts(
                     assets.chunk_mesh.clone()
                 };
                 mat.0 = assets.material(ev.kind, i);
-                let _ = ev.color;
                 tf.translation = ev.origin
                     + Vec3::new(
                         rng.gen_range(-ev.scale..ev.scale),
@@ -363,7 +359,7 @@ impl CollisionFrame {
 
     fn hits(&self, ball: &Snowball, pos: Vec3, d: &Destructible, arch: bool) -> bool {
         let width = d.half_extents.x.max(d.half_extents.z);
-        if d.crushed || (-pos.z - ball.d).abs() > width + self.reach {
+        if (-pos.z - ball.d).abs() > width + self.reach {
             return false;
         }
         self.direct_hit(ball, pos, d.half_extents, arch)
@@ -450,7 +446,6 @@ impl SmashEffects<'_> {
             velocity: Vec3::new(ball.vx * 0.45, 5.5, -ball.speed * 0.72),
             count: burst_count,
             kind: d.material_sfx,
-            color: d.debris_color,
             scale: d.half_extents.x.max(d.half_extents.z).clamp(0.8, 5.2),
         });
         self.feedback.snow.send(SnowBurstEvent {
@@ -502,8 +497,7 @@ impl SmashEffects<'_> {
 }
 
 impl Destructible {
-    fn crush(&mut self, ball: &mut Snowball, progress: &mut RunProgress) -> u64 {
-        self.crushed = true;
+    fn crush(&self, ball: &mut Snowball, progress: &mut RunProgress) -> u64 {
         ball.radius = (ball.radius + self.mass_gain).min(progress.max_radius());
         ball.ram_stamina = (ball.ram_stamina + 0.55).min(RAM_MAX_STAMINA);
         let gained = progress
@@ -526,7 +520,7 @@ impl Destructible {
         ball: &Snowball,
         rng: &mut impl Rng,
     ) {
-        // Launch smaller props/vehicles/trees spinning outward before despawning!
+        // Flying remnants stay visible but no longer participate in collisions.
         if matches!(
             self.category,
             ItemCategory::Vehicle
@@ -564,7 +558,7 @@ pub fn resolve_destructible_collisions(
     mut progress: RunProgress,
     mut effects: SmashEffects,
     mut ball_q: Query<&mut Snowball>,
-    mut dq: Query<(Entity, &Transform, &mut Destructible, Has<Arch>)>,
+    dq: Query<(Entity, &Transform, &Destructible, Has<Arch>)>,
     mut wave_r: EventReader<GroundSlamWaveEvent>,
 ) {
     if !matches!(*state.get(), AppState::Playing) {
@@ -576,13 +570,13 @@ pub fn resolve_destructible_collisions(
     let frame = CollisionFrame::new(&ball, wave_r.read().cloned().collect());
     let mut rng = rand::thread_rng();
 
-    for (ent, tf, mut d, arch) in &mut dq {
+    for (ent, tf, d, arch) in &dq {
         let pos = tf.translation;
-        if !frame.hits(&ball, pos, &d, arch) {
+        if !frame.hits(&ball, pos, d, arch) {
             continue;
         }
         if frame.tier < d.required_tier {
-            effects.bounce(&d, &mut ball, pos.x);
+            effects.bounce(d, &mut ball, pos.x);
             continue;
         }
 
@@ -591,10 +585,10 @@ pub fn resolve_destructible_collisions(
             d.category,
             ItemCategory::Building | ItemCategory::Landmark | ItemCategory::Gondola
         ) || d.lei_value >= 300_000;
-        effects.play_sound(&d, is_big);
-        effects.burst(&d, &ball, pos, is_big);
-        effects.shake_on_impact(&d, is_big);
-        effects.reward(&d, is_big, gained, &mut rng);
+        effects.play_sound(d, is_big);
+        effects.burst(d, &ball, pos, is_big);
+        effects.shake_on_impact(d, is_big);
+        effects.reward(d, is_big, gained, &mut rng);
         d.remove(&mut commands, ent, pos, &ball, &mut rng);
     }
 }

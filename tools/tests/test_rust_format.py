@@ -1,8 +1,11 @@
 """Regression checks for the Rust format check's whitespace changes."""
 import importlib.util
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,11 +30,26 @@ fn main() {
     ignore! {b'\'','('=>0}
 }
 """
-        command, env = rust_format.rustfmt_command(ROOT)
         with tempfile.TemporaryDirectory(prefix="rust-format-test-") as folder:
             path = Path(folder) / "fixture.rs"
             path.write_text(source, encoding="utf-8")
-            self.assertEqual(rust_format.check(path, "fixture.rs", command, env), [])
+            self.assertEqual(rust_format.check(path, "fixture.rs", rust_format.rustfmt_command()), [])
+
+    def test_missing_rustfmt_program_gives_a_clear_message(self):
+        for value in ("no-such-rustfmt", ""):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"RUSTFMT": value}):
+                with self.assertRaisesRegex(SystemExit, f"Cannot find the program '{value}' from RUSTFMT"):
+                    rust_format.rustfmt_command()
+
+    def test_relative_rustfmt_path_becomes_absolute(self):
+        program = Path(sys.executable)
+        previous = os.getcwd()
+        self.addCleanup(os.chdir, previous)
+        os.chdir(program.parent)
+        with mock.patch.dict(os.environ, {"RUSTFMT": os.path.join(".", program.name)}):
+            command = rust_format.rustfmt_command()
+        self.assertTrue(os.path.isabs(command))
+        self.assertTrue(os.path.samefile(command, program))
 
     def test_workspace_member_inherits_workspace_edition(self):
         with tempfile.TemporaryDirectory(prefix="rust-format-edition-") as folder:

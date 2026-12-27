@@ -1,14 +1,14 @@
 """Find Rust source that `cargo fmt --check` does not cover.
 
-Stable rustfmt leaves a statement as written when it cannot fit the statement
-in the line width, for example around a long string literal, and does not
-report it. It also never visits a file that reaches the crate only through
-`include!`. For each tracked or new .rs file, this check formats the file on
-its own and must get the file back unchanged. It then changes the whitespace
-between tokens and formats again. A change that survives marks a region that
-rustfmt skips. Code that rustfmt skips without a width limit, such as a
-`json!` object, is not reported. Split a long literal with `\\` line
-continuations so that rustfmt can format the statement.
+If a statement cannot fit the line width, stable rustfmt does not change it and
+does not report it. A long string literal can cause this. Stable rustfmt also
+ignores a file that the crate loads only through `include!`. For each tracked
+or new .rs file, this check formats the file on its own and must get the file
+back unchanged. It then changes the whitespace between tokens and formats
+again. A change that survives marks a region that rustfmt skips. Code that
+rustfmt skips without a width limit, such as a `json!` object, is not reported.
+Split a long literal with `\\` line continuations so that rustfmt can format
+the statement.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -162,15 +162,17 @@ def changed_lines(before: str, after: str) -> list[tuple[int, int]]:
     return [(a + 1, max(a + 1, b)) for tag, a, b, _, _ in matcher.get_opcodes() if tag != "equal"]
 
 
-def rustfmt_command(root: Path) -> tuple[list[str], dict[str, str]]:
-    """Use `RUSTFMT`, or rustfmt on PATH."""
-    env = dict(os.environ)
-    if "RUSTFMT" in env:
-        return [env["RUSTFMT"]], env
-    found = shutil.which("rustfmt")
-    if not found:
-        raise SystemExit("rustfmt not found; run rustup component add rustfmt or set RUSTFMT.")
-    return [found], env
+def rustfmt_command() -> str:
+    """The absolute path of the program in `RUSTFMT`, or of rustfmt on PATH."""
+    configured = os.environ.get("RUSTFMT")
+    found = shutil.which("rustfmt" if configured is None else configured)
+    if found:
+        # The check runs rustfmt from other folders, so a relative path would fail.
+        return os.path.abspath(found)
+    if configured is None:
+        raise SystemExit("Cannot find rustfmt. Run rustup component add rustfmt, or set RUSTFMT.")
+    raise SystemExit(f"Cannot find the program '{configured}' from RUSTFMT."
+                     " Correct RUSTFMT, or remove it to use rustfmt on PATH.")
 
 
 def edition(path: Path) -> str:
@@ -183,14 +185,15 @@ def edition(path: Path) -> str:
     return "2015"
 
 
-def check(path: Path, name: str, command: list[str], env: dict[str, str]) -> list[str]:
-    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+def check(path: Path, name: str, command: str) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    rust_edition = edition(path)
 
     def rustfmt(source: str, *options: str) -> str | None:
         # From the file's folder, rustfmt finds the configuration that Cargo uses.
         result = subprocess.run(
-            command + ["--edition", edition(path), "--emit", "stdout", "--quiet", *options],
-            input=source.encode("utf-8"), capture_output=True, env=env, cwd=path.parent,
+            [command, "--edition", rust_edition, "--emit", "stdout", "--quiet", *options],
+            input=source.encode("utf-8"), capture_output=True, cwd=path.parent,
         )
         if result.returncode != 0:
             return None
@@ -215,7 +218,7 @@ def check(path: Path, name: str, command: list[str], env: dict[str, str]) -> lis
     if limited is None:
         return [f"{name}: rustfmt cannot parse the file after the whitespace change"]
     skipped = line_ranges(text, spans, kept(text, spans, shift, limited))
-    return [f"{name}:{a}-{b}: rustfmt skips this region; make each line fit" for a, b in skipped]
+    return [f"{name}:{a}-{b}: rustfmt skips this region. Make each line fit the line width." for a, b in skipped]
 
 
 def main() -> int:
@@ -237,11 +240,11 @@ def main() -> int:
         names = sorted(set(result.stdout.decode("utf-8").split("\0")) - {""})
         # A tracked deletion is not a file in the current checkout.
         paths = [root / name for name in names if (root / name).is_file()]
-    command, env = rustfmt_command(root)
+    command = rustfmt_command()
 
     def run(path: Path) -> list[str]:
         name = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
-        return check(path, name, command, env)
+        return check(path, name, command)
 
     with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
         found = [line for lines in pool.map(run, paths) for line in lines]

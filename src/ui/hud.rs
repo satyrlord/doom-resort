@@ -1,12 +1,12 @@
-//! In-game Retro 1980s HUD: Score/LEI/Combo, Zone Progress Bar, Floating Popups,
-//! Vertical Crush-O-Meter (5 tiers + RT +1 Ram Tier badge), Speed & Ram Stamina, Music indicator.
+//! In-game status, the Crush-O-Meter, and damage popups.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::audio::AudioEngine;
 use crate::config::{
-    COMBO_TIMEOUT, CRUSH_TIERS, RAM_MAX_STAMINA, TOUR_DISTANCE, base_crush_tier, zone_for_distance,
+    COMBO_TIMEOUT, CRUSH_TIERS, RAM_MAX_STAMINA, TOUR_DISTANCE, ZONES, base_crush_tier,
+    zone_for_distance,
 };
 use crate::snowball::Snowball;
 use crate::state::{
@@ -161,7 +161,7 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                 ))
                 .with_children(|z| {
                     z.spawn((
-                        Text::new("ZONE 1: VARFUL CETATII"),
+                        Text::new(ZONES[0].name),
                         TextFont {
                             font_size: 16.0,
                             ..default()
@@ -232,7 +232,6 @@ fn spawn_bar(
 }
 
 fn spawn_crush_meter(root: &mut ChildBuilder) {
-    // Right Side: Retro Vertical CRUSH-O-METER
     root.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -315,7 +314,6 @@ fn spawn_crush_meter(root: &mut ChildBuilder) {
 }
 
 fn spawn_speed_panel(root: &mut ChildBuilder) {
-    // Bottom-Left: Speed, Ram Stamina, Music status
     root.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -510,85 +508,95 @@ pub fn spawn_popups(
         return;
     };
 
-    let mut queued: Vec<(String, String, bool, bool)> = Vec::new();
+    const MAX_POPUPS: usize = 4;
+    let mut queued = Vec::new();
     for ev in tier_r.read() {
-        queued.push((
-            format!("TIER {} UNLOCKED!", ev.new_tier),
-            ev.unlocked_label.to_string(),
-            true,
-            true,
-        ));
+        queued.push(DestructionPopupEvent {
+            label: format!("TIER {} UNLOCKED!", ev.new_tier),
+            detail: ev.unlocked_label.to_string(),
+            big: true,
+            gold: true,
+        });
     }
-    for ev in pop_r.read() {
-        queued.push((ev.label.clone(), ev.detail.clone(), ev.big, ev.gold));
-    }
+    queued.extend(pop_r.read().cloned());
     if queued.is_empty() {
         return;
     }
 
-    // Keep stack tidy (max 4 visible popups). Drop the oldest first and keep big news.
-    queued.sort_by_key(|(_, _, big, gold)| std::cmp::Reverse((*gold, *big)));
-    let mut existing: Vec<(Entity, f32)> = existing_q.iter().map(|(e, p)| (e, p.age)).collect();
-    existing.sort_by(|a, b| b.1.total_cmp(&a.1));
-    if existing.len() + queued.len() > 4 {
-        let drop_n = (existing.len() + queued.len() - 4).min(existing.len());
-        for &(e, _) in existing.iter().take(drop_n) {
-            commands.entity(e).despawn_recursive();
-        }
+    queued.sort_by_key(|popup| std::cmp::Reverse((popup.gold, popup.big)));
+    let mut existing: Vec<_> = existing_q.iter().collect();
+    let excess = (existing.len() + queued.len()).saturating_sub(MAX_POPUPS);
+    existing.sort_by(|(_, a), (_, b)| b.age.total_cmp(&a.age));
+    for (entity, _) in existing.into_iter().take(excess) {
+        commands.entity(entity).despawn_recursive();
     }
 
-    for (label, detail, big, gold) in queued.into_iter().take(4) {
-        commands.entity(container).with_children(|p| {
-            p.spawn((
-                Node {
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
-                    border: UiRect::all(Val::Px(if big { 2.0 } else { 1.0 })),
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(10.0),
-                    align_items: AlignItems::Center,
+    commands.entity(container).with_children(|parent| {
+        for popup in queued.into_iter().take(MAX_POPUPS) {
+            spawn_popup(parent, popup);
+        }
+    });
+}
+
+fn spawn_popup(p: &mut ChildBuilder, popup: DestructionPopupEvent) {
+    let DestructionPopupEvent {
+        label,
+        detail,
+        big,
+        gold,
+    } = popup;
+    p.spawn((
+        Node {
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
+            border: UiRect::all(Val::Px(if big { 2.0 } else { 1.0 })),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(10.0),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BorderColor(if gold {
+            COL_GOLD
+        } else {
+            COL_CRIMSON.with_alpha(0.7)
+        }),
+        BorderRadius::all(Val::Px(4.0)),
+        BackgroundColor(COL_NAVY),
+        FloatingPopup {
+            age: 0.0,
+            max_age: if big { 2.4 } else { 1.5 },
+        },
+    ))
+    .with_children(|row| {
+        row.spawn((
+            Text::new(label),
+            TextFont {
+                font_size: if big { 21.0 } else { 15.0 },
+                ..default()
+            },
+            TextColor(if gold { COL_GOLD } else { COL_SNOW }),
+        ));
+        if !detail.is_empty() {
+            row.spawn((
+                Text::new(detail),
+                TextFont {
+                    font_size: if big { 17.0 } else { 14.0 },
                     ..default()
                 },
-                BorderColor(if gold {
-                    COL_GOLD
-                } else {
-                    COL_CRIMSON.with_alpha(0.7)
-                }),
-                BorderRadius::all(Val::Px(4.0)),
-                BackgroundColor(COL_NAVY),
-                FloatingPopup {
-                    age: 0.0,
-                    max_age: if big { 2.4 } else { 1.5 },
-                },
-            ))
-            .with_children(|row| {
-                row.spawn((
-                    Text::new(label),
-                    TextFont {
-                        font_size: if big { 21.0 } else { 15.0 },
-                        ..default()
-                    },
-                    TextColor(if gold { COL_GOLD } else { COL_SNOW }),
-                ));
-                if !detail.is_empty() {
-                    row.spawn((
-                        Text::new(detail),
-                        TextFont {
-                            font_size: if big { 17.0 } else { 14.0 },
-                            ..default()
-                        },
-                        TextColor(COL_CREAM),
-                    ));
-                }
-            });
-        });
-    }
+                TextColor(COL_CREAM),
+            ));
+        }
+    });
 }
 
 pub fn tick_popups(
     mut commands: Commands,
     time: Res<Time>,
+    state: Res<State<AppState>>,
     mut q: Query<(Entity, &mut FloatingPopup)>,
 ) {
+    if *state.get() == AppState::Paused {
+        return;
+    }
     let dt = time.delta_secs();
     for (ent, mut p) in &mut q {
         p.age += dt;
@@ -596,6 +604,54 @@ pub fn tick_popups(
             commands.entity(ent).despawn_recursive();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn popup_limit_preserves_priority_and_removes_the_oldest_first() {
+    let mut app = App::new();
+    app.add_event::<DestructionPopupEvent>()
+        .add_event::<TierUpEvent>()
+        .add_systems(Update, spawn_popups);
+    let world = app.world_mut();
+    let container = world.spawn(PopupContainer).id();
+    world.send_event(TierUpEvent {
+        new_tier: 2,
+        unlocked_label: "Dacias & Kiosks",
+    });
+    for (name, big, gold) in [
+        ("Bench", false, false),
+        ("Fence", false, false),
+        ("Hotel", true, false),
+        ("Palace", true, true),
+    ] {
+        world.send_event(DestructionPopupEvent {
+            label: name.into(),
+            detail: String::new(),
+            big,
+            gold,
+        });
+    }
+    app.update();
+    let world = app.world_mut();
+    let popups = world.get::<Children>(container).unwrap();
+    let labels: Vec<_> = popups
+        .iter()
+        .map(|&e| {
+            let label = world.get::<Children>(e).unwrap()[0];
+            world.get::<Text>(label).unwrap().as_str()
+        })
+        .collect();
+    assert_eq!(labels, ["TIER 2 UNLOCKED!", "Palace", "Hotel", "Bench"]);
+    let oldest = popups[1];
+    world.get_mut::<FloatingPopup>(oldest).unwrap().age = 1.0;
+    world.send_event(TierUpEvent {
+        new_tier: 3,
+        unlocked_label: "Buses & Cabanas",
+    });
+    app.update();
+    assert!(app.world().get_entity(oldest).is_err());
+    assert_eq!(app.world().get::<Children>(container).unwrap().len(), 4);
 }
 
 #[cfg(test)]
