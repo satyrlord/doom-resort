@@ -1,7 +1,23 @@
 # Prose slop
 
-Keep the true meaning and any required distinct voice. Remove prose that hides
-the point or that conflicts with its owner.
+## Check meaning and voice
+
+1. Identify the reader and the action or decision the text supports.
+   Use the author's examples or nearby text for the same audience.
+   Keep the resort humor and period language in player-facing copy.
+2. Locate the exact words that obscure a fact or delay the action.
+   For an audit, quote the shortest useful passage and explain the effect.
+   Leave the draft intact.
+3. For an edit, try the second paragraph as the opening. If the first adds
+   nothing, cut it. Check the conclusion for the same repetition.
+   Replace vague praise with a verified detail or remove it.
+4. Compare the revision with the original. Check names, numbers, commands,
+   conditions, exceptions, and uncertainty. Keep the structure unless it
+   obstructs the task. Stop when another edit would only change the voice.
+
+For example, shorten "It is important to note that your settings will only
+apply until you close the game" to "Your settings apply until you close the
+game." The time limit matters. Likewise, keep "about" in a duration estimate.
 
 ## ASD-STE100 writing policy
 
@@ -47,6 +63,7 @@ Preserve the meaning and each necessary fact when you shorten text.
 - a vague declaration with no concrete information
 - text about what the document will say
 - a transition that the heading already supplies
+- a decorative heading or bold label that repeats the next line
 
 ## Inflated style
 
@@ -54,6 +71,7 @@ Preserve the meaning and each necessary fact when you shorten text.
 - repeated contrasts that restate one conclusion
 - absolute claims without evidence
 - repeated sentence patterns that imply false equivalence
+- strings of fragments that hide a cause, condition, or result
 - modifiers or passive clauses that hide the actor or claim
 
 ## Stale information
