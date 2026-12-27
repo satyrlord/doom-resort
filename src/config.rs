@@ -34,7 +34,7 @@ pub const ZONE_1_END: f32 = 1350.0;
 pub const ZONE_2_END: f32 = 2750.0;
 pub const ZONE_3_END: f32 = 4350.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ZoneInfo {
     pub index: u8,
     pub name: &'static str,
@@ -74,6 +74,11 @@ pub const ZONES: [ZoneInfo; 4] = [
     },
 ];
 
+/// Endless Carnival lap, counted from 1. It changes where the zones wrap.
+pub fn lap_for_distance(distance: f32) -> u32 {
+    (distance / TOUR_DISTANCE).max(0.0) as u32 + 1
+}
+
 pub fn zone_for_distance(distance: f32) -> ZoneInfo {
     let d = distance.rem_euclid(TOUR_DISTANCE);
     if d < ZONE_1_END {
@@ -87,7 +92,7 @@ pub fn zone_for_distance(distance: f32) -> ZoneInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CrushTierSpec {
     pub tier: u8,
     pub min_radius: f32,
@@ -167,7 +172,7 @@ mod tests {
         }
         // ~321 seconds = 5.35 minutes.
         assert!(
-            time_s >= 240.0 && time_s <= 360.0,
+            (240.0..=360.0).contains(&time_s),
             "Expected tour cruise time in 240..=360s, got {time_s:.1}s"
         );
     }

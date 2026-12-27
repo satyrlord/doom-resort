@@ -156,18 +156,19 @@ def generate_textures():
     macro = tileable_fbm(n, base_freq=4, octaves=5, seed=11)
     micro = tileable_fbm(n, base_freq=32, octaves=2, seed=22)
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32) / float(n)
-    corduroy = 0.5 + 0.5 * np.sin(xx * 2.0 * math.pi * 24.0 + macro * 1.4)
-    snow_h = macro * 0.65 + corduroy * 0.14 + micro * 0.21
+    corduroy = 0.5 + 0.5 * np.sin(xx * 2.0 * math.pi * 16.0 + macro * 1.1)
+    snow_h = macro * 0.55 + corduroy * 0.25 + micro * 0.20
     snow_alb = np.zeros((n, n, 3), dtype=np.float32)
-    snow_alb[:, :, 0] = 0.87 + snow_h * 0.11
-    snow_alb[:, :, 1] = 0.91 + snow_h * 0.08
-    snow_alb[:, :, 2] = 0.97 + snow_h * 0.03
+    snow_alb[:, :, 0] = 0.85 + snow_h * 0.14
+    snow_alb[:, :, 1] = 0.89 + snow_h * 0.10
+    snow_alb[:, :, 2] = 0.95 + snow_h * 0.05
     tex["snow_albedo"] = save_png(snow_alb, os.path.join(TEX_DIR, "snow_albedo.png"), "sRGB")
-    tex["snow_normal"] = save_png(height_to_normal(snow_h, 5.5), os.path.join(TEX_DIR, "snow_normal.png"), "Non-Color")
+    tex["snow_normal"] = save_png(height_to_normal(snow_h, 7.5), os.path.join(TEX_DIR, "snow_normal.png"), "Non-Color")
     rng = np.random.default_rng(77)
-    sparkle = (rng.random((n, n)) > 0.965).astype(np.float32)
-    rough = np.clip(0.76 - macro * 0.12 + micro * 0.08 - sparkle * 0.62, 0.10, 0.92)
-    rough_rgb = np.stack([rough, rough, rough], axis=-1)
+    sparkle = (rng.random((n, n)) > 0.955).astype(np.float32)
+    rough = np.clip(0.84 - macro * 0.08 + micro * 0.06 - sparkle * 0.65, 0.16, 0.94)
+    # glTF/Bevy metallic_roughness convention: G = roughness, B = metallic (keep B = 0.0!).
+    rough_rgb = np.stack([np.ones_like(rough), rough, np.zeros_like(rough)], axis=-1)
     tex["snow_roughness"] = save_png(rough_rgb, os.path.join(TEX_DIR, "snow_roughness.png"), "Non-Color")
 
     # 2. Compacted trench snow albedo / normal (256x256 seamless)
@@ -1064,24 +1065,47 @@ def build_palace_finale(mats):
 # ---------------------------------------------------------------------------
 def build_spruce(mats, height, tiers, filename):
     b = AssetBuilder("spruce")
-    rng = random.Random(int(height * 100))
-    trunk_r = height * 0.042
-    b.cyl(trunk_r * 1.25, trunk_r * 0.35, height * 0.86, (0, 0, height * 0.43), mats["bark"], segs=10, name="trunk")
-    base_z = height * 0.18
+    rng = random.Random(int(height * 100) + tiers * 17)
+    trunk_r = height * 0.045
+    b.cyl(trunk_r * 1.3, trunk_r * 0.30, height * 0.88, (0, 0, height * 0.44), mats["bark"], segs=10, name="trunk")
+    base_z = height * 0.15
     usable_h = height * 0.80
     for i in range(tiers):
         t = i / max(1, tiers - 1)
         z = base_z + t * usable_h
-        r = height * (0.28 * (1.0 - t * 0.74))
-        lh = usable_h / tiers * 1.85
-        segs = 9 if i < tiers - 2 else 7
+        r = height * (0.29 * (1.0 - t * 0.72))
+        n_boughs = 7 if i < tiers - 2 else 5
+        base_ang = rng.random() * math.pi * 2.0
         pmat = mats["pine"] if i % 2 == 0 else mats["pine_dark"]
-        # Layered drooping bough skirt (jittered slightly via scale/rot for organic silhouette)
-        rot_z = rng.random() * math.pi * 2.0
-        b.cyl(r, r * 0.14, lh, (0, 0, z + lh * 0.32), pmat, segs=segs, rot=(0, 0, rot_z), smooth=False, name=f"bough{i}")
-        # Thick sculpted snow pillow capping top of every bough ring
-        b.cyl(r * 0.90, r * 0.12, lh * 0.56, (0, 0, z + lh * 0.52), mats["snow"], segs=segs, rot=(0, 0, rot_z + 0.15), smooth=False, name=f"snow{i}")
-    b.cyl(height * 0.055, 0.02, height * 0.14, (0, 0, height * 0.97), mats["snow"], segs=6, smooth=False, name="topsnow")
+        # Organic drooping multi-lobed Norway spruce boughs with irregular lengths & snow pillows!
+        for k in range(n_boughs):
+            ang = base_ang + (k / n_boughs) * math.pi * 2.0 + rng.uniform(-0.18, 0.18)
+            blen = r * rng.uniform(0.84, 1.24)
+            bw = blen * rng.uniform(0.46, 0.62)
+            bh = height * (0.095 - t * 0.038)
+            droop = rng.uniform(0.32, 0.48)
+            px = math.cos(ang) * blen * 0.46
+            py = math.sin(ang) * blen * 0.46
+            pz = z - blen * 0.14
+            rot = (0.0, droop, ang)
+            # Dark green pine branch cluster
+            b.box((blen, bw, bh), (px, py, pz), pmat, rot=rot, bevel=bh * 0.32, segs=1, smooth=False, name=f"b{i}_{k}")
+            # Sculpted fluffy snow cushion resting on top of the outer branch
+            b.box(
+                (blen * 0.82, bw * 0.82, bh * 0.58),
+                (px * 1.08, py * 1.08, pz + bh * 0.58),
+                mats["snow"],
+                rot=rot,
+                bevel=bh * 0.28,
+                segs=1,
+                smooth=False,
+                name=f"s{i}_{k}",
+            )
+        # Central dark pine core tuft bridging branches naturally
+        b.cyl(r * 0.42, r * 0.14, usable_h / tiers * 1.45, (0, 0, z + 0.12), pmat, segs=7, smooth=False, name=f"c{i}")
+    # Top spire tuft & snow cap
+    b.cyl(height * 0.08, 0.02, height * 0.18, (0, 0, height * 0.93), mats["pine"], segs=7, smooth=False, name="toppine")
+    b.cyl(height * 0.055, 0.015, height * 0.12, (0, 0, height * 0.99), mats["snow"], segs=6, smooth=False, name="topsnow")
     b.export(filename)
 
 

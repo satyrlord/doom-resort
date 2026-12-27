@@ -1,0 +1,52 @@
+# Doom Resort credits
+
+## Soundtrack
+
+The Underscore Orkestra performs the menu theme and the first three level tracks.
+John Bartmann composed and recorded the finale.
+The title links open the source recordings on Free Music Archive.
+
+| Scene | File | Recording | Artist | License on the download page |
+| --- | --- | --- | --- | --- |
+| Main menu and report | [main-menu.mp3](assets/soundtrack/main-menu.mp3) | [Hora Din Clejani / Cigansko Horo](https://freemusicarchive.org/music/The_Underscore_Orkestra/A_Little_Bit_of_Magic_in_Every_Batch/13_Hora_Din_Clejani_Cigansko/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
+| Vârful Cetății | [level-1.mp3](assets/soundtrack/level-1.mp3) | [Black Sea 7](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/07_-_Black_Sea_7/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
+| Satul Cabanelor | [level-2.mp3](assets/soundtrack/level-2.mp3) | [Beranche (Beranche Hot Springs)](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/04_-_Beranche/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
+| Bulevardul Sanatoriului | [level-3.mp3](assets/soundtrack/level-3.mp3) | [Cocek](https://freemusicarchive.org/music/The_Underscore_Orkestra/No_Money_No_Honey_All_We_Got_Is_Us/Cocek/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
+| Piața Congresului | [level-4.mp3](assets/soundtrack/level-4.mp3) | [Balkan Gypsy Party](https://freemusicarchive.org/music/John_Bartmann/Public_Domain_Soundtrack_Music_Album_One/balkan-gypsy-party/) | John Bartmann | [CC0 1.0][cc0] |
+
+The band also offers [Hora Din Clejani / Cigansko Horo](https://theunderscoreorkestra.bandcamp.com/track/hora-din-clejani-cigansko-horo)
+and [Cocek](https://theunderscoreorkestra.bandcamp.com/track/cocek) under [CC BY-NC-SA 4.0][cc4].
+The two archive files retain their original [CC BY-NC-SA 3.0 US][cc3] notices.
+The game uses [CC BY-NC-SA 4.0][cc4] for its adaptations of these recordings under
+[section 4(b) of the 3.0 US license](https://creativecommons.org/licenses/by-nc-sa/3.0/us/legalcode.en).
+
+Doom Resort renames the files by scene. The four Orkestra files retain their original audio and metadata.
+The finale omits the cover image and retains the original MP3 audio, title and artist.
+During playback, the game adjusts levels, skips some opening silence, loops the recordings and crossfades between scenes.
+
+## Font, graphics and controller data
+
+- **Fira Mono** by The Mozilla Foundation and Telefonica S.A. Bevy embeds a subset for interface text.
+  The [SIL Open Font License 1.1](licenses/FiraMono-OFL.txt) applies to the font.
+- **[Tony McMapface](https://github.com/h3r2tic/tony-mc-mapface)** by Tomasz Stachowiak.
+  The game uses this display transform for the resort camera. See the [MIT notice](licenses/Tony-Mc-Mapface-MIT.txt).
+- **[AgX](https://github.com/sobotka/AgX)** by Troy Sobotka, via [MrLixm's AgXc](https://github.com/MrLixm/AgXc/tree/898198e0490b0551ed81412a0c22e0b72fffb7cd),
+  and **[Filmic Blender](https://github.com/sobotka/filmic-blender)** by Troy Sobotka.
+  Bevy includes these color lookup tables alongside Tony McMapface.
+  [Bevy's conversion notes](https://github.com/bevyengine/bevy/blob/v0.15.3/crates/bevy_core_pipeline/src/tonemapping/luts/info.txt) describe the source of each table.
+- **[SMAA](https://www.iryoku.com/smaa/)** by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez.
+  Bevy includes the area and search textures for antialiasing. See the [SMAA notice](licenses/SMAA.txt).
+- **[SDL GameControllerDB](https://github.com/gabomdq/SDL_GameControllerDB)** by Sam Lantinga and contributors.
+  Gilrs selects the controller mappings for the target platform. See the [database license](licenses/SDL-GameControllerDB.txt).
+
+## Game assets
+
+[Bevy](https://github.com/bevyengine/bevy/tree/v0.15.3) supplies the game engine and rendering pipeline.
+See the [Bevy MIT license](licenses/Bevy-MIT.txt).
+The project's [Blender script](tools/generate_assets.py) creates the models, textures and sign lettering.
+The game generates sound effects and fanfares in [Rust](src/audio/).
+The [game license](LICENSE.md) covers the original assets. Third-party assets retain their own licenses.
+
+[cc0]: https://creativecommons.org/publicdomain/zero/1.0/
+[cc3]: https://creativecommons.org/licenses/by-nc-sa/3.0/us/
+[cc4]: https://creativecommons.org/licenses/by-nc-sa/4.0/

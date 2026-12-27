@@ -1,7 +1,8 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use crate::config::COMBO_TIMEOUT;
 
@@ -36,7 +37,7 @@ impl GameMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MusicMode {
     #[default]
-    BalkanBrass,
+    Soundtrack,
     CustomPlaylist,
 }
 
@@ -57,6 +58,7 @@ pub enum SmashSfxKind {
     Concrete,
     Car,
     Tree,
+    #[allow(dead_code)]
     Bounce,
 }
 
@@ -68,9 +70,10 @@ pub struct GameSession {
     pub finale_timer: f32,
     pub ski_school_hits: u32,
     pub ski_school_awarded: bool,
-    pub last_zone_index: u8,
     pub last_tier: u8,
     pub music_mode: MusicMode,
+    pub music_enabled: bool,
+    pub sound_enabled: bool,
     pub music_volume: f32,
     pub sfx_volume: f32,
     pub status_toast: Option<(String, f32)>,
@@ -85,9 +88,10 @@ impl Default for GameSession {
             finale_timer: 0.0,
             ski_school_hits: 0,
             ski_school_awarded: false,
-            last_zone_index: 1,
             last_tier: 1,
-            music_mode: MusicMode::BalkanBrass,
+            music_mode: MusicMode::Soundtrack,
+            music_enabled: true,
+            sound_enabled: true,
             music_volume: 0.65,
             sfx_volume: 0.85,
             status_toast: None,
@@ -175,20 +179,60 @@ pub struct HighScoreStore {
     pub entries: Vec<HighScoreEntry>,
     #[serde(skip)]
     pub last_inserted_index: Option<usize>,
+    /// The file on disk could not be read. Set it aside before the next save.
+    #[serde(skip)]
+    unreadable_file: bool,
 }
 
 impl HighScoreStore {
     pub fn load_from_path(path: impl AsRef<Path>) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(data) => serde_json::from_str(&data).unwrap_or_default(),
-            Err(_) => Self::default(),
+        let path = path.as_ref();
+        let error = match std::fs::read_to_string(path) {
+            Ok(data) => match serde_json::from_str(&data) {
+                Ok(store) => return store,
+                Err(error) => error.to_string(),
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => return Self::default(),
+            Err(error) => error.to_string(),
+        };
+        eprintln!("Cannot read scores from {}. {error}", path.display());
+        Self {
+            unreadable_file: true,
+            ..Self::default()
         }
     }
 
-    pub fn save_to_path(&self, path: impl AsRef<Path>) {
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+    /// Replace the score file in one step. An unreadable file is renamed, never overwritten.
+    pub fn save_to_path(&mut self, path: impl AsRef<Path>) -> std::io::Result<()> {
+        let path = path.as_ref();
+        let sibling = |suffix: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            PathBuf::from(name)
+        };
+        let json = serde_json::to_string_pretty(self)?;
+        let temp = sibling(".tmp");
+        std::fs::write(&temp, json)?;
+        if self.unreadable_file {
+            let backup = (1..)
+                .map(|n| sibling(&format!(".unreadable-{n}")))
+                .find(|backup| !backup.exists())
+                .unwrap();
+            match std::fs::rename(path, &backup) {
+                Ok(()) => eprintln!("Kept the unreadable score file as {}.", backup.display()),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(error);
+                }
+            }
+            self.unreadable_file = false;
         }
+        if let Err(error) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn record(&mut self, entry: HighScoreEntry) -> Option<usize> {
@@ -228,7 +272,6 @@ pub struct BystanderReactionEvent {
     pub entity: Entity,
     pub impact_origin: Vec3,
     pub impact_velocity: Vec3,
-    pub snowball_radius: f32,
     pub is_slam: bool,
 }
 
@@ -281,7 +324,7 @@ pub fn fmt_commas(n: u64) -> String {
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, &b) in bytes.iter().enumerate() {
-        if i > 0 && (bytes.len() - i) % 3 == 0 {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(b as char);
@@ -328,5 +371,46 @@ mod tests {
         assert_eq!(decoded.entries.len(), 2);
         assert_eq!(decoded.entries[0].score, 9800);
         assert_eq!(decoded.entries[1].total_lei, 500_000);
+    }
+
+    #[test]
+    fn saving_keeps_an_unreadable_score_file() {
+        let dir = std::env::temp_dir().join(format!("doom-resort-scores-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scores.json");
+        let entry = HighScoreEntry {
+            mode: GameMode::ResortTour,
+            score: 1200,
+            total_lei: 500_000,
+            bystanders: 12,
+            max_combo: 9,
+            elapsed_secs: 280,
+        };
+
+        // The first run has no score file.
+        let mut store = HighScoreStore::load_from_path(&path);
+        store.record(entry.clone());
+        store.save_to_path(&path).unwrap();
+        store = HighScoreStore::load_from_path(&path);
+        store.save_to_path(&path).unwrap();
+        assert_eq!(HighScoreStore::load_from_path(&path).entries, [entry]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        for (n, damaged) in [&b"{\"entries\": ["[..], &[0xff, 0xfe][..]]
+            .iter()
+            .enumerate()
+        {
+            std::fs::write(&path, damaged).unwrap();
+            let mut store = HighScoreStore::load_from_path(&path);
+            assert!(store.entries.is_empty());
+            // Loading must not touch the file.
+            assert_eq!(std::fs::read(&path).unwrap(), *damaged);
+            store.save_to_path(&path).unwrap();
+            store.save_to_path(&path).unwrap();
+            let backup = dir.join(format!("scores.json.unreadable-{}", n + 1));
+            assert_eq!(std::fs::read(backup).unwrap(), *damaged);
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

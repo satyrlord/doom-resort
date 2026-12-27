@@ -285,25 +285,61 @@ const BASS_C: [u8; 32] = [
 // Chord roots for baritone off-beat horn stabs (3rd & 5th built on top).
 // Tuples of 3 MIDI notes per bar (16 bars per section).
 const CHORDS_A: [[u8; 3]; 16] = [
-    [D4, FS4, A4], [D4, FS4, A4], [D4, FS4, A4], [EB4, G4, BB4],
-    [EB4, G4, BB4], [EB4, G4, BB4], [D4, FS4, A4], [D4, FS4, A4],
-    [G4, BB4, D5], [G4, BB4, D5], [C4, EB4, G4], [C4, EB4, G4],
-    [EB4, G4, BB4], [D4, FS4, A4], [A3, CS4, G4], [D4, FS4, A4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [EB4, G4, BB4],
+    [EB4, G4, BB4],
+    [EB4, G4, BB4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [G4, BB4, D5],
+    [G4, BB4, D5],
+    [C4, EB4, G4],
+    [C4, EB4, G4],
+    [EB4, G4, BB4],
+    [D4, FS4, A4],
+    [A3, CS4, G4],
+    [D4, FS4, A4],
 ];
 const CS4: u8 = 61;
 
 const CHORDS_B: [[u8; 3]; 16] = [
-    [G4, BB4, D5], [G4, BB4, D5], [G4, BB4, D5], [G4, BB4, D5],
-    [EB4, G4, BB4], [EB4, G4, BB4], [D4, FS4, A4], [D4, FS4, A4],
-    [C4, EB4, G4], [C4, EB4, G4], [G4, BB4, D5], [G4, BB4, D5],
-    [EB4, G4, BB4], [A3, CS4, G4], [D4, FS4, A4], [A3, CS4, G4],
+    [G4, BB4, D5],
+    [G4, BB4, D5],
+    [G4, BB4, D5],
+    [G4, BB4, D5],
+    [EB4, G4, BB4],
+    [EB4, G4, BB4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [C4, EB4, G4],
+    [C4, EB4, G4],
+    [G4, BB4, D5],
+    [G4, BB4, D5],
+    [EB4, G4, BB4],
+    [A3, CS4, G4],
+    [D4, FS4, A4],
+    [A3, CS4, G4],
 ];
 
 const CHORDS_C: [[u8; 3]; 16] = [
-    [D4, FS4, A4], [D4, FS4, A4], [G4, BB4, D5], [G4, BB4, D5],
-    [EB4, G4, BB4], [EB4, G4, BB4], [D4, FS4, A4], [D4, FS4, A4],
-    [D4, FS4, A4], [D4, FS4, A4], [G4, BB4, D5], [G4, BB4, D5],
-    [C4, EB4, G4], [EB4, G4, BB4], [A3, CS4, G4], [D4, FS4, A4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [G4, BB4, D5],
+    [G4, BB4, D5],
+    [EB4, G4, BB4],
+    [EB4, G4, BB4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [D4, FS4, A4],
+    [G4, BB4, D5],
+    [G4, BB4, D5],
+    [C4, EB4, G4],
+    [EB4, G4, BB4],
+    [A3, CS4, G4],
+    [D4, FS4, A4],
 ];
 
 // Melodic patterns: 8 bars x 8 eighth-notes per half-section (64 eighth-notes = 8 bars, repeated
@@ -311,68 +347,212 @@ const CHORDS_C: [[u8; 3]; 16] = [
 // Use 0 for rest.
 const MELODY_A1: [(u8, i8, bool); 32] = [
     // Festive Romanian fanfara resort promenade in D Hijaz
-    (A4, -4, false), (BB4, -3, false), (A4, -4, true), (G4, -4, false),
-    (FS4, -4, false), (G4, -4, false), (A4, -4, false), (0, 0, false),
-    (A4, -4, false), (D5, -4, true), (C5, -4, false), (BB4, -3, false),
-    (A4, -4, false), (G4, -4, false), (FS4, -4, false), (0, 0, false),
-    (EB4, -3, false), (G4, -4, false), (BB4, -3, true), (A4, -4, false),
-    (G4, -4, false), (FS4, -4, false), (EB4, -3, false), (D4, -4, false),
-    (FS4, -4, false), (A4, -4, false), (G4, -4, true), (FS4, -4, false),
-    (D4, -4, false), (0, 0, false), (FS4, -4, false), (G4, -4, false),
+    (A4, -4, false),
+    (BB4, -3, false),
+    (A4, -4, true),
+    (G4, -4, false),
+    (FS4, -4, false),
+    (G4, -4, false),
+    (A4, -4, false),
+    (0, 0, false),
+    (A4, -4, false),
+    (D5, -4, true),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (A4, -4, false),
+    (G4, -4, false),
+    (FS4, -4, false),
+    (0, 0, false),
+    (EB4, -3, false),
+    (G4, -4, false),
+    (BB4, -3, true),
+    (A4, -4, false),
+    (G4, -4, false),
+    (FS4, -4, false),
+    (EB4, -3, false),
+    (D4, -4, false),
+    (FS4, -4, false),
+    (A4, -4, false),
+    (G4, -4, true),
+    (FS4, -4, false),
+    (D4, -4, false),
+    (0, 0, false),
+    (FS4, -4, false),
+    (G4, -4, false),
 ];
 const MELODY_A2: [(u8, i8, bool); 32] = [
-    (G4, -4, false), (BB4, -3, false), (D5, -3, true), (C5, -4, false),
-    (BB4, -3, false), (A4, -4, false), (G4, -4, false), (0, 0, false),
-    (C5, -3, false), (EB5, -3, true), (D5, -3, false), (C5, -4, false),
-    (BB4, -3, false), (A4, -4, false), (G4, -4, false), (0, 0, false),
-    (BB4, -3, false), (G4, -4, false), (EB4, -3, false), (G4, -4, false),
-    (FS4, -4, true), (A4, -4, false), (D5, -4, false), (0, 0, false),
-    (C5, -4, false), (BB4, -3, false), (A4, -4, true), (G4, -4, false),
-    (FS4, -4, false), (EB4, -3, false), (D4, -4, false), (0, 0, false),
+    (G4, -4, false),
+    (BB4, -3, false),
+    (D5, -3, true),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (A4, -4, false),
+    (G4, -4, false),
+    (0, 0, false),
+    (C5, -3, false),
+    (EB5, -3, true),
+    (D5, -3, false),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (A4, -4, false),
+    (G4, -4, false),
+    (0, 0, false),
+    (BB4, -3, false),
+    (G4, -4, false),
+    (EB4, -3, false),
+    (G4, -4, false),
+    (FS4, -4, true),
+    (A4, -4, false),
+    (D5, -4, false),
+    (0, 0, false),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (A4, -4, true),
+    (G4, -4, false),
+    (FS4, -4, false),
+    (EB4, -3, false),
+    (D4, -4, false),
+    (0, 0, false),
 ];
 
 const MELODY_B1: [(u8, i8, bool); 32] = [
     // Bouncy syncopated cocek romp
-    (D5, -3, true), (0, 0, false), (BB4, -3, false), (D5, -3, false),
-    (C5, -4, false), (BB4, -3, false), (A4, -4, false), (G4, -4, false),
-    (G4, -4, false), (BB4, -3, true), (A4, -4, false), (G4, -4, false),
-    (FS4, -4, false), (G4, -4, false), (A4, -4, false), (0, 0, false),
-    (EB5, -3, true), (D5, -3, false), (C5, -4, false), (BB4, -3, false),
-    (G4, -4, false), (BB4, -3, false), (EB5, -3, false), (0, 0, false),
-    (D5, -4, true), (C5, -4, false), (BB4, -3, false), (A4, -4, false),
-    (FS4, -4, false), (A4, -4, false), (D5, -4, false), (0, 0, false),
+    (D5, -3, true),
+    (0, 0, false),
+    (BB4, -3, false),
+    (D5, -3, false),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (A4, -4, false),
+    (G4, -4, false),
+    (G4, -4, false),
+    (BB4, -3, true),
+    (A4, -4, false),
+    (G4, -4, false),
+    (FS4, -4, false),
+    (G4, -4, false),
+    (A4, -4, false),
+    (0, 0, false),
+    (EB5, -3, true),
+    (D5, -3, false),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (G4, -4, false),
+    (BB4, -3, false),
+    (EB5, -3, false),
+    (0, 0, false),
+    (D5, -4, true),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (A4, -4, false),
+    (FS4, -4, false),
+    (A4, -4, false),
+    (D5, -4, false),
+    (0, 0, false),
 ];
 const MELODY_B2: [(u8, i8, bool); 32] = [
-    (C5, -3, false), (EB5, -3, true), (D5, -3, false), (C5, -4, false),
-    (G4, -4, false), (C5, -3, false), (EB5, -3, false), (0, 0, false),
-    (D5, -3, true), (BB4, -3, false), (G4, -4, false), (BB4, -3, false),
-    (D5, -3, false), (0, 0, false), (BB4, -3, false), (A4, -4, false),
-    (G4, -4, false), (EB4, -3, false), (F4, -3, false), (G4, -4, false),
-    (A4, -4, true), (G4, -4, false), (FS4, -4, false), (EB4, -3, false),
-    (D4, -4, false), (FS4, -4, false), (A4, -4, true), (CS4 + 12, -4, false),
-    (D5, -4, false), (0, 0, false), (A4, -4, false), (0, 0, false),
+    (C5, -3, false),
+    (EB5, -3, true),
+    (D5, -3, false),
+    (C5, -4, false),
+    (G4, -4, false),
+    (C5, -3, false),
+    (EB5, -3, false),
+    (0, 0, false),
+    (D5, -3, true),
+    (BB4, -3, false),
+    (G4, -4, false),
+    (BB4, -3, false),
+    (D5, -3, false),
+    (0, 0, false),
+    (BB4, -3, false),
+    (A4, -4, false),
+    (G4, -4, false),
+    (EB4, -3, false),
+    (F4, -3, false),
+    (G4, -4, false),
+    (A4, -4, true),
+    (G4, -4, false),
+    (FS4, -4, false),
+    (EB4, -3, false),
+    (D4, -4, false),
+    (FS4, -4, false),
+    (A4, -4, true),
+    (CS4 + 12, -4, false),
+    (D5, -4, false),
+    (0, 0, false),
+    (A4, -4, false),
+    (0, 0, false),
 ];
 
 const MELODY_C1: [(u8, i8, bool); 32] = [
     // Soaring high-register fanfare climax!
-    (D5, -4, true), (FS5, -4, false), (A5, -4, true), (G5, -4, false),
-    (FS5, -4, false), (D5, -4, false), (A4, -4, false), (0, 0, false),
-    (G5, -3, true), (D5, -3, false), (BB4, -3, false), (D5, -3, false),
-    (G5, -3, false), (0, 0, false), (FS5, -4, false), (D5, -4, false),
-    (EB5, -3, true), (G5, -3, false), (EB5, -3, false), (BB4, -3, false),
-    (D5, -4, true), (FS5, -4, false), (D5, -4, false), (A4, -4, false),
-    (FS4, -4, false), (A4, -4, false), (D5, -4, false), (FS5, -4, true),
-    (G5, -4, false), (FS5, -4, false), (D5, -4, false), (0, 0, false),
+    (D5, -4, true),
+    (FS5, -4, false),
+    (A5, -4, true),
+    (G5, -4, false),
+    (FS5, -4, false),
+    (D5, -4, false),
+    (A4, -4, false),
+    (0, 0, false),
+    (G5, -3, true),
+    (D5, -3, false),
+    (BB4, -3, false),
+    (D5, -3, false),
+    (G5, -3, false),
+    (0, 0, false),
+    (FS5, -4, false),
+    (D5, -4, false),
+    (EB5, -3, true),
+    (G5, -3, false),
+    (EB5, -3, false),
+    (BB4, -3, false),
+    (D5, -4, true),
+    (FS5, -4, false),
+    (D5, -4, false),
+    (A4, -4, false),
+    (FS4, -4, false),
+    (A4, -4, false),
+    (D5, -4, false),
+    (FS5, -4, true),
+    (G5, -4, false),
+    (FS5, -4, false),
+    (D5, -4, false),
+    (0, 0, false),
 ];
 const MELODY_C2: [(u8, i8, bool); 32] = [
-    (A5, -4, true), (G5, -4, false), (FS5, -4, false), (EB5, -3, false),
-    (D5, -4, false), (FS5, -4, false), (A5, -4, false), (0, 0, false),
-    (G5, -3, false), (FS5, -4, false), (EB5, -3, false), (D5, -4, false),
-    (BB4, -3, true), (D5, -3, false), (G5, -3, false), (0, 0, false),
-    (EB5, -3, true), (D5, -3, false), (C5, -4, false), (BB4, -3, false),
-    (A4, -4, false), (BB4, -3, false), (C5, -4, false), (EB5, -3, false),
-    (D5, -4, true), (A4, -4, false), (FS4, -4, false), (A4, -4, false),
-    (D5, -4, true), (0, 0, false), (A5, -4, false), (0, 0, false),
+    (A5, -4, true),
+    (G5, -4, false),
+    (FS5, -4, false),
+    (EB5, -3, false),
+    (D5, -4, false),
+    (FS5, -4, false),
+    (A5, -4, false),
+    (0, 0, false),
+    (G5, -3, false),
+    (FS5, -4, false),
+    (EB5, -3, false),
+    (D5, -4, false),
+    (BB4, -3, true),
+    (D5, -3, false),
+    (G5, -3, false),
+    (0, 0, false),
+    (EB5, -3, true),
+    (D5, -3, false),
+    (C5, -4, false),
+    (BB4, -3, false),
+    (A4, -4, false),
+    (BB4, -3, false),
+    (C5, -4, false),
+    (EB5, -3, false),
+    (D5, -4, true),
+    (A4, -4, false),
+    (FS4, -4, false),
+    (A4, -4, false),
+    (D5, -4, true),
+    (0, 0, false),
+    (A5, -4, false),
+    (0, 0, false),
 ];
 
 pub struct BalkanBrassSynth {
@@ -501,7 +681,7 @@ impl BalkanBrassSynth {
         }
 
         // 3. Lead & Harmonized 2nd Trumpet (eighth-note grid: pos % 2 == 0).
-        if pos % 2 == 0 {
+        if pos.is_multiple_of(2) {
             let eighth = (bar_in_sec * 8 + pos / 2) % 64;
             let (lead_m, harm_off, trill) = match (section, eighth < 32) {
                 (0, true) => MELODY_A1[eighth],
@@ -512,14 +692,24 @@ impl BalkanBrassSynth {
                 (_, false) => MELODY_C2[eighth - 32],
             };
             if lead_m > 0 {
-                let dur = if trill { step_dur * 2.5 } else { step_dur * 1.75 };
-                let scoop = if trill { -0.8 } else { -0.45 };
+                let dur = if trill {
+                    step_dur * 2.6
+                } else {
+                    step_dur * 1.8
+                };
+                let scoop = if trill { -0.95 } else { -0.52 };
                 let trill_dir = if trill { 1.0 } else { 0.0 };
-                self.lead.trigger(lead_m as f32, dur, 0.90, scoop, trill_dir);
-                if inten > 0.28 {
-                    let h_vel = ((inten - 0.28) / 0.55).clamp(0.0, 1.0) * 0.72;
-                    self.harm
-                        .trigger((lead_m as i8 + harm_off) as f32, dur, h_vel, scoop * 0.7, 0.0);
+                self.lead
+                    .trigger(lead_m as f32, dur, 0.94, scoop, trill_dir);
+                if inten > 0.22 {
+                    let h_vel = ((inten - 0.22) / 0.50).clamp(0.0, 1.0) * 0.80;
+                    self.harm.trigger(
+                        (lead_m as i8 + harm_off) as f32,
+                        dur,
+                        h_vel,
+                        scoop * 0.75,
+                        0.0,
+                    );
                 }
             }
         }
@@ -556,7 +746,8 @@ impl BalkanBrassSynth {
     pub fn next_frame(&mut self) -> (f32, f32) {
         let dt = 1.0 / SAMPLE_RATE;
         // Smooth tempo & intensity ramp (114 BPM calm -> 134 BPM peak combo!)
-        self.smoothed_intensity += (self.intensity.clamp(0.0, 1.0) - self.smoothed_intensity) * 0.00025;
+        self.smoothed_intensity +=
+            (self.intensity.clamp(0.0, 1.0) - self.smoothed_intensity) * 0.00025;
         let bpm = 114.0 + 20.0 * self.smoothed_intensity;
         let step_dur = 60.0 / (bpm * 4.0); // 16th-note duration
 
@@ -592,7 +783,8 @@ impl BalkanBrassSynth {
                 let hz = midi_hz(h.note + h.scoop * (-h.age * 45.0).exp());
                 h.phase = (h.phase + hz * dt).fract();
                 let raw = Self::brass_wave(h.phase, 0.55);
-                let f = h.bp.process(raw, 920.0 + i as f32 * 260.0, 0.55) * 0.8 + h.lp.lp(raw, 0.28) * 0.45;
+                let f = h.bp.process(raw, 920.0 + i as f32 * 260.0, 0.55) * 0.8
+                    + h.lp.lp(raw, 0.28) * 0.45;
                 let s = f * env * h.vel * 0.105;
                 let pan = match i {
                     0 => -0.55,
@@ -605,14 +797,13 @@ impl BalkanBrassSynth {
             }
         }
 
-        // 3. Lead Trumpet (vibrato + rapid Balkan triluri ornaments, slightly right)
+        // 3. Lead Trumpet (vibrato + crisp brass attack + Balkan triluri ornaments, slightly right)
         if self.lead.active {
-            let env = self.lead.env(0.011, 0.05);
-            let scoop = self.lead.scoop * (-self.lead.age * 42.0).exp();
-            let vib = (t * TAU * 5.6).sin() * 0.16 * (self.lead.age * 4.0).clamp(0.0, 1.0);
-            let trill = if self.lead.trill_dir > 0.0 && self.lead.age < 0.095 {
-                // Fast authentic gypsy-brass grace note flick (1 semitone or 2 semitones alternating)
-                if ((self.lead.age * 36.0) as i32) % 2 == 0 {
+            let env = self.lead.env(0.009, 0.05);
+            let scoop = self.lead.scoop * (-self.lead.age * 46.0).exp();
+            let vib = (t * TAU * 5.8).sin() * 0.17 * (self.lead.age * 4.5).clamp(0.0, 1.0);
+            let trill = if self.lead.trill_dir > 0.0 && self.lead.age < 0.11 {
+                if ((self.lead.age * 38.0) as i32) % 2 == 0 {
                     1.0
                 } else {
                     0.0
@@ -622,11 +813,18 @@ impl BalkanBrassSynth {
             };
             let hz = midi_hz(self.lead.note + scoop + vib + trill);
             self.lead.phase = (self.lead.phase + hz * dt).fract();
-            let raw = Self::brass_wave(self.lead.phase, 0.82 + 0.18 * self.smoothed_intensity);
-            let formed = self.lead.bp.process(raw, 1650.0, 0.48) * 0.72 + self.lead.lp.lp(raw, 0.42) * 0.52;
-            let s = formed * env * self.lead.vel * 0.25;
-            left += s * 0.40;
-            right += s * 0.68;
+            let bite = (-self.lead.age * 28.0).exp();
+            let raw = Self::brass_wave(
+                self.lead.phase,
+                0.88 + 0.18 * self.smoothed_intensity + 0.35 * bite,
+            );
+            let lip_puff = self.rng.next_bipolar() * (-self.lead.age * 95.0).exp() * 0.14;
+            let cutoff = 1200.0 + 720.0 * (1.0 - (-self.lead.age * 32.0).exp());
+            let formed = self.lead.bp.process(raw + lip_puff, cutoff, 0.44) * 0.76
+                + self.lead.lp.lp(raw, 0.44) * 0.50;
+            let s = formed * env * self.lead.vel * 0.27;
+            left += s * 0.38;
+            right += s * 0.70;
             self.lead.advance(dt, 0.05);
         }
 
@@ -638,7 +836,8 @@ impl BalkanBrassSynth {
             let hz = midi_hz(self.harm.note + scoop + vib);
             self.harm.phase = (self.harm.phase + hz * dt).fract();
             let raw = Self::brass_wave(self.harm.phase, 0.68);
-            let formed = self.harm.bp.process(raw, 1450.0, 0.52) * 0.68 + self.harm.lp.lp(raw, 0.36) * 0.48;
+            let formed =
+                self.harm.bp.process(raw, 1450.0, 0.52) * 0.68 + self.harm.lp.lp(raw, 0.36) * 0.48;
             let s = formed * env * self.harm.vel * 0.20;
             left += s * 0.66;
             right += s * 0.38;
@@ -679,47 +878,51 @@ impl BalkanBrassSynth {
             self.snare_age += dt;
         }
 
-        // Brass cymbal splash on phrase turnarounds
-        if self.cym_age < 0.55 {
+        // Brass cymbal splash on phrase turnarounds (kept crisp and airy)
+        if self.cym_age < 0.48 {
             let noise = self.rng.next_bipolar();
-            let hp = noise - self.cym_lp.lp(noise, 0.25);
-            let s = hp * (-self.cym_age * 5.8).exp() * 0.08 * (0.5 + 0.5 * self.smoothed_intensity);
+            let hp = noise - self.cym_lp.lp(noise, 0.28);
+            let s =
+                hp * (-self.cym_age * 7.2).exp() * 0.055 * (0.5 + 0.5 * self.smoothed_intensity);
             left += s * 0.58;
             right += s * 0.48;
             self.cym_age += dt;
         }
 
-        // One-shot celebratory Balkan Brass Fanfare overlay
+        let fanfare = self.next_fanfare_sample();
+        let (rev_l, rev_r) = self.reverb.process(left + fanfare, right + fanfare, 0.42);
+        (soft_limit(rev_l), soft_limit(rev_r))
+    }
+
+    /// Play event cues without advancing the backing band.
+    pub fn next_fanfare_sample(&mut self) -> f32 {
         if self.fanfare.active {
             let f = &mut self.fanfare;
+            let dt = 1.0 / SAMPLE_RATE;
+            let t = f.elapsed;
             let total = if f.grand { 1.45 } else { 0.65 };
-            let notes: [f32; 4] = if f.grand {
-                [62.0, 66.0, 69.0, 74.0] // Bright D major triumph chord
-            } else {
-                [62.0, 66.0, 69.0, 74.0]
-            };
+            let notes = [62.0, 66.0, 69.0, 74.0];
             let mut sum = 0.0;
             for (i, &n) in notes.iter().enumerate() {
                 let onset = i as f32 * if f.grand { 0.10 } else { 0.065 };
                 if f.elapsed >= onset {
                     let age = f.elapsed - onset;
-                    let env = (age / 0.015).min(1.0) * (-age * if f.grand { 2.2 } else { 4.2 }).exp();
+                    let env =
+                        (age / 0.015).min(1.0) * (-age * if f.grand { 2.2 } else { 4.2 }).exp();
                     let hz = midi_hz(n + (t * TAU * 5.8).sin() * 0.12);
                     f.phases[i] = (f.phases[i] + hz * dt).fract();
                     sum += Self::brass_wave(f.phases[i], 0.9) * env * 0.16;
                 }
             }
             let out = f.lp.lp(sum, 0.45);
-            left += out;
-            right += out;
             f.elapsed += dt;
             if f.elapsed >= total {
                 f.active = false;
             }
+            out
+        } else {
+            0.0
         }
-
-        let (rev_l, rev_r) = self.reverb.process(left, right, 0.42);
-        (soft_limit(rev_l), soft_limit(rev_r))
     }
 }
 
@@ -751,6 +954,9 @@ mod tests {
         let rms_hot = (sum_sq_hot / (n as f32 * 2.0)).sqrt();
         assert!(peak <= 0.98, "peak exceeded bound: {peak}");
         assert!(rms_calm > 0.03, "calm RMS too quiet: {rms_calm}");
-        assert!(rms_hot > rms_calm * 1.05, "expected higher intensity RMS: calm={rms_calm}, hot={rms_hot}");
+        assert!(
+            rms_hot > rms_calm * 1.05,
+            "expected higher intensity RMS: calm={rms_calm}, hot={rms_hot}"
+        );
     }
 }

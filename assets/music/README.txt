@@ -1,9 +1,11 @@
 Doom Resort: Piscu Rosu '84 — Custom Music Folder
 ================================================
 
-Drop your own audio files (.mp3, .ogg, .wav, or .flac) into this directory.
-While playing (or from the Pause menu), press M (or Select on an Xbox controller)
-to switch between the built-in Balkan Brass Band synthesizer and your custom playlist.
+Put personal MP3, OGG, WAV or FLAC files in this folder.
+Press M or Select to switch between the resort soundtrack and your music.
+You can also switch sources in the Pause menu.
+The game plays every file in name order, then starts again.
+It skips files that it cannot play.
 
-If this folder contains no supported audio files, the game stays on the built-in
-Balkan Brass Band soundtrack and keeps all procedural sound effects active.
+If this folder has no supported files, the resort soundtrack stays active.
+Keep the five game tracks in assets/soundtrack/.

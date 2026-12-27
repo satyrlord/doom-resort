@@ -208,7 +208,7 @@ impl FoleyMixer {
                 continue;
             }
             let t = v.age;
-            let mut s = 0.0_f32;
+            let s;
             let mut pan = 0.0_f32;
 
             match v.kind {
@@ -216,12 +216,17 @@ impl FoleyMixer {
                     let env = (-t * 11.0).exp();
                     v.lp += 0.28 * (noise_sample - v.lp);
                     let crack = v.lp * env * 0.48;
-                    let base = if v.kind == SfxKind::TreeCrash { 130.0 } else { 210.0 };
+                    let base = if v.kind == SfxKind::TreeCrash {
+                        130.0
+                    } else {
+                        210.0
+                    };
                     let f1 = base + v.variant as f32 * 45.0;
                     v.phase = (v.phase + f1 * dt).fract();
                     v.phase2 = (v.phase2 + (f1 * 1.48) * dt).fract();
                     let clack = ((v.phase * TAU).sin() * (-t * 22.0).exp()
-                        + (v.phase2 * TAU).sin() * (-((t - 0.045).max(0.0)) * 24.0).exp()
+                        + (v.phase2 * TAU).sin()
+                            * (-((t - 0.045).max(0.0)) * 24.0).exp()
                             * if t > 0.045 { 0.8 } else { 0.0 })
                         * 0.28;
                     s = crack + clack;
@@ -282,15 +287,21 @@ impl FoleyMixer {
                             pan = 0.25;
                         }
                         1 => {
-                            let hz = 190.0 + 260.0 * (-t * 6.0).exp() + (t * TAU * 22.0).sin() * 35.0;
+                            let hz =
+                                190.0 + 260.0 * (-t * 6.0).exp() + (t * TAU * 22.0).sin() * 35.0;
                             v.phase = (v.phase + hz * dt).fract();
                             s = (v.phase * TAU).sin() * env * 0.30;
                             pan = -0.25;
                         }
                         _ => {
-                            let hz = if u < 0.48 { 392.0 } else { 349.0 - (u - 0.48) * 140.0 };
+                            let hz = if u < 0.48 {
+                                392.0
+                            } else {
+                                349.0 - (u - 0.48) * 140.0
+                            };
                             v.phase = (v.phase + hz * dt).fract();
-                            let raw = (v.phase * TAU).sin() * 0.7 + (v.phase * TAU * 3.0).sin() * 0.3;
+                            let raw =
+                                (v.phase * TAU).sin() * 0.7 + (v.phase * TAU * 3.0).sin() * 0.3;
                             v.lp2 += 0.22 * (raw - v.lp2);
                             s = v.lp2 * env * 0.28;
                         }
@@ -332,7 +343,11 @@ impl FoleyMixer {
                 SfxKind::ReceiptPrint => {
                     // Retro dot-matrix chatter + cash-register brass bell ding!
                     if t < 0.42 {
-                        let pulse = if ((t * 36.0) as i32) % 2 == 0 { 1.0 } else { 0.15 };
+                        let pulse = if ((t * 36.0) as i32) % 2 == 0 {
+                            1.0
+                        } else {
+                            0.15
+                        };
                         s = noise_sample * pulse * 0.12;
                     } else {
                         let age = t - 0.42;

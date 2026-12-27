@@ -1,0 +1,29 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Doom Resort (cargo run)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "cargo run",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Run Doom Resort (release)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "cargo run --release",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug Doom Resort (C/C++ extension)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/doom-resort.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "cargo build",
+      "console": "integratedTerminal"
+    }
+  ]
+}

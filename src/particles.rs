@@ -1,0 +1,265 @@
+//! Pooled 3D particle system: ambient snowfall, snowball powder plumes,
+//! scoop plumes, expanding ground-slam shockwave ring, chimney smoke, and confetti!
+
+use bevy::prelude::*;
+use rand::Rng;
+
+use crate::config::MAX_PARTICLES;
+use crate::state::{AppState, GroundSlamWaveEvent, SnowBurstEvent};
+
+#[derive(Component)]
+pub struct Particle {
+    pub vel: Vec3,
+    pub life: f32,
+    pub max_life: f32,
+    pub gravity: f32,
+    pub start_scale: f32,
+    pub active: bool,
+}
+
+#[derive(Component)]
+pub struct AmbientFlake {
+    pub offset: Vec3,
+    pub speed: f32,
+    pub sway: f32,
+}
+
+#[derive(Component)]
+pub struct SlamRing {
+    pub max_radius: f32,
+    pub age: f32,
+    pub duration: f32,
+}
+
+#[derive(Resource)]
+pub struct ParticleAssets {
+    pub ring_mesh: Handle<Mesh>,
+    pub snow_mat: Handle<StandardMaterial>,
+    pub ring_mat: Handle<StandardMaterial>,
+    pub confetti_mats: [Handle<StandardMaterial>; 3],
+    pub pool: Vec<Entity>,
+    pub next_slot: usize,
+}
+
+pub fn setup_particles(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let cube_mesh = meshes.add(Cuboid::new(0.45, 0.45, 0.45));
+    let ring_mesh = meshes.add(Torus::new(0.92, 0.08));
+    let snow_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.96, 0.98, 1.0),
+        emissive: LinearRgba::rgb(0.18, 0.22, 0.28),
+        perceptual_roughness: 0.7,
+        ..default()
+    });
+    let ring_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.95, 0.98, 1.0, 0.88),
+        emissive: LinearRgba::rgb(0.55, 0.75, 1.0),
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let confetti_mats = [
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.88, 0.14, 0.14),
+            emissive: LinearRgba::rgb(0.5, 0.08, 0.05),
+            ..default()
+        }),
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.96, 0.78, 0.20),
+            emissive: LinearRgba::rgb(0.55, 0.42, 0.08),
+            ..default()
+        }),
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.16, 0.56, 0.78),
+            emissive: LinearRgba::rgb(0.10, 0.30, 0.52),
+            ..default()
+        }),
+    ];
+
+    let mut pool = Vec::with_capacity(MAX_PARTICLES);
+    for _ in 0..MAX_PARTICLES {
+        let e = commands
+            .spawn((
+                Mesh3d(cube_mesh.clone()),
+                MeshMaterial3d(snow_mat.clone()),
+                Transform::from_xyz(0.0, -500.0, 0.0),
+                Visibility::Hidden,
+                Particle {
+                    vel: Vec3::ZERO,
+                    life: 0.0,
+                    max_life: 1.0,
+                    gravity: 9.8,
+                    start_scale: 1.0,
+                    active: false,
+                },
+            ))
+            .id();
+        pool.push(e);
+    }
+
+    // Gentle ambient alpine snowfall orbiting the camera
+    let mut rng = rand::thread_rng();
+    let flake_mesh = meshes.add(Cuboid::new(0.18, 0.18, 0.18));
+    for _ in 0..140 {
+        commands.spawn((
+            Mesh3d(flake_mesh.clone()),
+            MeshMaterial3d(snow_mat.clone()),
+            Transform::from_xyz(0.0, -400.0, 0.0),
+            AmbientFlake {
+                offset: Vec3::new(
+                    rng.gen_range(-42.0..42.0),
+                    rng.gen_range(-10.0..26.0),
+                    rng.gen_range(-65.0..18.0),
+                ),
+                speed: rng.gen_range(2.4..5.2),
+                sway: rng.gen_range(0.0..std::f32::consts::TAU),
+            },
+        ));
+    }
+
+    commands.insert_resource(ParticleAssets {
+        ring_mesh,
+        snow_mat,
+        ring_mat,
+        confetti_mats,
+        pool,
+        next_slot: 0,
+    });
+}
+
+pub fn spawn_snow_bursts(
+    mut events: EventReader<SnowBurstEvent>,
+    mut assets: ResMut<ParticleAssets>,
+    mut q: Query<(
+        &mut Transform,
+        &mut Visibility,
+        &mut Particle,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    let mut rng = rand::thread_rng();
+    for ev in events.read() {
+        for _ in 0..ev.count {
+            let slot = assets.next_slot % assets.pool.len();
+            assets.next_slot = (assets.next_slot + 1) % assets.pool.len();
+            let ent = assets.pool[slot];
+            if let Ok((mut tf, mut vis, mut p, mut mat)) = q.get_mut(ent) {
+                let offset = Vec3::new(
+                    rng.gen_range(-ev.spread * 0.4..ev.spread * 0.4),
+                    rng.gen_range(0.0..ev.spread * 0.25),
+                    rng.gen_range(-ev.spread * 0.35..ev.spread * 0.35),
+                );
+                tf.translation = ev.origin + offset;
+                let s = if ev.confetti {
+                    rng.gen_range(0.55..1.05)
+                } else {
+                    rng.gen_range(0.45..1.35)
+                };
+                tf.scale = Vec3::splat(s);
+                *vis = Visibility::Visible;
+                mat.0 = if ev.confetti {
+                    assets.confetti_mats[rng.gen_range(0..3)].clone()
+                } else {
+                    assets.snow_mat.clone()
+                };
+                p.vel = ev.velocity
+                    + Vec3::new(
+                        rng.gen_range(-ev.spread..ev.spread),
+                        rng.gen_range(1.2..ev.spread * 0.8 + 2.0),
+                        rng.gen_range(-ev.spread * 0.5..ev.spread * 0.5),
+                    );
+                p.life = 0.0;
+                p.max_life = if ev.confetti {
+                    rng.gen_range(1.4..2.4)
+                } else {
+                    rng.gen_range(0.45..1.05)
+                };
+                p.gravity = if ev.confetti { 5.2 } else { 12.5 };
+                p.start_scale = s;
+                p.active = true;
+            }
+        }
+    }
+}
+
+pub fn spawn_slam_waves(
+    mut commands: Commands,
+    assets: Res<ParticleAssets>,
+    mut events: EventReader<GroundSlamWaveEvent>,
+) {
+    for ev in events.read() {
+        commands.spawn((
+            Mesh3d(assets.ring_mesh.clone()),
+            MeshMaterial3d(assets.ring_mat.clone()),
+            Transform::from_translation(ev.origin).with_scale(Vec3::new(0.6, 0.28, 0.6)),
+            SlamRing {
+                max_radius: ev.max_radius,
+                age: 0.0,
+                duration: 0.48,
+            },
+        ));
+    }
+}
+
+pub fn update_particles(
+    mut commands: Commands,
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    cam_q: Query<&Transform, With<Camera3d>>,
+    mut pq: Query<(&mut Transform, &mut Visibility, &mut Particle), Without<Camera3d>>,
+    mut fq: Query<(&mut Transform, &mut AmbientFlake), (Without<Particle>, Without<Camera3d>)>,
+    mut rq: Query<
+        (Entity, &mut Transform, &mut SlamRing),
+        (Without<Particle>, Without<AmbientFlake>, Without<Camera3d>),
+    >,
+) {
+    let dt = time.delta_secs().min(0.05);
+    if *state.get() == AppState::Paused {
+        return;
+    }
+
+    for (mut tf, mut vis, mut p) in &mut pq {
+        if !p.active {
+            continue;
+        }
+        p.life += dt;
+        if p.life >= p.max_life {
+            p.active = false;
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        p.vel.y -= p.gravity * dt;
+        tf.translation += p.vel * dt;
+        tf.rotate_local_x(dt * 4.5);
+        tf.rotate_local_z(dt * 3.1);
+        let remain = 1.0 - (p.life / p.max_life);
+        tf.scale = Vec3::splat((p.start_scale * remain).max(0.05));
+    }
+
+    for (ent, mut tf, mut ring) in &mut rq {
+        ring.age += dt;
+        if ring.age >= ring.duration {
+            commands.entity(ent).despawn_recursive();
+            continue;
+        }
+        let t = ring.age / ring.duration;
+        let ease = 1.0 - (1.0 - t).powf(2.4);
+        let r = 0.8 + ring.max_radius * ease;
+        tf.scale = Vec3::new(r, 0.35 * (1.0 - t * 0.7), r);
+    }
+
+    if let Ok(cam_tf) = cam_q.get_single() {
+        let elapsed = time.elapsed_secs();
+        for (mut tf, mut f) in &mut fq {
+            f.offset.y -= f.speed * dt;
+            if f.offset.y < -12.0 {
+                f.offset.y = 26.0;
+            }
+            let sway_x = (elapsed * 1.4 + f.sway).sin() * 1.8;
+            tf.translation =
+                cam_tf.translation + Vec3::new(f.offset.x + sway_x, f.offset.y, f.offset.z);
+        }
+    }
+}
