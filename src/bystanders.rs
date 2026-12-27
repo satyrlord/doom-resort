@@ -1,16 +1,16 @@
 //! Whimsical 1980s skiers & tourists with beat-bobbing, panic waving, and
 //! clean `BystanderReactionEvent` abstraction (currently 100% zero-gore cartoon tumbling!).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::Rng;
 
 use crate::audio::foley::SfxKind;
-use crate::audio::AudioEngine;
 use crate::input::RumbleEvent;
-use crate::snowball::Snowball;
+use crate::snowball::{ImpactFeedback, RunProgress, Snowball};
 use crate::state::{
-    fmt_lei, AppState, BystanderReactionEvent, DestructionPopupEvent, GameSession,
-    GroundSlamWaveEvent, RunStats, SnowBurstEvent, TrophyAttachEvent,
+    AppState, BystanderReactionEvent, DestructionPopupEvent, GroundSlamWaveEvent, SnowBurstEvent,
+    TrophyAttachEvent, fmt_lei,
 };
 use crate::terrain::MountainTerrain;
 
@@ -128,92 +128,70 @@ pub fn update_bystanders_and_collisions(
     }
 }
 
-/// Processes `BystanderReactionEvent` using strictly zero-gore whimsical cartoon physics.
-pub fn handle_bystander_reactions(
-    mut events: EventReader<BystanderReactionEvent>,
-    mut bq: Query<(&mut Transform, &mut Bystander)>,
-    mut ball_q: Query<&mut Snowball>,
-    mut stats: ResMut<RunStats>,
-    mut session: ResMut<GameSession>,
-    audio: Res<AudioEngine>,
-    mut rumble_w: EventWriter<RumbleEvent>,
-    mut snow_w: EventWriter<SnowBurstEvent>,
-    mut popup_w: EventWriter<DestructionPopupEvent>,
-    mut trophy_w: EventWriter<TrophyAttachEvent>,
-) {
-    let mut rng = rand::thread_rng();
-    let max_r = if session.mode == crate::state::GameMode::ResortTour {
-        crate::config::MAX_TOUR_RADIUS
-    } else {
-        crate::config::MAX_ENDLESS_RADIUS
-    };
+impl Bystander {
+    fn tumble(&mut self, x: f32, ev: &BystanderReactionEvent, rng: &mut impl Rng) {
+        self.tumbled = true;
+        self.tumble_age = 0.0;
 
-    for ev in events.read() {
-        let Ok((tf, mut b)) = bq.get_mut(ev.entity) else {
-            continue;
-        };
-        if b.tumbled {
-            continue;
-        }
-        b.tumbled = true;
-        b.tumble_age = 0.0;
-
-        let side = if tf.translation.x >= ev.impact_origin.x {
-            1.0
-        } else {
-            -1.0
-        };
+        let side = if x >= ev.impact_origin.x { 1.0 } else { -1.0 };
         let up_boost = if ev.is_slam {
             13.5
         } else {
             rng.gen_range(8.5..14.0)
         };
-        b.vel = Vec3::new(
+        self.vel = Vec3::new(
             ev.impact_velocity.x * 0.65 + side * rng.gen_range(4.5..10.5),
             up_boost,
             ev.impact_velocity.z * rng.gen_range(0.85..1.35),
         );
-        b.ang_vel = Vec3::new(
+        self.ang_vel = Vec3::new(
             rng.gen_range(-10.0..10.0),
             rng.gen_range(-9.0..9.0),
             rng.gen_range(-10.0..10.0),
         );
+    }
+}
 
-        stats.bystanders_tumbled += 1;
-        if rng.gen_bool(0.68) {
-            stats.hats_knocked_off += 1;
+#[derive(SystemParam)]
+pub struct BystanderEffects<'w> {
+    feedback: ImpactFeedback<'w>,
+    trophy: EventWriter<'w, TrophyAttachEvent>,
+}
+
+impl BystanderEffects<'_> {
+    fn ski_school_hit(&mut self, progress: &mut RunProgress) {
+        let session = &mut progress.session;
+        session.ski_school_hits += 1;
+        if session.ski_school_hits >= 7 && !session.ski_school_awarded {
+            session.ski_school_awarded = true;
+            progress.stats.total_lei += 250_000;
+            progress.stats.score += 1500;
+            self.feedback.popup.send(DestructionPopupEvent {
+                label: "SCOALA DE SCHI ANULATA!".to_string(),
+                detail: format!("+{}", fmt_lei(250_000)),
+                big: true,
+                gold: true,
+            });
+            self.feedback.audio.play_fanfare(false);
         }
-        let gained = stats.record_property(b.label, b.lei_value, b.score_value);
+    }
 
-        if let Ok(mut ball) = ball_q.get_single_mut() {
-            ball.radius = (ball.radius + 0.018).min(max_r);
-            ball.ram_stamina = (ball.ram_stamina + 0.14).min(crate::config::RAM_MAX_STAMINA);
-        }
-
-        if b.kind == BystanderKind::SkiSchool {
-            session.ski_school_hits += 1;
-            if session.ski_school_hits >= 7 && !session.ski_school_awarded {
-                session.ski_school_awarded = true;
-                stats.total_lei += 250_000;
-                stats.score += 1500;
-                popup_w.send(DestructionPopupEvent {
-                    label: "SCOALA DE SCHI ANULATA!".to_string(),
-                    detail: format!("+{}", fmt_lei(250_000)),
-                    big: true,
-                    gold: true,
-                });
-                audio.play_fanfare(false);
-            }
-        }
-
-        audio.play_sfx(SfxKind::BystanderBonk);
-        rumble_w.send(RumbleEvent {
+    fn bonk(
+        &mut self,
+        b: &Bystander,
+        pos: Vec3,
+        ev: &BystanderReactionEvent,
+        gained: u64,
+        rng: &mut impl Rng,
+    ) {
+        self.feedback.audio.play_sfx(SfxKind::BystanderBonk);
+        self.feedback.rumble.send(RumbleEvent {
             strong: 0.16,
             weak: 0.24,
             duration_secs: 0.08,
         });
-        snow_w.send(SnowBurstEvent {
-            origin: tf.translation + Vec3::Y * 0.9,
+        self.feedback.snow.send(SnowBurstEvent {
+            origin: pos + Vec3::Y * 0.9,
             velocity: Vec3::new(ev.impact_velocity.x * 0.4, 3.5, ev.impact_velocity.z * 0.5),
             count: 6,
             spread: 2.2,
@@ -221,7 +199,7 @@ pub fn handle_bystander_reactions(
         });
 
         if rng.gen_bool(0.18) {
-            trophy_w.send(TrophyAttachEvent {
+            self.trophy.send(TrophyAttachEvent {
                 kind_index: if b.kind == BystanderKind::Tourist {
                     1
                 } else {
@@ -231,12 +209,51 @@ pub fn handle_bystander_reactions(
         }
 
         if b.kind != BystanderKind::SkiSchool || rng.gen_bool(0.4) {
-            popup_w.send(DestructionPopupEvent {
+            self.feedback.popup.send(DestructionPopupEvent {
                 label: b.label.to_string(),
                 detail: format!("+{} (+{} pts)", fmt_lei(b.lei_value), gained),
                 big: false,
                 gold: false,
             });
         }
+    }
+}
+
+/// Processes `BystanderReactionEvent` using strictly zero-gore whimsical cartoon physics.
+pub fn handle_bystander_reactions(
+    mut events: EventReader<BystanderReactionEvent>,
+    mut bq: Query<(&Transform, &mut Bystander)>,
+    mut ball_q: Query<&mut Snowball>,
+    mut progress: RunProgress,
+    mut effects: BystanderEffects,
+) {
+    let mut rng = rand::thread_rng();
+    let max_r = progress.max_radius();
+    for ev in events.read() {
+        let Ok((tf, mut b)) = bq.get_mut(ev.entity) else {
+            continue;
+        };
+        if b.tumbled {
+            continue;
+        }
+
+        b.tumble(tf.translation.x, ev, &mut rng);
+        progress.stats.bystanders_tumbled += 1;
+        if rng.gen_bool(0.68) {
+            progress.stats.hats_knocked_off += 1;
+        }
+        let gained = progress
+            .stats
+            .record_property(b.label, b.lei_value, b.score_value);
+
+        if let Ok(mut ball) = ball_q.get_single_mut() {
+            ball.radius = (ball.radius + 0.018).min(max_r);
+            ball.ram_stamina = (ball.ram_stamina + 0.14).min(crate::config::RAM_MAX_STAMINA);
+        }
+
+        if b.kind == BystanderKind::SkiSchool {
+            effects.ski_school_hit(&mut progress);
+        }
+        effects.bonk(&b, tf.translation, ev, gained, &mut rng);
     }
 }

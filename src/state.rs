@@ -58,8 +58,6 @@ pub enum SmashSfxKind {
     Concrete,
     Car,
     Tree,
-    #[allow(dead_code)]
-    Bounce,
 }
 
 #[derive(Resource, Clone, Debug)]
@@ -184,6 +182,12 @@ pub struct HighScoreStore {
     unreadable_file: bool,
 }
 
+fn score_sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 impl HighScoreStore {
     pub fn load_from_path(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
@@ -205,33 +209,36 @@ impl HighScoreStore {
     /// Replace the score file in one step. An unreadable file is renamed, never overwritten.
     pub fn save_to_path(&mut self, path: impl AsRef<Path>) -> std::io::Result<()> {
         let path = path.as_ref();
-        let sibling = |suffix: &str| {
-            let mut name = path.as_os_str().to_owned();
-            name.push(suffix);
-            PathBuf::from(name)
-        };
         let json = serde_json::to_string_pretty(self)?;
-        let temp = sibling(".tmp");
+        let temp = score_sibling(path, ".tmp");
         std::fs::write(&temp, json)?;
-        if self.unreadable_file {
-            let backup = (1..)
-                .map(|n| sibling(&format!(".unreadable-{n}")))
-                .find(|backup| !backup.exists())
-                .unwrap();
-            match std::fs::rename(path, &backup) {
-                Ok(()) => eprintln!("Kept the unreadable score file as {}.", backup.display()),
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => {
-                    let _ = std::fs::remove_file(&temp);
-                    return Err(error);
-                }
-            }
-            self.unreadable_file = false;
-        }
-        if let Err(error) = std::fs::rename(&temp, path) {
+        let result = self
+            .preserve_unreadable(path)
+            .and_then(|()| std::fs::rename(&temp, path));
+        if result.is_err() {
             let _ = std::fs::remove_file(&temp);
-            return Err(error);
         }
+        result
+    }
+
+    fn preserve_unreadable(&mut self, path: &Path) -> std::io::Result<()> {
+        if !self.unreadable_file {
+            return Ok(());
+        }
+        let mut number = 1_u64;
+        let backup = loop {
+            let candidate = score_sibling(path, &format!(".unreadable-{number}"));
+            if !candidate.try_exists()? {
+                break candidate;
+            }
+            number += 1;
+        };
+        match std::fs::rename(path, &backup) {
+            Ok(()) => eprintln!("Kept the unreadable score file as {}.", backup.display()),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        self.unreadable_file = false;
         Ok(())
     }
 

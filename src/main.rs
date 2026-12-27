@@ -15,64 +15,68 @@ mod ui;
 mod world_gen;
 
 use bevy::asset::io::file::FileAssetReader;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use rand::Rng;
 use std::path::PathBuf;
 
 use audio::foley::SfxKind;
-use audio::{export_audio_preview, AudioEngine, GameAudioPlugin};
+use audio::{AudioEngine, GameAudioPlugin, export_audio_preview};
 use bystanders::{handle_bystander_reactions, update_bystanders_and_collisions};
 use destructibles::{
-    resolve_destructible_collisions, setup_debris_pool, spawn_debris_bursts,
-    update_debris_and_remnants, update_gondolas, DebrisChunk, WorldEntity,
+    DebrisChunk, WorldEntity, resolve_destructible_collisions, setup_debris_pool,
+    spawn_debris_bursts, update_debris_and_remnants, update_gondolas,
 };
-use input::{dispatch_rumble, read_player_input, PlayerInput, RumbleEvent};
+use input::{PlayerInput, RumbleEvent, dispatch_rumble, read_player_input};
 use lighting::{setup_lighting_and_camera, update_zone_lighting};
 use particles::{
-    setup_particles, spawn_slam_waves, spawn_snow_bursts, update_particles, Particle, SlamRing,
+    Particle, SlamRing, setup_particles, spawn_slam_waves, spawn_snow_bursts, update_particles,
 };
-use preview::{run_preview_capture, PreviewCapture, RequiredAssets};
+use preview::{PreviewCapture, RequiredAssets, run_preview_capture};
 use snowball::{
-    attach_trophies, clear_stuck_trophies, setup_snowball, step_snowball_physics,
-    update_camera_rig, CameraRig, Snowball, TrophySlot,
+    CameraRig, Snowball, TrophySlot, attach_trophies, clear_stuck_trophies, setup_snowball,
+    step_snowball_physics, update_camera_rig,
 };
 use state::{
     AppState, BystanderReactionEvent, DebrisBurstEvent, DestructionPopupEvent, FinishRunEvent,
-    GameMode, GameSession, GroundSlamWaveEvent, HighScoreEntry, HighScoreStore, RunStats,
-    ScreenShakeEvent, SnowBurstEvent, StartRunEvent, TierUpEvent, TrophyAttachEvent,
-    HIGHSCORE_PATH,
+    GameMode, GameSession, GroundSlamWaveEvent, HIGHSCORE_PATH, HighScoreEntry, HighScoreStore,
+    RunStats, ScreenShakeEvent, SnowBurstEvent, StartRunEvent, TierUpEvent, TrophyAttachEvent,
 };
 use terrain::{
-    reset_terrain_chunks, setup_terrain_visuals, stream_terrain_chunks, update_trench_ribbon,
-    MountainTerrain, TerrainVisuals,
+    MountainTerrain, TerrainVisuals, reset_terrain_chunks, setup_terrain_visuals,
+    stream_terrain_chunks, update_trench_ribbon,
 };
-use ui::hud::{spawn_hud_ui, spawn_popups, tick_popups, update_hud, FloatingPopup};
+use ui::hud::{FloatingPopup, spawn_hud_ui, spawn_popups, tick_popups, update_hud};
 use ui::menu::{
     handle_menu_input, handle_pause_and_music_hotkeys, refresh_highscores_list, spawn_menu_ui,
     update_menu_visibility,
 };
 use ui::report::{populate_report_on_enter, spawn_report_ui, update_report_ui};
-use world_gen::{clear_world_entities, load_resort_assets, stream_world_segments, WorldDirector};
+use world_gen::{WorldDirector, clear_world_entities, load_resort_assets, stream_world_segments};
+
+#[derive(SystemParam)]
+struct RunWorld<'w, 's> {
+    commands: Commands<'w, 's>,
+    terrain: ResMut<'w, MountainTerrain>,
+    visuals: ResMut<'w, TerrainVisuals>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    director: ResMut<'w, WorldDirector>,
+    rig: ResMut<'w, CameraRig>,
+    ball: Query<'w, 's, (&'static mut Snowball, &'static mut Transform)>,
+    entities: Query<'w, 's, Entity, With<WorldEntity>>,
+    trophies: Query<'w, 's, (&'static mut TrophySlot, &'static mut Visibility)>,
+}
 
 fn reset_world_on_start_or_menu(
-    mut commands: Commands,
+    mut world: RunWorld,
     mut events: EventReader<StartRunEvent>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut session: ResMut<GameSession>,
     mut stats: ResMut<RunStats>,
-    mut terrain: ResMut<MountainTerrain>,
-    mut visuals: ResMut<TerrainVisuals>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut director: ResMut<WorldDirector>,
-    mut rig: ResMut<CameraRig>,
-    mut ball_q: Query<(&mut Snowball, &mut Transform)>,
-    world_q: Query<Entity, With<WorldEntity>>,
-    trophy_q: Query<(&mut TrophySlot, &mut Visibility)>,
 ) {
     if let Some(ev) = events.read().last() {
         session.mode = ev.mode;
-        session.run_seed = rand::thread_rng().gen();
+        session.run_seed = rand::random();
         next_state.set(AppState::Playing);
     } else if state.is_changed() && *state.get() == AppState::Menu {
         session.run_seed = GameSession::default().run_seed;
@@ -89,33 +93,35 @@ fn reset_world_on_start_or_menu(
     session.status_toast = None;
 
     stats.reset();
-    clear_world_entities(&mut commands, &world_q);
-    clear_stuck_trophies(trophy_q);
-    reset_terrain_chunks(&mut commands, &mut visuals, &mut meshes);
+    clear_world_entities(&mut world.commands, &world.entities);
+    clear_stuck_trophies(world.trophies);
+    reset_terrain_chunks(&mut world.commands, &mut world.visuals, &mut world.meshes);
 
-    *terrain = MountainTerrain::new(seed);
-    *director = WorldDirector {
+    *world.terrain = MountainTerrain::new(seed);
+    *world.director = WorldDirector {
         next_d: 36.0,
         seg_count: 0,
         palace_spawned_lap: 0,
         rng: rand::SeedableRng::seed_from_u64(seed as u64),
     };
 
-    if let Ok((mut ball, mut transform)) = ball_q.get_single_mut() {
-        let sx = terrain.center_x(0.0);
-        let sy = terrain.height_at(sx, 0.0);
+    if let Ok((mut ball, mut transform)) = world.ball.get_single_mut() {
+        let sx = world.terrain.center_x(0.0);
+        let sy = world.terrain.height_at(sx, 0.0);
         ball.reset(sx, sy);
         *transform = Transform::from_translation(ball.pos()).with_scale(Vec3::splat(ball.radius));
     }
-    *rig = CameraRig::default();
+    *world.rig = CameraRig::default();
 }
+
+type RunEffect = Or<(With<SlamRing>, With<FloatingPopup>)>;
 
 /// Remove short-lived effects so that they do not leak into the menu or next run.
 fn clear_run_effects(
     mut commands: Commands,
     mut events: EventReader<StartRunEvent>,
     state: Res<State<AppState>>,
-    short_lived: Query<Entity, Or<(With<SlamRing>, With<FloatingPopup>)>>,
+    short_lived: Query<Entity, RunEffect>,
     mut particles: Query<(&mut Particle, &mut Visibility), Without<DebrisChunk>>,
     mut debris: Query<(&mut DebrisChunk, &mut Visibility)>,
 ) {
@@ -195,10 +201,9 @@ fn game_assets() -> AssetPlugin {
         && !FileAssetReader::get_base_path()
             .join("assets/models")
             .is_dir()
+        && let Ok(assets) = std::fs::canonicalize("assets")
     {
-        if let Ok(assets) = std::fs::canonicalize("assets") {
-            plugin.file_path = assets.to_string_lossy().into_owned();
-        }
+        plugin.file_path = assets.to_string_lossy().into_owned();
     }
     plugin
 }

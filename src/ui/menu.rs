@@ -1,19 +1,17 @@
 //! Main Menu, High Scores Panel, and Pause Menu with full Xbox Controller,
 //! Keyboard, and Mouse navigation.
 
-use bevy::app::AppExit;
-use bevy::prelude::*;
+use bevy::{app::AppExit, ecs::system::SystemParam, prelude::*};
 
-use crate::audio::foley::SfxKind;
-use crate::audio::AudioEngine;
+use super::{
+    ButtonStyle, COL_CREAM, COL_CRIMSON, COL_CRIMSON_HOVER, COL_GOLD, COL_MUTED, COL_NAVY,
+    COL_NAVY_SOLID, COL_SNOW, COL_TEAL, MouseChanges, button_action, move_focus,
+};
+use crate::audio::{AudioEngine, foley::SfxKind};
 use crate::input::PlayerInput;
 use crate::state::{
-    fmt_commas, fmt_lei, fmt_time, AppState, FinishRunEvent, GameMode, GameSession, HighScoreStore,
-    StartRunEvent,
-};
-use crate::ui::{
-    COL_CREAM, COL_CRIMSON, COL_CRIMSON_HOVER, COL_GOLD, COL_MUTED, COL_NAVY, COL_NAVY_SOLID,
-    COL_SNOW, COL_TEAL,
+    AppState, FinishRunEvent, GameMode, GameSession, HighScoreStore, StartRunEvent, fmt_commas,
+    fmt_lei, fmt_time,
 };
 
 #[derive(Component)]
@@ -98,7 +96,7 @@ fn spawn_styled_button(parent: &mut ChildBuilder, label: &str, min_w: f32, marke
         });
 }
 
-pub fn spawn_menu_ui(mut commands: Commands) {
+pub fn spawn_menu_ui(mut commands: Commands, session: Res<GameSession>) {
     commands.insert_resource(MenuNav::default());
 
     commands
@@ -274,7 +272,11 @@ pub fn spawn_menu_ui(mut commands: Commands) {
                     ))
                     .with_children(|hint| {
                         hint.spawn((
-                            Text::new("LS / A-D Steer  |  LT / S Brake & Carve  |  RT / W Ram (+1 Tier)  |  A / Space Hop & Slam  |  B / Shift Scoop-Drift  |  M Music"),
+                            Text::new(
+                                "LS / A-D Steer  |  LT / S Brake & Carve  |  \
+                                RT / W Ram (+1 Tier)  |  A / Space Hop & Slam  |  \
+                                B / Shift Scoop-Drift  |  M Music",
+                            ),
                             TextFont {
                                 font_size: 14.0,
                                 ..default()
@@ -285,7 +287,10 @@ pub fn spawn_menu_ui(mut commands: Commands) {
             });
         });
 
-    // Pause Overlay
+    spawn_pause_overlay(&mut commands, &session);
+}
+
+fn spawn_pause_overlay(commands: &mut Commands, session: &GameSession) {
     commands
         .spawn((
             Node {
@@ -326,7 +331,7 @@ pub fn spawn_menu_ui(mut commands: Commands) {
                         TextColor(COL_GOLD),
                     ));
                     card.spawn((
-                        Text::new("Music: Resort Soundtrack"),
+                        Text::new("Source: Resort Soundtrack"),
                         TextFont {
                             font_size: 15.0,
                             ..default()
@@ -342,6 +347,7 @@ pub fn spawn_menu_ui(mut commands: Commands) {
                         (MusicVolDown, ToggleMusic, MusicVolUp),
                         (SfxVolDown, ToggleSound, SfxVolUp),
                     ] {
+                        let label = toggle.volume_label(session).unwrap_or_default();
                         card.spawn(Node {
                             width: Val::Px(340.0),
                             justify_content: JustifyContent::SpaceBetween,
@@ -349,7 +355,7 @@ pub fn spawn_menu_ui(mut commands: Commands) {
                         })
                         .with_children(|row| {
                             spawn_styled_button(row, "-", 60.0, down);
-                            spawn_styled_button(row, "", 204.0, toggle);
+                            spawn_styled_button(row, &label, 204.0, toggle);
                             spawn_styled_button(row, "+", 60.0, up);
                         });
                     }
@@ -361,12 +367,14 @@ pub fn spawn_menu_ui(mut commands: Commands) {
         });
 }
 
+type PausePanel = (With<PauseRoot>, Without<MenuRoot>, Without<HighScoresPanel>);
+
 pub fn update_menu_visibility(
     state: Res<State<AppState>>,
     nav: Res<MenuNav>,
     mut menu_q: Query<&mut Node, With<MenuRoot>>,
     mut scores_q: Query<&mut Node, (With<HighScoresPanel>, Without<MenuRoot>)>,
-    mut pause_q: Query<&mut Node, (With<PauseRoot>, Without<MenuRoot>, Without<HighScoresPanel>)>,
+    mut pause_q: Query<&mut Node, PausePanel>,
 ) {
     if let Ok(mut n) = menu_q.get_single_mut() {
         n.display = if *state.get() == AppState::Menu {
@@ -442,61 +450,52 @@ pub fn refresh_highscores_list(
     });
 }
 
+#[derive(SystemParam)]
+pub struct MainMenu<'w, 's> {
+    buttons: Query<'w, 's, ButtonStyle<MenuBtn>>,
+    mouse: MouseChanges<'w, 's, MenuBtn>,
+    nav: ResMut<'w, MenuNav>,
+}
+
 pub fn handle_menu_input(
     state: Res<State<AppState>>,
     next_state: Res<NextState<AppState>>,
     input: Res<PlayerInput>,
-    mut nav: ResMut<MenuNav>,
+    menu: MainMenu,
     audio: Res<AudioEngine>,
     mut start_w: EventWriter<StartRunEvent>,
     mut exit_w: EventWriter<AppExit>,
-    mut all_btns: Query<(&MenuBtn, &mut BackgroundColor, &mut BorderColor)>,
-    mouse_q: Query<(&Interaction, &MenuBtn), Changed<Interaction>>,
 ) {
     if *state.get() != AppState::Menu || matches!(*next_state, NextState::Pending(_)) {
         return;
     }
-
-    let prev = input.menu_left || input.menu_up;
-    let next = input.menu_right || input.menu_down;
-    if prev && !next {
-        nav.main_index = if nav.main_index == 0 {
-            3
-        } else {
-            nav.main_index - 1
-        };
-        audio.play_sfx(SfxKind::UiClick);
-    } else if next && !prev {
-        nav.main_index = (nav.main_index + 1) % 4;
-        audio.play_sfx(SfxKind::UiClick);
-    }
+    let MainMenu {
+        mut buttons,
+        mouse,
+        mut nav,
+    } = menu;
+    move_focus(&input, &mut nav.main_index, 4, &audio);
     if input.menu_back && nav.showing_scores {
         nav.showing_scores = false;
         audio.play_sfx(SfxKind::UiClick);
     }
 
-    let mut triggered: Option<MenuAction> = None;
-    if input.menu_confirm {
-        triggered = Some(match nav.main_index {
-            0 => MenuAction::StartTour,
-            1 => MenuAction::StartEndless,
-            2 => MenuAction::ToggleScores,
-            _ => MenuAction::Quit,
-        });
+    let triggered = button_action(
+        &mut nav.main_index,
+        input.menu_confirm,
+        buttons.iter().map(|(btn, _, _)| btn),
+        &mouse,
+        |btn| (btn.index, btn.action),
+    );
+    highlight_main_button(&mut buttons, nav.main_index);
+    if let Some(action) = triggered {
+        execute_menu_action(action, &mut nav, &audio, &mut start_w, &mut exit_w);
     }
-    for (inter, btn) in &mouse_q {
-        match *inter {
-            Interaction::Hovered => nav.main_index = btn.index,
-            Interaction::Pressed => {
-                nav.main_index = btn.index;
-                triggered = Some(btn.action);
-            }
-            Interaction::None => {}
-        }
-    }
+}
 
-    for (b, mut bg, mut border) in &mut all_btns {
-        if b.index == nav.main_index {
+fn highlight_main_button(buttons: &mut Query<ButtonStyle<MenuBtn>>, index: usize) {
+    for (b, mut bg, mut border) in buttons {
+        if b.index == index {
             bg.0 = if b.index == 0 {
                 COL_CRIMSON_HOVER
             } else {
@@ -511,10 +510,6 @@ pub fn handle_menu_input(
             };
             border.0 = COL_CREAM.with_alpha(0.32);
         }
-    }
-
-    if let Some(action) = triggered {
-        execute_menu_action(action, &mut nav, &audio, &mut start_w, &mut exit_w);
     }
 }
 
@@ -548,110 +543,100 @@ fn execute_menu_action(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+type PauseButton = (
+    &'static Children,
+    &'static PauseAction,
+    &'static mut BackgroundColor,
+    &'static mut BorderColor,
+);
+
+#[derive(SystemParam)]
+pub struct PauseMenu<'w, 's> {
+    buttons: Query<'w, 's, PauseButton>,
+    mouse: MouseChanges<'w, 's, PauseAction>,
+    label: Query<'w, 's, &'static mut Text, With<PauseMusicLabel>>,
+    button_labels: Query<'w, 's, &'static mut Text, Without<PauseMusicLabel>>,
+    nav: ResMut<'w, MenuNav>,
+}
+
+#[derive(SystemParam)]
+pub struct PauseControls<'w> {
+    next_state: ResMut<'w, NextState<AppState>>,
+    session: ResMut<'w, GameSession>,
+    audio: ResMut<'w, AudioEngine>,
+    start: EventWriter<'w, StartRunEvent>,
+    finish: EventWriter<'w, FinishRunEvent>,
+}
+
 pub fn handle_pause_and_music_hotkeys(
     time: Res<Time>,
     state: Res<State<AppState>>,
-    mut next_state: ResMut<NextState<AppState>>,
     input: Res<PlayerInput>,
-    mut session: ResMut<GameSession>,
-    mut audio: ResMut<AudioEngine>,
-    mut nav: ResMut<MenuNav>,
-    mut start_w: EventWriter<StartRunEvent>,
-    mut finish_w: EventWriter<FinishRunEvent>,
-    mut pause_btns: Query<(
-        &Children,
-        &PauseAction,
-        &mut BackgroundColor,
-        &mut BorderColor,
-    )>,
-    mouse_q: Query<(&Interaction, &PauseAction), Changed<Interaction>>,
-    mut label_q: Query<&mut Text, With<PauseMusicLabel>>,
-    mut button_labels: Query<&mut Text, Without<PauseMusicLabel>>,
+    mut controls: PauseControls,
+    mut menu: PauseMenu,
 ) {
     if input.music_toggle_pressed {
-        audio.toggle_music_mode(&mut session);
+        controls.audio.toggle_music_mode(&mut controls.session);
     }
+    let current = *state.get();
+    if matches!(current, AppState::Menu | AppState::Paused) {
+        super::tick_toast(&mut controls.session, time.delta_secs());
+    }
+    controls.handle_pause_input(current, &input, &mut menu);
+    if current == AppState::Paused {
+        menu.refresh(&controls.session, &controls.audio);
+    }
+}
 
-    if matches!(*state.get(), AppState::Menu | AppState::Paused) {
-        let mut clear_toast = false;
-        if let Some((_, ref mut rem)) = session.status_toast {
-            *rem -= time.delta_secs();
-            if *rem <= 0.0 {
-                clear_toast = true;
-            }
+impl PauseControls<'_> {
+    fn handle_pause_input(&mut self, state: AppState, input: &PlayerInput, menu: &mut PauseMenu) {
+        if matches!(*self.next_state, NextState::Pending(_)) {
+            return;
         }
-        if clear_toast {
-            session.status_toast = None;
+        if input.pause_pressed && self.toggle_pause(state, &mut menu.nav) {
+            return;
+        }
+        if state == AppState::Paused {
+            menu.handle_input(input, self);
         }
     }
 
-    if matches!(*next_state, NextState::Pending(_)) {
-        return;
-    }
-
-    if input.pause_pressed {
-        match *state.get() {
+    fn toggle_pause(&mut self, state: AppState, nav: &mut MenuNav) -> bool {
+        match state {
             AppState::Playing => {
                 nav.pause_index = 0;
-                next_state.set(AppState::Paused);
-                audio.play_sfx(SfxKind::UiClick);
-                return;
+                self.next_state.set(AppState::Paused);
             }
-            AppState::Paused => {
-                next_state.set(AppState::Playing);
-                audio.play_sfx(SfxKind::UiClick);
-                return;
-            }
-            _ => {}
+            AppState::Paused => self.next_state.set(AppState::Playing),
+            _ => return false,
         }
+        self.audio.play_sfx(SfxKind::UiClick);
+        true
     }
 
-    if *state.get() != AppState::Paused {
-        return;
-    }
-
-    let count = PauseAction::MainMenu as usize + 1;
-    let prev = input.menu_up || input.menu_left;
-    let next = input.menu_down || input.menu_right;
-    if prev && !next {
-        nav.pause_index = (nav.pause_index + count - 1) % count;
-        audio.play_sfx(SfxKind::UiClick);
-    } else if next && !prev {
-        nav.pause_index = (nav.pause_index + 1) % count;
-        audio.play_sfx(SfxKind::UiClick);
-    }
-    if input.menu_back {
-        next_state.set(AppState::Playing);
-        audio.play_sfx(SfxKind::UiClick);
-        return;
-    }
-
-    let mut triggered: Option<PauseAction> = None;
-    if input.menu_confirm {
-        triggered = pause_btns
-            .iter()
-            .find(|(_, b, _, _)| **b as usize == nav.pause_index)
-            .map(|(_, b, _, _)| *b);
-    }
-    for (inter, btn) in &mouse_q {
-        match *inter {
-            Interaction::Hovered => nav.pause_index = *btn as usize,
-            Interaction::Pressed => {
-                nav.pause_index = *btn as usize;
-                triggered = Some(*btn);
-            }
-            Interaction::None => {}
-        }
-    }
-
-    if let Some(action) = triggered {
+    fn execute(&mut self, action: PauseAction) {
         if action != PauseAction::ToggleSound {
-            audio.play_sfx(SfxKind::UiClick);
+            self.audio.play_sfx(SfxKind::UiClick);
         }
         match action {
-            PauseAction::Resume => next_state.set(AppState::Playing),
-            PauseAction::SwitchSource => audio.toggle_music_mode(&mut session),
+            PauseAction::Resume => self.next_state.set(AppState::Playing),
+            PauseAction::FinishReport => {
+                self.finish.send(FinishRunEvent);
+            }
+            PauseAction::Restart => {
+                self.start.send(StartRunEvent {
+                    mode: self.session.mode,
+                });
+            }
+            PauseAction::MainMenu => self.next_state.set(AppState::Menu),
+            _ => self.adjust_audio(action),
+        }
+    }
+
+    fn adjust_audio(&mut self, action: PauseAction) {
+        let session = &mut *self.session;
+        match action {
+            PauseAction::SwitchSource => self.audio.toggle_music_mode(session),
             PauseAction::ToggleMusic => session.music_enabled = !session.music_enabled,
             PauseAction::ToggleSound => session.sound_enabled = !session.sound_enabled,
             PauseAction::MusicVolDown => {
@@ -666,41 +651,65 @@ pub fn handle_pause_and_music_hotkeys(
             PauseAction::SfxVolUp => {
                 session.sfx_volume = (session.sfx_volume + 0.1).clamp(0.0, 1.0)
             }
-            PauseAction::FinishReport => {
-                finish_w.send(FinishRunEvent);
-            }
-            PauseAction::Restart => {
-                start_w.send(StartRunEvent { mode: session.mode });
-            }
-            PauseAction::MainMenu => {
-                next_state.set(AppState::Menu);
-            }
+            _ => {}
+        }
+    }
+}
+
+impl PauseMenu<'_, '_> {
+    fn handle_input(&mut self, input: &PlayerInput, controls: &mut PauseControls) {
+        let count = PauseAction::MainMenu as usize + 1;
+        move_focus(input, &mut self.nav.pause_index, count, &controls.audio);
+        if input.menu_back {
+            controls.execute(PauseAction::Resume);
+            return;
+        }
+        let triggered = button_action(
+            &mut self.nav.pause_index,
+            input.menu_confirm,
+            self.buttons.iter().map(|(_, btn, _, _)| btn),
+            &self.mouse,
+            |btn| (*btn as usize, *btn),
+        );
+        if let Some(action) = triggered {
+            controls.execute(action);
         }
     }
 
-    if let Ok(mut label) = label_q.get_single_mut() {
-        label.0 = if let Some((ref msg, _)) = session.status_toast {
-            msg.clone()
-        } else {
-            format!("Source: {}", audio.current_music_label(session.music_mode))
-        };
+    fn refresh(&mut self, session: &GameSession, audio: &AudioEngine) {
+        if let Ok(mut label) = self.label.get_single_mut() {
+            label.0 = if let Some((msg, _)) = &session.status_toast {
+                msg.clone()
+            } else {
+                format!("Source: {}", audio.current_music_label(session.music_mode))
+            };
+        }
+        for (children, action, mut bg, mut border) in &mut self.buttons {
+            let focused = *action as usize == self.nav.pause_index;
+            bg.0 = if focused { COL_CRIMSON } else { COL_NAVY };
+            border.0 = if focused {
+                COL_GOLD
+            } else {
+                COL_CREAM.with_alpha(0.32)
+            };
+            let Some(text) = action.volume_label(session) else {
+                continue;
+            };
+            if let Ok(mut label) = self.button_labels.get_mut(children[0]) {
+                label.0 = text;
+            }
+        }
     }
-    for (children, action, mut bg, mut border) in &mut pause_btns {
-        let focused = *action as usize == nav.pause_index;
-        bg.0 = if focused { COL_CRIMSON } else { COL_NAVY };
-        border.0 = if focused {
-            COL_GOLD
-        } else {
-            COL_CREAM.with_alpha(0.32)
-        };
-        let (name, enabled, volume) = match action {
+}
+
+impl PauseAction {
+    fn volume_label(self, session: &GameSession) -> Option<String> {
+        let (name, enabled, volume) = match self {
             PauseAction::ToggleMusic => ("MUSIC", session.music_enabled, session.music_volume),
             PauseAction::ToggleSound => ("SOUND", session.sound_enabled, session.sfx_volume),
-            _ => continue,
+            _ => return None,
         };
-        if let Ok(mut label) = button_labels.get_mut(children[0]) {
-            let status = if enabled { "ON" } else { "OFF" };
-            label.0 = format!("{name} {status}  {:.0}%", volume * 100.0);
-        }
+        let status = if enabled { "ON" } else { "OFF" };
+        Some(format!("{name} {status}  {:.0}%", volume * 100.0))
     }
 }

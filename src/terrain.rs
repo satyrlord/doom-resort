@@ -166,7 +166,7 @@ impl MountainTerrain {
         let hr = self.height_at(x + e, d);
         let hb = self.height_at(x, d - e); // +Z (uphill)
         let hf = self.height_at(x, d + e); // -Z (downhill)
-                                           // Bevy z = -d, so dH/dz = (hb - hf) / (2e)
+        // Bevy z = -d, so dH/dz = (hb - hf) / (2e)
         let dhdx = (hr - hl) / (2.0 * e);
         let dhdz = (hb - hf) / (2.0 * e);
         Vec3::new(-dhdx, 1.0, -dhdz).normalize_or_zero()
@@ -261,7 +261,7 @@ pub fn setup_terrain_visuals(
     let ring_mesh = meshes.add(build_alpine_ring_mesh());
     commands.spawn((
         Mesh3d(ring_mesh),
-        MeshMaterial3d(mountain_ring_material.clone()),
+        MeshMaterial3d(mountain_ring_material),
         Transform::default(),
         AlpineRing,
     ));
@@ -271,7 +271,7 @@ pub fn setup_terrain_visuals(
     let trench_entity = commands
         .spawn((
             Mesh3d(trench_mesh),
-            MeshMaterial3d(trench_material.clone()),
+            MeshMaterial3d(trench_material),
             Transform::default(),
             TrenchMesh,
         ))
@@ -521,13 +521,15 @@ pub fn refresh_chunk_mesh(
     }
 }
 
+type AlpineRingFilter = (With<AlpineRing>, Without<Camera3d>);
+
 pub fn stream_terrain_chunks(
     mut commands: Commands,
     terrain: Res<MountainTerrain>,
     mut visuals: ResMut<TerrainVisuals>,
     mut meshes: ResMut<Assets<Mesh>>,
     ball_q: Query<&Snowball>,
-    mut ring_q: Query<&mut Transform, (With<AlpineRing>, Without<Camera3d>)>,
+    mut ring_q: Query<&mut Transform, AlpineRingFilter>,
     cam_q: Query<&Transform, With<Camera3d>>,
 ) {
     let player_d = ball_q.get_single().map(|b| b.d).unwrap_or(0.0);
@@ -540,26 +542,17 @@ pub fn stream_terrain_chunks(
         }
     }
 
-    let stale: Vec<i32> = visuals
-        .chunks
-        .keys()
-        .copied()
-        .filter(|&k| k < min_chunk - 1 || k > max_chunk + 2)
-        .collect();
-    for k in stale {
-        if let Some(ent) = visuals.chunks.remove(&k) {
-            commands.entity(ent).despawn_recursive();
+    let keep = min_chunk - 1..=max_chunk + 2;
+    visuals.chunks.retain(|idx, entity| {
+        if keep.contains(idx) {
+            return true;
         }
-    }
+        commands.entity(*entity).despawn_recursive();
+        false
+    });
 
-    if let Ok(cam_tf) = cam_q.get_single() {
-        if let Ok(mut ring_tf) = ring_q.get_single_mut() {
-            ring_tf.translation = Vec3::new(
-                cam_tf.translation.x,
-                cam_tf.translation.y - 30.0,
-                cam_tf.translation.z,
-            );
-        }
+    if let (Ok(cam_tf), Ok(mut ring_tf)) = (cam_q.get_single(), ring_q.get_single_mut()) {
+        ring_tf.translation = cam_tf.translation - Vec3::Y * 30.0;
     }
 }
 

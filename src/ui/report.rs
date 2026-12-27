@@ -1,16 +1,19 @@
 //! Official 1980s bureaucratic cream-paper State Tourism Damage Protocol
 //! ("COMITETUL DE STAT PENTRU TURISM -- PROCES-VERBAL DE DAUNE #1984").
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::audio::foley::SfxKind;
-use crate::audio::AudioEngine;
+use super::{
+    ButtonStyle, COL_CREAM, COL_CRIMSON, COL_GOLD, COL_INK, COL_NAVY_SOLID, COL_SNOW, MouseChanges,
+    button_action, move_focus,
+};
+use crate::audio::{AudioEngine, foley::SfxKind};
 use crate::input::PlayerInput;
 use crate::state::{
-    fmt_commas, fmt_lei, fmt_time, AppState, GameMode, GameSession, HighScoreStore, RunStats,
-    StartRunEvent,
+    AppState, GameMode, GameSession, HighScoreStore, RunStats, StartRunEvent, fmt_commas, fmt_lei,
+    fmt_time,
 };
-use crate::ui::{COL_CREAM, COL_CRIMSON, COL_GOLD, COL_INK, COL_NAVY_SOLID, COL_SNOW};
 
 #[derive(Component)]
 pub struct ReportRoot;
@@ -192,7 +195,7 @@ pub fn populate_report_on_enter(
     }
 
     let mut items: Vec<(&String, &(u32, u64))> = stats.itemized.iter().collect();
-    items.sort_by_key(|item| std::cmp::Reverse(item.1 .1));
+    items.sort_by_key(|item| std::cmp::Reverse(item.1.1));
 
     commands.entity(container).with_children(|p| {
         // Bold whimsical official stamp
@@ -210,7 +213,10 @@ pub fn populate_report_on_enter(
         .with_children(|s| {
             s.spawn((
                 Text::new(stats.stamp_label()),
-                TextFont { font_size: 24.0, ..default() },
+                TextFont {
+                    font_size: 24.0,
+                    ..default()
+                },
                 TextColor(COL_CRIMSON),
             ));
         });
@@ -218,7 +224,8 @@ pub fn populate_report_on_enter(
         // Summary metrics line
         p.spawn((
             Text::new(format!(
-                "SCORE: {}   |   GUESTS: {}   |   HATS: {}   |   MAX DIAM: {:.1}m   |   PEAK COMBO: x{}   |   TIME: {}",
+                "SCORE: {}   |   GUESTS: {}   |   HATS: {}   |   \
+                MAX DIAM: {:.1}m   |   PEAK COMBO: x{}   |   TIME: {}",
                 fmt_commas(stats.score),
                 stats.bystanders_tumbled,
                 stats.hats_knocked_off,
@@ -226,7 +233,10 @@ pub fn populate_report_on_enter(
                 stats.max_combo,
                 fmt_time(stats.elapsed_secs),
             )),
-            TextFont { font_size: 13.0, ..default() },
+            TextFont {
+                font_size: 13.0,
+                ..default()
+            },
             TextColor(COL_INK),
         ));
 
@@ -241,7 +251,7 @@ pub fn populate_report_on_enter(
         ));
 
         // Top 8 itemized destroyed lines
-        for (name, &(count, lei)) in items.iter().take(8) {
+        for &(name, &(count, lei)) in items.iter().take(8) {
             p.spawn(Node {
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::SpaceBetween,
@@ -250,12 +260,18 @@ pub fn populate_report_on_enter(
             .with_children(|row| {
                 row.spawn((
                     Text::new(format!("{count}x  {name}")),
-                    TextFont { font_size: 16.0, ..default() },
+                    TextFont {
+                        font_size: 16.0,
+                        ..default()
+                    },
                     TextColor(COL_INK),
                 ));
                 row.spawn((
                     Text::new(fmt_lei(lei)),
-                    TextFont { font_size: 16.0, ..default() },
+                    TextFont {
+                        font_size: 16.0,
+                        ..default()
+                    },
                     TextColor(COL_CRIMSON),
                 ));
             });
@@ -264,7 +280,10 @@ pub fn populate_report_on_enter(
         if items.is_empty() {
             p.spawn((
                 Text::new("No municipal property harmed... somehow."),
-                TextFont { font_size: 16.0, ..default() },
+                TextFont {
+                    font_size: 16.0,
+                    ..default()
+                },
                 TextColor(COL_INK),
             ));
         }
@@ -281,35 +300,67 @@ pub fn populate_report_on_enter(
 
         p.spawn((
             Text::new(format!("GRAND TOTAL: {}", fmt_lei(stats.total_lei))),
-            TextFont { font_size: 26.0, ..default() },
+            TextFont {
+                font_size: 26.0,
+                ..default()
+            },
             TextColor(COL_CRIMSON),
         ));
 
-        // Mini local Top-5
-        if !store.entries.is_empty() {
-            p.spawn((
-                Text::new("TOP 5 LOCAL RECORDS:"),
-                TextFont { font_size: 13.0, ..default() },
-                TextColor(COL_INK.with_alpha(0.75)),
-                Node { margin: UiRect::top(Val::Px(6.0)), ..default() },
-            ));
-            for (i, e) in store.entries.iter().take(5).enumerate() {
-                let mark = if store.last_inserted_index == Some(i) { " <-- THIS RUN" } else { "" };
-                p.spawn((
-                    Text::new(format!(
-                        "#{}  {} pts  |  {}  |  {}{}",
-                        i + 1,
-                        fmt_commas(e.score),
-                        fmt_lei(e.total_lei),
-                        e.mode.label(),
-                        mark,
-                    )),
-                    TextFont { font_size: 13.0, ..default() },
-                    TextColor(if store.last_inserted_index == Some(i) { COL_CRIMSON } else { COL_INK }),
-                ));
-            }
-        }
+        spawn_local_records(p, &store);
     });
+}
+
+fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
+    if !store.entries.is_empty() {
+        p.spawn((
+            Text::new("TOP 5 LOCAL RECORDS:"),
+            TextFont {
+                font_size: 13.0,
+                ..default()
+            },
+            TextColor(COL_INK.with_alpha(0.75)),
+            Node {
+                margin: UiRect::top(Val::Px(6.0)),
+                ..default()
+            },
+        ));
+        for (i, e) in store.entries.iter().take(5).enumerate() {
+            let mark = if store.last_inserted_index == Some(i) {
+                " <-- THIS RUN"
+            } else {
+                ""
+            };
+            p.spawn((
+                Text::new(format!(
+                    "#{}  {} pts  |  {}  |  {}{}",
+                    i + 1,
+                    fmt_commas(e.score),
+                    fmt_lei(e.total_lei),
+                    e.mode.label(),
+                    mark,
+                )),
+                TextFont {
+                    font_size: 13.0,
+                    ..default()
+                },
+                TextColor(if store.last_inserted_index == Some(i) {
+                    COL_CRIMSON
+                } else {
+                    COL_INK
+                }),
+            ));
+        }
+    }
+}
+
+#[derive(SystemParam)]
+pub struct ReportUi<'w, 's> {
+    root: Query<'w, 's, &'static mut Node, With<ReportRoot>>,
+    buttons: Query<'w, 's, ButtonStyle<ReportBtn>>,
+    mouse: MouseChanges<'w, 's, ReportBtn>,
+    nav: ResMut<'w, ReportNav>,
+    audio: Res<'w, AudioEngine>,
 }
 
 pub fn update_report_ui(
@@ -318,82 +369,69 @@ pub fn update_report_ui(
     mut next_state: ResMut<NextState<AppState>>,
     input: Res<PlayerInput>,
     session: Res<GameSession>,
-    mut nav: ResMut<ReportNav>,
-    audio: Res<AudioEngine>,
     mut start_w: EventWriter<StartRunEvent>,
-    mut root_q: Query<&mut Node, With<ReportRoot>>,
-    mut btns_q: Query<(Entity, &ReportBtn, &mut BackgroundColor, &mut BorderColor)>,
-    mouse_q: Query<(&Interaction, &ReportBtn), Changed<Interaction>>,
+    mut ui: ReportUi,
 ) {
     let show = *state.get() == AppState::Report;
-    if let Ok(mut n) = root_q.get_single_mut() {
+    if let Ok(mut n) = ui.root.get_single_mut() {
         n.display = if show { Display::Flex } else { Display::None };
     }
     if !show {
-        *nav = ReportNav::default();
+        *ui.nav = ReportNav::default();
         return;
     }
-    nav.open_secs += time.delta_secs();
+    ui.nav.open_secs += time.delta_secs();
     if matches!(*next_state, NextState::Pending(_)) {
         return;
     }
 
-    let prev = input.menu_left || input.menu_up;
-    let next = input.menu_right || input.menu_down;
-    if prev && !next {
-        nav.index = if nav.index == 0 { 2 } else { nav.index - 1 };
-        audio.play_sfx(SfxKind::UiClick);
-    } else if next && !prev {
-        nav.index = (nav.index + 1) % 3;
-        audio.play_sfx(SfxKind::UiClick);
+    if let Some(action) = ui.handle_input(&input) {
+        ui.audio.play_sfx(SfxKind::UiClick);
+        activate(action, session.mode, &mut next_state, &mut start_w);
     }
+}
 
-    let mut triggered: Option<ReportAction> = None;
-    if input.menu_confirm && nav.open_secs > CONFIRM_DELAY_SECS {
-        triggered = Some(match nav.index {
-            0 => ReportAction::RollAgain,
-            1 => ReportAction::SwitchMode,
-            _ => ReportAction::MainMenu,
-        });
-    }
-    for (inter, btn) in &mouse_q {
-        match *inter {
-            Interaction::Hovered => nav.index = btn.index,
-            Interaction::Pressed => {
-                nav.index = btn.index;
-                triggered = Some(btn.action);
-            }
-            Interaction::None => {}
-        }
-    }
-
-    for (_, b, mut bg, mut border) in &mut btns_q {
-        if b.index == nav.index {
-            bg.0 = COL_CRIMSON;
-            border.0 = COL_GOLD;
-        } else {
-            bg.0 = COL_NAVY_SOLID;
-            border.0 = COL_INK.with_alpha(0.35);
-        }
-    }
-
-    if let Some(action) = triggered {
-        audio.play_sfx(SfxKind::UiClick);
-        match action {
-            ReportAction::RollAgain => {
-                start_w.send(StartRunEvent { mode: session.mode });
-            }
-            ReportAction::SwitchMode => {
-                let next_mode = if session.mode == GameMode::ResortTour {
-                    GameMode::EndlessCarnival
-                } else {
-                    GameMode::ResortTour
-                };
-                start_w.send(StartRunEvent { mode: next_mode });
-            }
-            ReportAction::MainMenu => {
-                next_state.set(AppState::Menu);
+impl ReportUi<'_, '_> {
+    fn handle_input(&mut self, input: &PlayerInput) -> Option<ReportAction> {
+        move_focus(input, &mut self.nav.index, 3, &self.audio);
+        let confirm = input.menu_confirm && self.nav.open_secs > CONFIRM_DELAY_SECS;
+        let triggered = button_action(
+            &mut self.nav.index,
+            confirm,
+            self.buttons.iter().map(|(btn, _, _)| btn),
+            &self.mouse,
+            |btn| (btn.index, btn.action),
+        );
+        for (b, mut bg, mut border) in &mut self.buttons {
+            if b.index == self.nav.index {
+                bg.0 = COL_CRIMSON;
+                border.0 = COL_GOLD;
+            } else {
+                bg.0 = COL_NAVY_SOLID;
+                border.0 = COL_INK.with_alpha(0.35);
             }
         }
+        triggered
+    }
+}
+
+fn activate(
+    action: ReportAction,
+    mode: GameMode,
+    next_state: &mut NextState<AppState>,
+    start_w: &mut EventWriter<StartRunEvent>,
+) {
+    match action {
+        ReportAction::RollAgain => {
+            start_w.send(StartRunEvent { mode });
+        }
+        ReportAction::SwitchMode => {
+            let mode = match mode {
+                GameMode::ResortTour => GameMode::EndlessCarnival,
+                GameMode::EndlessCarnival => GameMode::ResortTour,
+            };
+            start_w.send(StartRunEvent { mode });
+        }
+        ReportAction::MainMenu => next_state.set(AppState::Menu),
     }
 }

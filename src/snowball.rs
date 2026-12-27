@@ -3,17 +3,18 @@
 //! B wide scoop-drift, zero-death oversize bounce, and elevated 3/4 chase camera.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use noise::{NoiseFn, Perlin};
 use rand::Rng;
 
-use crate::audio::foley::SfxKind;
 use crate::audio::AudioEngine;
+use crate::audio::foley::SfxKind;
 use crate::config::{
-    base_crush_tier, cruise_speed_for_distance, effective_crush_tier, oversize_bounce_radius,
     BRAKE_MIN_SPEED, MAX_ENDLESS_RADIUS, MAX_TOUR_RADIUS, MAX_TROPHIES, PISTE_HALF_WIDTH,
     RAM_BONUS_SPEED, RAM_DRAIN_RATE, RAM_MAX_STAMINA, RAM_RECHARGE_RATE, SLOPE_GRADE, START_RADIUS,
+    base_crush_tier, cruise_speed_for_distance, effective_crush_tier, oversize_bounce_radius,
 };
 use crate::input::{PlayerInput, RumbleEvent};
 use crate::preview::RequiredAssets;
@@ -21,7 +22,7 @@ use crate::state::{
     AppState, DestructionPopupEvent, GameMode, GameSession, GroundSlamWaveEvent, RunStats,
     ScreenShakeEvent, SnowBurstEvent, TierUpEvent, TrophyAttachEvent,
 };
-use crate::terrain::{load_repeating_tex, MountainTerrain};
+use crate::terrain::{MountainTerrain, load_repeating_tex};
 
 #[derive(Component)]
 pub struct Snowball {
@@ -119,6 +120,17 @@ impl Snowball {
             x: start_x,
             y: start_y + START_RADIUS,
             d: 0.0,
+            ..default()
+        };
+    }
+
+    pub fn stage(&mut self, x: f32, ground_y: f32, distance: f32, radius: f32) {
+        *self = Self {
+            x,
+            y: ground_y + radius * 0.94,
+            d: distance,
+            speed: cruise_speed_for_distance(distance),
+            radius,
             ..default()
         };
     }
@@ -281,7 +293,6 @@ pub fn attach_trophies(
     mut events: EventReader<TrophyAttachEvent>,
     mut trophies: ResMut<TrophyAssets>,
     mut q: Query<(
-        Entity,
         &mut TrophySlot,
         &mut Transform,
         &mut Visibility,
@@ -292,7 +303,7 @@ pub fn attach_trophies(
     for ev in events.read() {
         let target_idx = trophies.next_slot % MAX_TROPHIES;
         trophies.next_slot = (trophies.next_slot + 1) % MAX_TROPHIES;
-        if let Some((_e, mut slot, mut tf, mut vis, mut root)) = q.iter_mut().nth(target_idx) {
+        if let Some((mut slot, mut tf, mut vis, mut root)) = q.iter_mut().nth(target_idx) {
             let dir = Vec3::new(
                 rng.gen_range(-1.0..1.0),
                 rng.gen_range(-1.0..1.0),
@@ -324,21 +335,298 @@ pub fn clear_stuck_trophies(mut q: Query<(&mut TrophySlot, &mut Visibility)>) {
     }
 }
 
+#[derive(SystemParam)]
+pub struct RunProgress<'w> {
+    pub session: ResMut<'w, GameSession>,
+    pub stats: ResMut<'w, RunStats>,
+}
+
+impl RunProgress<'_> {
+    pub fn max_radius(&self) -> f32 {
+        match self.session.mode {
+            GameMode::ResortTour => MAX_TOUR_RADIUS,
+            GameMode::EndlessCarnival => MAX_ENDLESS_RADIUS,
+        }
+    }
+
+    fn update(&mut self, ball: &Snowball, dt: f32, in_climax: bool, effects: &mut BallEffects) {
+        let session = &mut self.session;
+        let stats = &mut self.stats;
+        stats.distance_m = ball.d;
+        let lap = crate::config::lap_for_distance(ball.d);
+        if session.mode == GameMode::EndlessCarnival && lap > session.lap {
+            session.lap = lap;
+            effects.feedback.popup.send(DestructionPopupEvent {
+                label: format!("ENDLESS LAP {lap}!"),
+                detail: "Keep rolling downhill!".to_string(),
+                big: true,
+                gold: true,
+            });
+        }
+        stats.max_diameter_m = stats.max_diameter_m.max(ball.radius * 2.0);
+        if !in_climax {
+            stats.elapsed_secs += dt;
+        }
+        if stats.combo_timer > 0.0 {
+            stats.combo_timer = (stats.combo_timer - dt).max(0.0);
+            if stats.combo_timer <= 0.0 {
+                stats.combo = 0;
+            }
+        }
+
+        // Detect base Crush Tier progression upgrades!
+        let new_tier = base_crush_tier(ball.radius);
+        if new_tier > session.last_tier {
+            for tier in (session.last_tier + 1)..=new_tier {
+                let label = crate::config::CRUSH_TIERS[(tier - 1) as usize].label;
+                effects.tier.send(TierUpEvent {
+                    new_tier: tier,
+                    unlocked_label: label,
+                });
+            }
+            session.last_tier = new_tier;
+            effects.feedback.audio.play_fanfare(false);
+            effects.feedback.snow.send(SnowBurstEvent {
+                origin: ball.pos(),
+                velocity: Vec3::new(0.0, 6.0, -ball.speed * 0.5),
+                count: 26,
+                spread: 8.5,
+                confetti: true,
+            });
+        }
+    }
+}
+
+/// Shared channels for snowball actions, bystander reactions and property impacts.
+#[derive(SystemParam)]
+pub struct ImpactFeedback<'w> {
+    pub audio: Res<'w, AudioEngine>,
+    pub rumble: EventWriter<'w, RumbleEvent>,
+    pub snow: EventWriter<'w, SnowBurstEvent>,
+    pub popup: EventWriter<'w, DestructionPopupEvent>,
+}
+
+#[derive(SystemParam)]
+pub struct BallEffects<'w> {
+    feedback: ImpactFeedback<'w>,
+    shake: EventWriter<'w, ScreenShakeEvent>,
+    wave: EventWriter<'w, GroundSlamWaveEvent>,
+    tier: EventWriter<'w, TierUpEvent>,
+}
+
+impl Snowball {
+    fn apply_controls(
+        &mut self,
+        input: &PlayerInput,
+        dt: f32,
+        in_climax: bool,
+        effects: &mut BallEffects,
+    ) {
+        self.bounce_cooldown = (self.bounce_cooldown - dt).max(0.0);
+        self.braking = !in_climax && input.brake > 0.15;
+        self.scooping = !in_climax && input.scoop_held;
+
+        if self.update_ram(if in_climax { 0.0 } else { input.ram }, dt) {
+            effects.feedback.audio.play_sfx(SfxKind::RamBurst);
+            effects.feedback.rumble.send(RumbleEvent {
+                strong: 0.22,
+                weak: 0.45,
+                duration_secs: 0.18,
+            });
+        }
+    }
+
+    fn update_speed(&mut self, input: &PlayerInput, dt: f32, in_climax: bool) {
+        let base_cruise = cruise_speed_for_distance(self.d);
+        let target_speed = if in_climax {
+            11.0
+        } else if self.ramming {
+            base_cruise + RAM_BONUS_SPEED * input.ram
+        } else if self.braking {
+            base_cruise + (BRAKE_MIN_SPEED - base_cruise) * input.brake
+        } else {
+            base_cruise
+        };
+        let speed_resp = if self.ramming { 4.2 } else { 2.4 };
+        self.speed += (target_speed - self.speed) * (1.0 - (-speed_resp * dt).exp());
+    }
+
+    fn steer(&mut self, input: &PlayerInput, dt: f32, terrain: &MountainTerrain) {
+        let size_drag = 1.0 + (self.radius - START_RADIUS) * 0.11;
+        let brake_agility = if self.braking { 1.45 } else { 1.0 };
+        let air_ctrl = if self.grounded { 1.0 } else { 0.58 };
+        let steer_accel = (44.0 * brake_agility * air_ctrl) / size_drag;
+        let max_vx = (19.0 * brake_agility) / (1.0 + (self.radius - START_RADIUS) * 0.06);
+
+        self.vx += input.steer * steer_accel * dt;
+        if input.steer.abs() < 0.08 && self.grounded {
+            self.vx *= (-4.5 * dt).exp();
+        }
+        // Gentle terrain banking pushes back toward the valley center outside |u| > 36m.
+        let cx = terrain.center_x(self.d);
+        let u = self.x - cx;
+        if u.abs() > PISTE_HALF_WIDTH - 4.0 {
+            let excess = u.abs() - (PISTE_HALF_WIDTH - 4.0);
+            self.vx -= u.signum() * (14.0 + excess * 4.5) * dt;
+        }
+        // Subtle corner drift hint so turns feel alive without throwing the player unfairly.
+        self.vx += terrain.center_slope_dx(self.d) * self.speed * 0.14 * dt;
+        self.vx = self.vx.clamp(-max_vx, max_vx);
+
+        self.x += self.vx * dt;
+        self.d += self.speed * dt;
+        self.x = self.x.clamp(
+            cx - (PISTE_HALF_WIDTH + 10.0),
+            cx + (PISTE_HALF_WIDTH + 10.0),
+        );
+    }
+
+    fn hop_or_slam(&mut self, effects: &mut BallEffects) {
+        if self.grounded {
+            self.grounded = false;
+            self.airborne_time = 0.0;
+            self.slamming = false;
+            self.vy = (-self.speed * SLOPE_GRADE) + 12.6;
+            effects.feedback.audio.play_sfx(SfxKind::Hop);
+            effects.feedback.rumble.send(RumbleEvent {
+                strong: 0.20,
+                weak: 0.35,
+                duration_secs: 0.12,
+            });
+            effects.feedback.snow.send(SnowBurstEvent {
+                origin: Vec3::new(self.x, self.y - self.radius * 0.7, -self.d),
+                velocity: Vec3::new(self.vx * 0.4, 3.0, -self.speed * 0.3),
+                count: 14,
+                spread: 3.5,
+                confetti: false,
+            });
+        } else if !self.slamming && self.airborne_time > 0.12 {
+            self.slamming = true;
+            self.vy = -34.0;
+        }
+    }
+
+    fn follow_ground(&mut self, target_y: f32, ramp_grade: Option<f32>, dt: f32, max_radius: f32) {
+        let slope_vy = (target_y - self.y) / dt.max(0.001);
+        let launch_check = self.y + self.vy * dt - 10.0 * dt * dt;
+        if let Some(grade) = ramp_grade {
+            // Use the grade. A side entry steps up onto the deck within one frame.
+            self.y = target_y;
+            self.vy = self.speed * grade + if self.speed > 10.0 { 2.2 } else { 0.0 };
+        } else if launch_check > target_y + 0.65 && self.vy > 1.0 {
+            self.grounded = false;
+            self.airborne_time = 0.0;
+            self.y = launch_check;
+        } else {
+            self.y = target_y;
+            self.vy = slope_vy.clamp(-30.0, 26.0);
+        }
+        // Gradual natural snow pickup while rolling
+        let growth = 0.028 * (self.speed / 15.0) / self.radius.powf(0.45);
+        self.radius = (self.radius + growth * dt).min(max_radius);
+    }
+
+    fn fall(&mut self, ground_y: f32, target_y: f32, dt: f32, effects: &mut BallEffects) {
+        self.airborne_time += dt;
+        let grav = if self.slamming { 48.0 } else { 22.0 };
+        self.vy -= grav * dt;
+        self.y += self.vy * dt;
+        if self.y <= target_y {
+            let impact_v = (self.vy + self.speed * SLOPE_GRADE).abs();
+            self.y = target_y;
+            self.grounded = true;
+            self.vy = -self.speed * SLOPE_GRADE;
+            if self.slamming || (self.airborne_time > 0.72 && impact_v > 10.0) {
+                self.emit_shockwave(ground_y, effects);
+            }
+            self.slamming = false;
+            self.airborne_time = 0.0;
+        }
+    }
+
+    fn emit_shockwave(&self, ground_y: f32, effects: &mut BallEffects) {
+        let wave_r = self.radius * 3.0 + 4.8;
+        effects.wave.send(GroundSlamWaveEvent {
+            origin: Vec3::new(self.x, ground_y + 0.15, -self.d),
+            max_radius: wave_r,
+        });
+        effects.feedback.audio.play_sfx(SfxKind::GroundSlam);
+        effects.feedback.rumble.send(RumbleEvent {
+            strong: 0.78,
+            weak: 0.55,
+            duration_secs: 0.30,
+        });
+        effects.shake.send(ScreenShakeEvent { strength: 0.68 });
+        effects.feedback.snow.send(SnowBurstEvent {
+            origin: Vec3::new(self.x, ground_y + 0.4, -self.d),
+            velocity: Vec3::new(0.0, 5.5, -self.speed * 0.25),
+            count: 34,
+            spread: 11.5,
+            confetti: false,
+        });
+        if self.slamming {
+            effects.feedback.popup.send(DestructionPopupEvent {
+                label: "SEISMIC SLAM!".to_string(),
+                detail: "SHOCKWAVE!".to_string(),
+                big: true,
+                gold: true,
+            });
+        }
+    }
+
+    fn roll(&mut self, tf: &mut Transform, dt: f32) {
+        // Visual rolling rotation around horizontal axis perpendicular to velocity
+        let horiz = Vec3::new(self.vx, 0.0, -self.speed);
+        let dist_step = horiz.length() * dt;
+        if dist_step > 0.0001 {
+            let axis = Vec3::new(-self.speed, 0.0, -self.vx).normalize_or_zero();
+            if axis.length_squared() > 0.1 {
+                let angle = dist_step / self.radius.max(0.5);
+                self.roll_quat = (Quat::from_axis_angle(axis, angle) * self.roll_quat).normalize();
+            }
+        }
+
+        tf.translation = self.pos();
+        tf.rotation = self.roll_quat;
+        tf.scale = Vec3::splat(self.radius);
+    }
+
+    fn snow_trail(&self, effects: &mut BallEffects, dt: f32) {
+        let plumes_per_60hz_frame = if self.scooping { 0.95 } else { 0.55 };
+        let plumes = plumes_per_60hz_frame * dt * 60.0 + rand::thread_rng().gen_range(0.0..1.0_f32);
+        if self.grounded && plumes >= 1.0 {
+            let spread = if self.scooping {
+                self.radius * 1.9
+            } else {
+                self.radius * 0.9
+            };
+            effects.feedback.snow.send(SnowBurstEvent {
+                origin: Vec3::new(
+                    self.x,
+                    self.y - self.radius * 0.65,
+                    -self.d + self.radius * 0.6,
+                ),
+                velocity: Vec3::new(
+                    self.vx * 0.25,
+                    2.2 + if self.ramming { 2.0 } else { 0.0 },
+                    3.5,
+                ),
+                count: plumes as u32 * if self.scooping { 3 } else { 1 },
+                spread,
+                confetti: false,
+            });
+        }
+    }
+}
+
 pub fn step_snowball_physics(
     time: Res<Time>,
     state: Res<State<AppState>>,
     input: Res<PlayerInput>,
     terrain: Res<MountainTerrain>,
-    mut session: ResMut<GameSession>,
-    mut stats: ResMut<RunStats>,
-    audio: Res<AudioEngine>,
+    mut progress: RunProgress,
+    mut effects: BallEffects,
     mut ball_q: Query<(&mut Snowball, &mut Transform)>,
-    mut rumble_w: EventWriter<RumbleEvent>,
-    mut shake_w: EventWriter<ScreenShakeEvent>,
-    mut wave_w: EventWriter<GroundSlamWaveEvent>,
-    mut snow_w: EventWriter<SnowBurstEvent>,
-    mut tier_w: EventWriter<TierUpEvent>,
-    mut popup_w: EventWriter<DestructionPopupEvent>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let Ok((mut ball, mut tf)) = ball_q.get_single_mut() else {
@@ -346,255 +634,38 @@ pub fn step_snowball_physics(
     };
 
     if !matches!(*state.get(), AppState::Playing | AppState::FinaleClimax) {
-        audio.set_roll_state(0.0, ball.radius, false, false);
+        effects
+            .feedback
+            .audio
+            .set_roll_state(0.0, ball.radius, false, false);
         return;
     }
 
     let in_climax = *state.get() == AppState::FinaleClimax;
     let time_scale = if in_climax { 0.42 } else { 1.0 };
     let dt = dt * time_scale;
-
-    ball.bounce_cooldown = (ball.bounce_cooldown - dt).max(0.0);
-
-    let max_radius = if session.mode == GameMode::ResortTour {
-        MAX_TOUR_RADIUS
-    } else {
-        MAX_ENDLESS_RADIUS
-    };
-
-    // Controls
-    ball.braking = !in_climax && input.brake > 0.15;
-    ball.scooping = !in_climax && input.scoop_held;
-
-    if ball.update_ram(if in_climax { 0.0 } else { input.ram }, dt) {
-        audio.play_sfx(SfxKind::RamBurst);
-        rumble_w.send(RumbleEvent {
-            strong: 0.22,
-            weak: 0.45,
-            duration_secs: 0.18,
-        });
-    }
-
-    // Relaxed downhill cruising speed with LT brake & RT ram
-    let base_cruise = cruise_speed_for_distance(ball.d);
-    let target_speed = if in_climax {
-        11.0
-    } else if ball.ramming {
-        base_cruise + RAM_BONUS_SPEED * input.ram
-    } else if ball.braking {
-        base_cruise + (BRAKE_MIN_SPEED - base_cruise) * input.brake
-    } else {
-        base_cruise
-    };
-    let speed_resp = if ball.ramming { 4.2 } else { 2.4 };
-    ball.speed += (target_speed - ball.speed) * (1.0 - (-speed_resp * dt).exp());
-
-    // Lateral steering (extra responsive while braking for relaxed precision carving!)
-    let size_drag = 1.0 + (ball.radius - START_RADIUS) * 0.11;
-    let brake_agility = if ball.braking { 1.45 } else { 1.0 };
-    let air_ctrl = if ball.grounded { 1.0 } else { 0.58 };
-    let steer_accel = (44.0 * brake_agility * air_ctrl) / size_drag;
-    let max_vx = (19.0 * brake_agility) / (1.0 + (ball.radius - START_RADIUS) * 0.06);
-
-    ball.vx += input.steer * steer_accel * dt;
-    if input.steer.abs() < 0.08 && ball.grounded {
-        ball.vx *= (-4.5 * dt).exp();
-    }
-    // Gentle terrain banking pushes back toward the valley center outside |u| > 36m.
-    let cx = terrain.center_x(ball.d);
-    let u = ball.x - cx;
-    if u.abs() > PISTE_HALF_WIDTH - 4.0 {
-        let excess = u.abs() - (PISTE_HALF_WIDTH - 4.0);
-        ball.vx -= u.signum() * (14.0 + excess * 4.5) * dt;
-    }
-    // Subtle corner drift hint so turns feel alive without throwing the player unfairly.
-    ball.vx += terrain.center_slope_dx(ball.d) * ball.speed * 0.14 * dt;
-    ball.vx = ball.vx.clamp(-max_vx, max_vx);
-
-    ball.x += ball.vx * dt;
-    ball.d += ball.speed * dt;
-    ball.x = ball.x.clamp(
-        cx - (PISTE_HALF_WIDTH + 10.0),
-        cx + (PISTE_HALF_WIDTH + 10.0),
-    );
-
-    // A button: Hop on ground, Seismic Ground-Slam mid-air!
+    ball.apply_controls(&input, dt, in_climax, &mut effects);
+    ball.update_speed(&input, dt, in_climax);
+    ball.steer(&input, dt, &terrain);
     if !in_climax && input.hop_pressed {
-        if ball.grounded {
-            ball.grounded = false;
-            ball.airborne_time = 0.0;
-            ball.slamming = false;
-            ball.vy = (-ball.speed * SLOPE_GRADE) + 12.6;
-            audio.play_sfx(SfxKind::Hop);
-            rumble_w.send(RumbleEvent {
-                strong: 0.20,
-                weak: 0.35,
-                duration_secs: 0.12,
-            });
-            snow_w.send(SnowBurstEvent {
-                origin: Vec3::new(ball.x, ball.y - ball.radius * 0.7, -ball.d),
-                velocity: Vec3::new(ball.vx * 0.4, 3.0, -ball.speed * 0.3),
-                count: 14,
-                spread: 3.5,
-                confetti: false,
-            });
-        } else if !ball.slamming && ball.airborne_time > 0.12 {
-            ball.slamming = true;
-            ball.vy = -34.0;
-        }
+        ball.hop_or_slam(&mut effects);
     }
 
     let (ground_y, ramp_grade) = terrain.ground_with_ramps(ball.x, ball.d);
     let target_y = ground_y + ball.radius * 0.94;
-
     if ball.grounded {
-        let slope_vy = (target_y - ball.y) / dt.max(0.001);
-        let launch_check = ball.y + ball.vy * dt - 10.0 * dt * dt;
-        if let Some(grade) = ramp_grade {
-            // Use the grade. A side entry steps up onto the deck within one frame.
-            ball.y = target_y;
-            ball.vy = ball.speed * grade + if ball.speed > 10.0 { 2.2 } else { 0.0 };
-        } else if launch_check > target_y + 0.65 && ball.vy > 1.0 {
-            ball.grounded = false;
-            ball.airborne_time = 0.0;
-            ball.y = launch_check;
-        } else {
-            ball.y = target_y;
-            ball.vy = slope_vy.clamp(-30.0, 26.0);
-        }
-        // Gradual natural snow pickup while rolling
-        let growth = 0.028 * (ball.speed / 15.0) / ball.radius.powf(0.45);
-        ball.radius = (ball.radius + growth * dt).min(max_radius);
+        ball.follow_ground(target_y, ramp_grade, dt, progress.max_radius());
     } else {
-        ball.airborne_time += dt;
-        let grav = if ball.slamming { 48.0 } else { 22.0 };
-        ball.vy -= grav * dt;
-        ball.y += ball.vy * dt;
-        if ball.y <= target_y {
-            let impact_v = (ball.vy + ball.speed * SLOPE_GRADE).abs();
-            ball.y = target_y;
-            ball.grounded = true;
-            ball.vy = -ball.speed * SLOPE_GRADE;
-            if ball.slamming || (ball.airborne_time > 0.72 && impact_v > 10.0) {
-                let wave_r = ball.radius * 3.0 + 4.8;
-                wave_w.send(GroundSlamWaveEvent {
-                    origin: Vec3::new(ball.x, ground_y + 0.15, -ball.d),
-                    max_radius: wave_r,
-                });
-                audio.play_sfx(SfxKind::GroundSlam);
-                rumble_w.send(RumbleEvent {
-                    strong: 0.78,
-                    weak: 0.55,
-                    duration_secs: 0.30,
-                });
-                shake_w.send(ScreenShakeEvent { strength: 0.68 });
-                snow_w.send(SnowBurstEvent {
-                    origin: Vec3::new(ball.x, ground_y + 0.4, -ball.d),
-                    velocity: Vec3::new(0.0, 5.5, -ball.speed * 0.25),
-                    count: 34,
-                    spread: 11.5,
-                    confetti: false,
-                });
-                if ball.slamming {
-                    popup_w.send(DestructionPopupEvent {
-                        label: "SEISMIC SLAM!".to_string(),
-                        detail: "SHOCKWAVE!".to_string(),
-                        big: true,
-                        gold: true,
-                    });
-                }
-            }
-            ball.slamming = false;
-            ball.airborne_time = 0.0;
-        }
+        ball.fall(ground_y, target_y, dt, &mut effects);
     }
 
-    // Visual rolling rotation around horizontal axis perpendicular to velocity
-    let horiz = Vec3::new(ball.vx, 0.0, -ball.speed);
-    let dist_step = horiz.length() * dt;
-    if dist_step > 0.0001 {
-        let axis = Vec3::new(-ball.speed, 0.0, -ball.vx).normalize_or_zero();
-        if axis.length_squared() > 0.1 {
-            let angle = dist_step / ball.radius.max(0.5);
-            ball.roll_quat = (Quat::from_axis_angle(axis, angle) * ball.roll_quat).normalize();
-        }
-    }
-
-    tf.translation = ball.pos();
-    tf.rotation = ball.roll_quat;
-    tf.scale = Vec3::splat(ball.radius);
-
-    // Emit ambient trail snow plumes when moving on ground
-    let plumes_per_60hz_frame = if ball.scooping { 0.95 } else { 0.55 };
-    let plumes = plumes_per_60hz_frame * dt * 60.0 + rand::thread_rng().gen_range(0.0..1.0_f32);
-    if ball.grounded && plumes >= 1.0 {
-        let spread = if ball.scooping {
-            ball.radius * 1.9
-        } else {
-            ball.radius * 0.9
-        };
-        snow_w.send(SnowBurstEvent {
-            origin: Vec3::new(
-                ball.x,
-                ball.y - ball.radius * 0.65,
-                -ball.d + ball.radius * 0.6,
-            ),
-            velocity: Vec3::new(
-                ball.vx * 0.25,
-                2.2 + if ball.ramming { 2.0 } else { 0.0 },
-                3.5,
-            ),
-            count: plumes as u32 * if ball.scooping { 3 } else { 1 },
-            spread,
-            confetti: false,
-        });
-    }
-
-    // Stats & Combo decay
-    stats.distance_m = ball.d;
-    let lap = crate::config::lap_for_distance(ball.d);
-    if session.mode == GameMode::EndlessCarnival && lap > session.lap {
-        session.lap = lap;
-        popup_w.send(DestructionPopupEvent {
-            label: format!("ENDLESS LAP {lap}!"),
-            detail: "Keep rolling downhill!".to_string(),
-            big: true,
-            gold: true,
-        });
-    }
-    stats.max_diameter_m = stats.max_diameter_m.max(ball.radius * 2.0);
-    if !in_climax {
-        stats.elapsed_secs += time.delta_secs().min(0.05);
-    }
-    if stats.combo_timer > 0.0 {
-        stats.combo_timer = (stats.combo_timer - dt).max(0.0);
-        if stats.combo_timer <= 0.0 {
-            stats.combo = 0;
-        }
-    }
-
-    // Detect base Crush Tier progression upgrades!
-    let new_tier = base_crush_tier(ball.radius);
-    if new_tier > session.last_tier {
-        for tier in (session.last_tier + 1)..=new_tier {
-            let label = crate::config::CRUSH_TIERS[(tier - 1) as usize].label;
-            tier_w.send(TierUpEvent {
-                new_tier: tier,
-                unlocked_label: label,
-            });
-        }
-        session.last_tier = new_tier;
-        audio.play_fanfare(false);
-        snow_w.send(SnowBurstEvent {
-            origin: ball.pos(),
-            velocity: Vec3::new(0.0, 6.0, -ball.speed * 0.5),
-            count: 26,
-            spread: 8.5,
-            confetti: true,
-        });
-    }
-
-    audio.set_roll_state(ball.speed, ball.radius, ball.grounded, ball.braking);
+    ball.roll(&mut tf, dt);
+    ball.snow_trail(&mut effects, dt);
+    progress.update(&ball, dt, in_climax, &mut effects);
+    effects
+        .feedback
+        .audio
+        .set_roll_state(ball.speed, ball.radius, ball.grounded, ball.braking);
 }
 
 pub fn update_camera_rig(

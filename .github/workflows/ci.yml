@@ -1,0 +1,44 @@
+name: Quality gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: target/quality-tools
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: cargo install --locked --root target/quality-tools rust-code-analysis-cli --version 0.0.25
+      - name: Run checks and build the game
+        env:
+          BASE: ${{ github.event.pull_request && 'HEAD^1' || github.event.before }}
+        run: |
+          git rev-parse --verify --quiet --end-of-options "$env:BASE^{commit}" *> $null
+          if ($LASTEXITCODE -ne 0) { $env:BASE = 'HEAD^' }
+          python tools/quality-gate.py --base $env:BASE

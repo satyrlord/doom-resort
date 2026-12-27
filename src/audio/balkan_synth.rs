@@ -194,11 +194,7 @@ impl ToneVoice {
             1.0 - 0.16 * t
         } else {
             let r = (self.age - self.dur) / release.max(0.005);
-            if r >= 1.0 {
-                0.0
-            } else {
-                0.84 * (1.0 - r)
-            }
+            if r >= 1.0 { 0.0 } else { 0.84 * (1.0 - r) }
         }
     }
 

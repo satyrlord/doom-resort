@@ -10,3 +10,7 @@ assets/music/*
 # Backup files
 **/*.rs.bk
 *.pdb
+
+# Quality tools
+/node_modules/
+__pycache__/

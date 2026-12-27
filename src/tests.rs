@@ -191,11 +191,12 @@ fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
     let player = app.world_mut().spawn((ball, Transform::default())).id();
     let old = app.world_mut().spawn(WorldEntity { spawn_d: 3000.0 }).id();
     app.update();
-    assert!(!app
-        .world()
-        .resource::<TerrainVisuals>()
-        .chunks
-        .contains_key(&1));
+    assert!(
+        !app.world()
+            .resource::<TerrainVisuals>()
+            .chunks
+            .contains_key(&1)
+    );
     app.world_mut()
         .resource_mut::<NextState<AppState>>()
         .set(AppState::Menu);
@@ -203,11 +204,12 @@ fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
     assert!(app.world().get_entity(old).is_err());
     assert_eq!(app.world().get::<Snowball>(player).unwrap().d, 0.0);
     assert_eq!(app.world().resource::<WorldDirector>().seg_count, 0);
-    assert!(app
-        .world()
-        .resource::<TerrainVisuals>()
-        .chunks
-        .contains_key(&1));
+    assert!(
+        app.world()
+            .resource::<TerrainVisuals>()
+            .chunks
+            .contains_key(&1)
+    );
 }
 
 /// The complete game schedule without a window, GPU, audio device, or score file.
@@ -653,14 +655,18 @@ fn returning_to_menu_clears_active_debris_particles_rings_and_popups() {
     assert!(app.world().get_entity(popup).is_err());
 
     let world = app.world_mut();
-    assert!(world
-        .query::<(&DebrisChunk, &Visibility)>()
-        .iter(world)
-        .all(|(c, v)| !c.active && *v == Visibility::Hidden));
-    assert!(world
-        .query_filtered::<(&Particle, &Visibility), Without<DebrisChunk>>()
-        .iter(world)
-        .all(|(p, v)| !p.active && *v == Visibility::Hidden));
+    assert!(
+        world
+            .query::<(&DebrisChunk, &Visibility)>()
+            .iter(world)
+            .all(|(c, v)| !c.active && *v == Visibility::Hidden)
+    );
+    assert!(
+        world
+            .query_filtered::<(&Particle, &Visibility), Without<DebrisChunk>>()
+            .iter(world)
+            .all(|(p, v)| !p.active && *v == Visibility::Hidden)
+    );
 }
 
 #[test]
@@ -721,4 +727,53 @@ fn preview_dir_error_and_failed_score_save_clean_up() {
     assert!(!dir.join("scores_dir.json.tmp").exists());
 
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dismissing_pause_on_its_first_frame_keeps_pause_labels_populated() {
+    use ui::menu::{PauseAction, PauseMusicLabel, PauseRoot};
+
+    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    tap(&mut app, KeyCode::Escape);
+
+    // Dismiss Pause on its first visible frame while toggling music at the same time.
+    let mut gp = Gamepad::default();
+    gp.digital_mut().press(GamepadButton::East);
+    app.world_mut().spawn(gp);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyM);
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+
+    let world = app.world_mut();
+    let pause_display = world
+        .query_filtered::<&Node, With<PauseRoot>>()
+        .single(world)
+        .display;
+    assert_eq!(pause_display, Display::Flex);
+
+    let source_text = world
+        .query_filtered::<&Text, With<PauseMusicLabel>>()
+        .single(world)
+        .0
+        .clone();
+    assert_ne!(source_text, "Music: Resort Soundtrack");
+    assert!(!source_text.is_empty());
+
+    let toggle_texts: Vec<String> = world
+        .query::<(&Children, &PauseAction)>()
+        .iter(world)
+        .filter(|(_, action)| matches!(action, PauseAction::ToggleMusic | PauseAction::ToggleSound))
+        .map(|(children, _)| world.get::<Text>(children[0]).unwrap().0.clone())
+        .collect();
+    assert_eq!(toggle_texts.len(), 2);
+    assert!(toggle_texts.iter().any(|t| t.starts_with("MUSIC ")));
+    assert!(toggle_texts.iter().any(|t| t.starts_with("SOUND ")));
+
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset(KeyCode::KeyM);
+    app.update();
+    assert_eq!(state(&app), AppState::Playing);
 }

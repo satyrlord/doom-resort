@@ -7,7 +7,7 @@
 
 use std::f32::consts::TAU;
 
-use crate::audio::balkan_synth::{soft_limit, SAMPLE_RATE};
+use crate::audio::balkan_synth::{SAMPLE_RATE, soft_limit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SfxKind {

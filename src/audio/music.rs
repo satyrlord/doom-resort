@@ -1,7 +1,7 @@
 use super::balkan_synth::SAMPLE_RATE;
-use crate::config::{zone_for_distance, TOUR_DISTANCE};
+use crate::config::{TOUR_DISTANCE, zone_for_distance};
 use crate::state::{AppState, GameMode};
-use rodio::{source::UniformSourceIterator, Decoder};
+use rodio::{Decoder, source::UniformSourceIterator};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 

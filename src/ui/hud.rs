@@ -6,12 +6,12 @@ use bevy::prelude::*;
 
 use crate::audio::AudioEngine;
 use crate::config::{
-    base_crush_tier, zone_for_distance, COMBO_TIMEOUT, CRUSH_TIERS, RAM_MAX_STAMINA, TOUR_DISTANCE,
+    COMBO_TIMEOUT, CRUSH_TIERS, RAM_MAX_STAMINA, TOUR_DISTANCE, base_crush_tier, zone_for_distance,
 };
 use crate::snowball::Snowball;
 use crate::state::{
-    fmt_commas, fmt_lei, AppState, DestructionPopupEvent, GameMode, GameSession, RunStats,
-    TierUpEvent,
+    AppState, DestructionPopupEvent, GameMode, GameSession, RunStats, TierUpEvent, fmt_commas,
+    fmt_lei,
 };
 use crate::ui::{COL_CREAM, COL_CRIMSON, COL_GOLD, COL_MUTED, COL_NAVY, COL_SNOW, COL_TEAL};
 
@@ -19,49 +19,33 @@ use crate::ui::{COL_CREAM, COL_CRIMSON, COL_GOLD, COL_MUTED, COL_NAVY, COL_SNOW,
 pub struct HudRoot;
 
 #[derive(Component)]
-pub struct ScoreText;
+enum HudLabel {
+    Score,
+    Combo,
+    Lei,
+    Guests,
+    Status(PlayStatus),
+}
+
+enum PlayStatus {
+    Zone,
+    Diameter,
+    Ram,
+    Speed,
+    Music,
+    Toast,
+}
 
 #[derive(Component)]
-pub struct ComboText;
+enum HudBar {
+    Combo,
+    Zone,
+    Diameter,
+    Ram,
+}
 
 #[derive(Component)]
-pub struct ComboBarFill;
-
-#[derive(Component)]
-pub struct LeiText;
-
-#[derive(Component)]
-pub struct GuestsText;
-
-#[derive(Component)]
-pub struct ZoneTitleText;
-
-#[derive(Component)]
-pub struct ZoneBarFill;
-
-#[derive(Component)]
-pub struct DiameterText;
-
-#[derive(Component)]
-pub struct MeterFill;
-
-#[derive(Component)]
-pub struct TierRowLabel(pub u8);
-
-#[derive(Component)]
-pub struct RamBadge;
-
-#[derive(Component)]
-pub struct SpeedText;
-
-#[derive(Component)]
-pub struct RamBarFill;
-
-#[derive(Component)]
-pub struct MusicStatusText;
-
-#[derive(Component)]
-pub struct ToastBannerText;
+struct TierRowLabel(u8);
 
 #[derive(Component)]
 pub struct PopupContainer;
@@ -110,7 +94,7 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                         ..default()
                     },
                     TextColor(COL_SNOW),
-                    ScoreText,
+                    HudLabel::Score,
                 ));
                 tl.spawn(Node {
                     flex_direction: FlexDirection::Row,
@@ -126,29 +110,9 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                             ..default()
                         },
                         TextColor(COL_GOLD),
-                        ComboText,
+                        HudLabel::Combo,
                     ));
-                    r.spawn((
-                        Node {
-                            width: Val::Px(110.0),
-                            height: Val::Px(7.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-                        BorderRadius::all(Val::Px(3.0)),
-                    ))
-                    .with_children(|bar| {
-                        bar.spawn((
-                            Node {
-                                width: Val::Percent(0.0),
-                                height: Val::Percent(100.0),
-                                ..default()
-                            },
-                            BackgroundColor(COL_GOLD),
-                            BorderRadius::all(Val::Px(3.0)),
-                            ComboBarFill,
-                        ));
-                    });
+                    spawn_bar(r, HudBar::Combo, 110.0, 7.0, COL_GOLD, 0.0);
                 });
                 tl.spawn((
                     Text::new("0 LEI"),
@@ -157,7 +121,7 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                         ..default()
                     },
                     TextColor(COL_CREAM),
-                    LeiText,
+                    HudLabel::Lei,
                 ));
                 tl.spawn((
                     Text::new("0 guests tumbled"),
@@ -166,7 +130,7 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                         ..default()
                     },
                     TextColor(COL_MUTED),
-                    GuestsText,
+                    HudLabel::Guests,
                 ));
             });
 
@@ -203,29 +167,9 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                             ..default()
                         },
                         TextColor(COL_GOLD),
-                        ZoneTitleText,
+                        HudLabel::Status(PlayStatus::Zone),
                     ));
-                    z.spawn((
-                        Node {
-                            width: Val::Px(260.0),
-                            height: Val::Px(6.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-                        BorderRadius::all(Val::Px(3.0)),
-                    ))
-                    .with_children(|bar| {
-                        bar.spawn((
-                            Node {
-                                width: Val::Percent(0.0),
-                                height: Val::Percent(100.0),
-                                ..default()
-                            },
-                            BackgroundColor(COL_CRIMSON),
-                            BorderRadius::all(Val::Px(3.0)),
-                            ZoneBarFill,
-                        ));
-                    });
+                    spawn_bar(z, HudBar::Zone, 260.0, 6.0, COL_CRIMSON, 0.0);
                 });
 
                 tc.spawn((
@@ -235,7 +179,7 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                         ..default()
                     },
                     TextColor(COL_TEAL),
-                    ToastBannerText,
+                    HudLabel::Status(PlayStatus::Toast),
                 ));
 
                 tc.spawn((
@@ -250,283 +194,170 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                 ));
             });
 
-            // Right Side: Retro Vertical CRUSH-O-METER
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: Val::Px(22.0),
-                    top: Val::Percent(22.0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::FlexEnd,
-                    padding: UiRect::all(Val::Px(14.0)),
-                    border: UiRect::right(Val::Px(4.0)),
-                    row_gap: Val::Px(6.0),
-                    ..default()
-                },
-                BorderColor(COL_GOLD),
-                BorderRadius::all(Val::Px(4.0)),
-                BackgroundColor(COL_NAVY),
-            ))
-            .with_children(|rt| {
-                rt.spawn((
-                    Text::new("CRUSH-O-METER"),
-                    TextFont {
-                        font_size: 14.0,
-                        ..default()
-                    },
-                    TextColor(COL_GOLD),
-                ));
-                rt.spawn((
-                    Text::new("2.0m"),
-                    TextFont {
-                        font_size: 24.0,
-                        ..default()
-                    },
-                    TextColor(COL_SNOW),
-                    DiameterText,
-                ));
-                rt.spawn((
-                    Node {
-                        width: Val::Px(14.0),
-                        height: Val::Px(140.0),
-                        align_items: AlignItems::FlexEnd,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-                    BorderRadius::all(Val::Px(4.0)),
-                ))
-                .with_children(|bar| {
-                    bar.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(10.0),
-                            ..default()
-                        },
-                        BackgroundColor(COL_CRIMSON),
-                        BorderRadius::all(Val::Px(4.0)),
-                        MeterFill,
-                    ));
-                });
-
-                for spec in CRUSH_TIERS.iter().rev() {
-                    rt.spawn((
-                        Text::new(format!("{}: {}", spec.tier, spec.label)),
-                        TextFont {
-                            font_size: 13.0,
-                            ..default()
-                        },
-                        TextColor(COL_MUTED),
-                        TierRowLabel(spec.tier),
-                    ));
-                }
-
-                rt.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: 14.0,
-                        ..default()
-                    },
-                    TextColor(COL_GOLD),
-                    RamBadge,
-                ));
-            });
-
-            // Bottom-Left: Speed, Ram Stamina, Music status
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(22.0),
-                    bottom: Val::Px(20.0),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
-                    row_gap: Val::Px(4.0),
-                    ..default()
-                },
-                BorderRadius::all(Val::Px(4.0)),
-                BackgroundColor(COL_NAVY),
-            ))
-            .with_children(|bl| {
-                bl.spawn((
-                    Text::new("14 m/s"),
-                    TextFont {
-                        font_size: 20.0,
-                        ..default()
-                    },
-                    TextColor(COL_SNOW),
-                    SpeedText,
-                ));
-                bl.spawn((
-                    Node {
-                        width: Val::Px(160.0),
-                        height: Val::Px(8.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-                    BorderRadius::all(Val::Px(3.0)),
-                ))
-                .with_children(|bar| {
-                    bar.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(COL_GOLD),
-                        BorderRadius::all(Val::Px(3.0)),
-                        RamBarFill,
-                    ));
-                });
-                bl.spawn((
-                    Text::new("Resort Soundtrack [M]"),
-                    TextFont {
-                        font_size: 12.0,
-                        ..default()
-                    },
-                    TextColor(COL_MUTED),
-                    MusicStatusText,
-                ));
-            });
+            spawn_crush_meter(root);
+            spawn_speed_panel(root);
         });
 }
 
-#[derive(SystemParam)]
-pub struct HudTextQueries<'w, 's> {
-    score: Query<'w, 's, &'static mut Text, With<ScoreText>>,
-    combo: Query<'w, 's, &'static mut Text, (With<ComboText>, Without<ScoreText>)>,
-    lei: Query<'w, 's, &'static mut Text, (With<LeiText>, Without<ScoreText>, Without<ComboText>)>,
-    guests: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<GuestsText>,
-            Without<ScoreText>,
-            Without<ComboText>,
-            Without<LeiText>,
-        ),
-    >,
-    zone: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<ZoneTitleText>,
-            Without<ScoreText>,
-            Without<ComboText>,
-            Without<LeiText>,
-            Without<GuestsText>,
-        ),
-    >,
-    diam: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<DiameterText>,
-            Without<ScoreText>,
-            Without<ComboText>,
-            Without<LeiText>,
-            Without<GuestsText>,
-            Without<ZoneTitleText>,
-        ),
-    >,
-    ram_badge: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<RamBadge>,
-            Without<ScoreText>,
-            Without<ComboText>,
-            Without<LeiText>,
-            Without<GuestsText>,
-            Without<ZoneTitleText>,
-            Without<DiameterText>,
-        ),
-    >,
-    speed: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<SpeedText>,
-            Without<ScoreText>,
-            Without<ComboText>,
-            Without<LeiText>,
-            Without<GuestsText>,
-            Without<ZoneTitleText>,
-            Without<DiameterText>,
-            Without<RamBadge>,
-        ),
-    >,
-    music: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<MusicStatusText>,
-            Without<ScoreText>,
-            Without<ComboText>,
-            Without<LeiText>,
-            Without<GuestsText>,
-            Without<ZoneTitleText>,
-            Without<DiameterText>,
-            Without<RamBadge>,
-            Without<SpeedText>,
-        ),
-    >,
-    toast: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<ToastBannerText>,
-            Without<ScoreText>,
-            Without<ComboText>,
-            Without<LeiText>,
-            Without<GuestsText>,
-            Without<ZoneTitleText>,
-            Without<DiameterText>,
-            Without<RamBadge>,
-            Without<SpeedText>,
-            Without<MusicStatusText>,
-        ),
-    >,
+fn spawn_bar(
+    parent: &mut ChildBuilder,
+    marker: HudBar,
+    width: f32,
+    height: f32,
+    color: Color,
+    fill: f32,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(width),
+                height: Val::Px(height),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
+            BorderRadius::all(Val::Px(3.0)),
+        ))
+        .with_children(|bar| {
+            bar.spawn((
+                Node {
+                    width: Val::Percent(fill),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(color),
+                BorderRadius::all(Val::Px(3.0)),
+                marker,
+            ));
+        });
+}
+
+fn spawn_crush_meter(root: &mut ChildBuilder) {
+    // Right Side: Retro Vertical CRUSH-O-METER
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(22.0),
+            top: Val::Percent(22.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            padding: UiRect::all(Val::Px(14.0)),
+            border: UiRect::right(Val::Px(4.0)),
+            row_gap: Val::Px(6.0),
+            ..default()
+        },
+        BorderColor(COL_GOLD),
+        BorderRadius::all(Val::Px(4.0)),
+        BackgroundColor(COL_NAVY),
+    ))
+    .with_children(|rt| {
+        rt.spawn((
+            Text::new("CRUSH-O-METER"),
+            TextFont {
+                font_size: 14.0,
+                ..default()
+            },
+            TextColor(COL_GOLD),
+        ));
+        rt.spawn((
+            Text::new("2.0m"),
+            TextFont {
+                font_size: 24.0,
+                ..default()
+            },
+            TextColor(COL_SNOW),
+            HudLabel::Status(PlayStatus::Diameter),
+        ));
+        rt.spawn((
+            Node {
+                width: Val::Px(14.0),
+                height: Val::Px(140.0),
+                align_items: AlignItems::FlexEnd,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
+            BorderRadius::all(Val::Px(4.0)),
+        ))
+        .with_children(|bar| {
+            bar.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(10.0),
+                    ..default()
+                },
+                BackgroundColor(COL_CRIMSON),
+                BorderRadius::all(Val::Px(4.0)),
+                HudBar::Diameter,
+            ));
+        });
+
+        for spec in CRUSH_TIERS.iter().rev() {
+            rt.spawn((
+                Text::new(format!("{}: {}", spec.tier, spec.label)),
+                TextFont {
+                    font_size: 13.0,
+                    ..default()
+                },
+                TextColor(COL_MUTED),
+                TierRowLabel(spec.tier),
+            ));
+        }
+
+        rt.spawn((
+            Text::new(""),
+            TextFont {
+                font_size: 14.0,
+                ..default()
+            },
+            TextColor(COL_GOLD),
+            HudLabel::Status(PlayStatus::Ram),
+        ));
+    });
+}
+
+fn spawn_speed_panel(root: &mut ChildBuilder) {
+    // Bottom-Left: Speed, Ram Stamina, Music status
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(22.0),
+            bottom: Val::Px(20.0),
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+            row_gap: Val::Px(4.0),
+            ..default()
+        },
+        BorderRadius::all(Val::Px(4.0)),
+        BackgroundColor(COL_NAVY),
+    ))
+    .with_children(|bl| {
+        bl.spawn((
+            Text::new("14 m/s"),
+            TextFont {
+                font_size: 20.0,
+                ..default()
+            },
+            TextColor(COL_SNOW),
+            HudLabel::Status(PlayStatus::Speed),
+        ));
+        spawn_bar(bl, HudBar::Ram, 160.0, 8.0, COL_GOLD, 100.0);
+        bl.spawn((
+            Text::new("Resort Soundtrack [M]"),
+            TextFont {
+                font_size: 12.0,
+                ..default()
+            },
+            TextColor(COL_MUTED),
+            HudLabel::Status(PlayStatus::Music),
+        ));
+    });
 }
 
 #[derive(SystemParam)]
-pub struct HudBarQueries<'w, 's> {
+pub struct Hud<'w, 's> {
     root: Query<'w, 's, &'static mut Node, With<HudRoot>>,
-    combo: Query<'w, 's, &'static mut Node, (With<ComboBarFill>, Without<HudRoot>)>,
-    zone: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (With<ZoneBarFill>, Without<HudRoot>, Without<ComboBarFill>),
-    >,
-    meter: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<MeterFill>,
-            Without<HudRoot>,
-            Without<ComboBarFill>,
-            Without<ZoneBarFill>,
-        ),
-    >,
-    ram: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<RamBarFill>,
-            Without<HudRoot>,
-            Without<ComboBarFill>,
-            Without<ZoneBarFill>,
-            Without<MeterFill>,
-        ),
-    >,
+    bars: Query<'w, 's, (&'static HudBar, &'static mut Node), Without<HudRoot>>,
+    labels: Query<'w, 's, (&'static HudLabel, &'static mut Text)>,
+    tiers: Query<'w, 's, (&'static TierRowLabel, &'static mut TextColor)>,
 }
 
 pub fn update_hud(
@@ -536,110 +367,135 @@ pub fn update_hud(
     stats: Res<RunStats>,
     audio: Res<AudioEngine>,
     ball_q: Query<&Snowball>,
-    mut bars: HudBarQueries,
-    mut texts: HudTextQueries,
-    mut tier_labels_q: Query<(&TierRowLabel, &mut TextColor)>,
+    mut hud: Hud,
 ) {
     let show = matches!(*state.get(), AppState::Playing | AppState::FinaleClimax);
-    if let Ok(mut n) = bars.root.get_single_mut() {
+    if let Ok(mut n) = hud.root.get_single_mut() {
         n.display = if show { Display::Flex } else { Display::None };
     }
     if !show {
         return;
     }
+    let ball = ball_q.get_single().ok();
+    hud.display_stats(&stats, ball, &session, &audio);
+    hud.display_bars(&stats, ball);
+    if let Some(ball) = ball {
+        hud.display_tiers(ball);
+        super::tick_toast(&mut session, time.delta_secs());
+    }
+}
 
-    if let Ok(mut t) = texts.score.get_single_mut() {
-        t.0 = fmt_commas(stats.score);
-    }
-    if let Ok(mut t) = texts.combo.get_single_mut() {
-        t.0 = format!("x{:.1}", stats.multiplier());
-    }
-    if let Ok(mut n) = bars.combo.get_single_mut() {
-        n.width = Val::Percent((stats.combo_timer / COMBO_TIMEOUT * 100.0).clamp(0.0, 100.0));
-    }
-    if let Ok(mut t) = texts.lei.get_single_mut() {
-        t.0 = fmt_lei(stats.total_lei);
-    }
-    if let Ok(mut t) = texts.guests.get_single_mut() {
-        let noun = if stats.bystanders_tumbled == 1 {
-            "guest"
-        } else {
-            "guests"
-        };
-        t.0 = format!("{} {noun} tumbled", stats.bystanders_tumbled);
-    }
-
-    let Ok(ball) = ball_q.get_single() else {
-        return;
-    };
-    let z = zone_for_distance(ball.d);
-    if let Ok(mut t) = texts.zone.get_single_mut() {
-        t.0 = if session.mode == GameMode::EndlessCarnival {
-            format!("{}  (LAP {})", z.name, session.lap)
-        } else {
-            z.name.to_string()
-        };
-    }
-    if let Ok(mut n) = bars.zone.get_single_mut() {
-        let frac = (ball.d.rem_euclid(TOUR_DISTANCE) / TOUR_DISTANCE * 100.0).clamp(0.0, 100.0);
-        n.width = Val::Percent(frac);
-    }
-    if let Ok(mut t) = texts.diam.get_single_mut() {
-        t.0 = format!("{:.1}m", ball.radius * 2.0);
-    }
-    if let Ok(mut n) = bars.meter.get_single_mut() {
-        let frac = ((ball.radius - 0.9) / (5.6 - 0.9) * 100.0).clamp(5.0, 100.0);
-        n.height = Val::Percent(frac);
-    }
-
-    let base_tier = base_crush_tier(ball.radius);
-    let eff_tier = ball.effective_tier();
-    for (row, mut col) in &mut tier_labels_q {
-        col.0 = if row.0 <= base_tier {
-            COL_CREAM
-        } else if row.0 == eff_tier && ball.ramming {
-            COL_GOLD
-        } else {
-            COL_MUTED.with_alpha(0.45)
-        };
-    }
-    if let Ok(mut t) = texts.ram_badge.get_single_mut() {
-        t.0 = if ball.ramming {
-            "RT +1 RAM TIER!".to_string()
-        } else if ball.scooping {
-            "SCOOP-DRIFT WIDE!".to_string()
-        } else {
-            String::new()
-        };
-    }
-    if let Ok(mut t) = texts.speed.get_single_mut() {
-        t.0 = format!("{:.0} m/s", ball.speed);
-    }
-    if let Ok(mut n) = bars.ram.get_single_mut() {
-        n.width = Val::Percent((ball.ram_stamina / RAM_MAX_STAMINA * 100.0).clamp(0.0, 100.0));
-    }
-    if let Ok(mut t) = texts.music.get_single_mut() {
-        t.0 = if session.music_enabled {
-            format!("{} [M]", audio.current_music_label(session.music_mode))
-        } else {
-            "Music off".to_string()
-        };
-    }
-
-    let mut clear_toast = false;
-    if let Some((ref msg, ref mut rem)) = session.status_toast {
-        *rem -= time.delta_secs();
-        if let Ok(mut t) = texts.toast.get_single_mut() {
-            t.0 = msg.clone();
+impl Hud<'_, '_> {
+    fn display_stats(
+        &mut self,
+        stats: &RunStats,
+        ball: Option<&Snowball>,
+        session: &GameSession,
+        audio: &AudioEngine,
+    ) {
+        for (label, mut text) in &mut self.labels {
+            text.0 = match label {
+                HudLabel::Score => fmt_commas(stats.score),
+                HudLabel::Combo => format!("x{:.1}", stats.multiplier()),
+                HudLabel::Lei => fmt_lei(stats.total_lei),
+                HudLabel::Guests => {
+                    let noun = if stats.bystanders_tumbled == 1 {
+                        "guest"
+                    } else {
+                        "guests"
+                    };
+                    format!("{} {noun} tumbled", stats.bystanders_tumbled)
+                }
+                HudLabel::Status(status) => {
+                    let Some(ball) = ball else { continue };
+                    status.text(ball, session, audio)
+                }
+            };
         }
-        if *rem <= 0.0 {
-            clear_toast = true;
-        }
-    } else if let Ok(mut t) = texts.toast.get_single_mut() {
-        t.0.clear();
     }
-    if clear_toast {
-        session.status_toast = None;
+
+    fn display_bars(&mut self, stats: &RunStats, ball: Option<&Snowball>) {
+        for (bar, mut node) in &mut self.bars {
+            match (bar, ball) {
+                (HudBar::Combo, _) => {
+                    node.width =
+                        Val::Percent((stats.combo_timer / COMBO_TIMEOUT * 100.0).clamp(0.0, 100.0))
+                }
+                (HudBar::Zone, Some(ball)) => {
+                    node.width = Val::Percent(
+                        (ball.d.rem_euclid(TOUR_DISTANCE) / TOUR_DISTANCE * 100.0)
+                            .clamp(0.0, 100.0),
+                    )
+                }
+                (HudBar::Diameter, Some(ball)) => {
+                    node.height =
+                        Val::Percent(((ball.radius - 0.9) / (5.6 - 0.9) * 100.0).clamp(5.0, 100.0))
+                }
+                (HudBar::Ram, Some(ball)) => {
+                    node.width =
+                        Val::Percent((ball.ram_stamina / RAM_MAX_STAMINA * 100.0).clamp(0.0, 100.0))
+                }
+                (_, None) => {}
+            }
+        }
+    }
+
+    fn display_tiers(&mut self, ball: &Snowball) {
+        let base_tier = base_crush_tier(ball.radius);
+        let eff_tier = ball.effective_tier();
+        for (row, mut col) in &mut self.tiers {
+            col.0 = if row.0 <= base_tier {
+                COL_CREAM
+            } else if row.0 == eff_tier && ball.ramming {
+                COL_GOLD
+            } else {
+                COL_MUTED.with_alpha(0.45)
+            };
+        }
+    }
+}
+
+impl PlayStatus {
+    fn text(&self, ball: &Snowball, session: &GameSession, audio: &AudioEngine) -> String {
+        match self {
+            Self::Zone => zone_title(ball.d, session),
+            Self::Diameter => format!("{:.1}m", ball.radius * 2.0),
+            Self::Ram => ram_badge(ball).to_string(),
+            Self::Speed => format!("{:.0} m/s", ball.speed),
+            Self::Music => music_status(session, audio),
+            Self::Toast => session
+                .status_toast
+                .as_ref()
+                .map(|(msg, _)| msg.clone())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+fn ram_badge(ball: &Snowball) -> &'static str {
+    if ball.ramming {
+        "RT +1 RAM TIER!"
+    } else if ball.scooping {
+        "SCOOP-DRIFT WIDE!"
+    } else {
+        ""
+    }
+}
+
+fn music_status(session: &GameSession, audio: &AudioEngine) -> String {
+    if session.music_enabled {
+        format!("{} [M]", audio.current_music_label(session.music_mode))
+    } else {
+        "Music off".to_string()
+    }
+}
+
+fn zone_title(distance: f32, session: &GameSession) -> String {
+    let name = zone_for_distance(distance).name;
+    if session.mode == GameMode::EndlessCarnival {
+        format!("{name}  (LAP {})", session.lap)
+    } else {
+        name.to_string()
     }
 }
 
@@ -740,4 +596,43 @@ pub fn tick_popups(
             commands.entity(ent).despawn_recursive();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn hud_updates_the_score_zone_and_stamina_independently() {
+    let mut app = App::new();
+    app.add_plugins(crate::audio::GameAudioPlugin { silent: true })
+        .insert_resource(State::new(AppState::Playing))
+        .insert_resource(Time::<()>::default())
+        .insert_resource(GameSession {
+            mode: GameMode::EndlessCarnival,
+            lap: 2,
+            ..default()
+        })
+        .insert_resource(RunStats {
+            score: 1234,
+            ..default()
+        })
+        .add_systems(Startup, spawn_hud_ui)
+        .add_systems(Update, update_hud);
+    let mut ball = Snowball::default();
+    ball.d = TOUR_DISTANCE * 1.5;
+    ball.ram_stamina = RAM_MAX_STAMINA * 0.25;
+    app.world_mut().spawn(ball);
+    app.update();
+
+    let world = app.world_mut();
+    let mut labels = world.query::<&Text>();
+    assert!(labels.iter(world).any(|text| text.0 == "1,234"));
+    assert!(labels.iter(world).any(|text| text.0.ends_with("  (LAP 2)")));
+    let mut bars = world.query::<(&HudBar, &Node)>();
+    assert!(
+        bars.iter(world)
+            .any(|(bar, node)| matches!(bar, HudBar::Zone) && node.width == Val::Percent(50.0))
+    );
+    assert!(
+        bars.iter(world)
+            .any(|(bar, node)| matches!(bar, HudBar::Ram) && node.width == Val::Percent(25.0))
+    );
 }

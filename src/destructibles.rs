@@ -1,18 +1,17 @@
 //! Destructible property entities, physical debris chunk pool (MAX_DEBRIS = 220),
 //! collision resolution against the rolling snowball, stuck trophies, and ground-slam shockwaves.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::Rng;
 
 use crate::audio::foley::SfxKind;
-use crate::audio::AudioEngine;
 use crate::config::{MAX_DEBRIS, RAM_MAX_STAMINA};
 use crate::input::RumbleEvent;
-use crate::snowball::Snowball;
+use crate::snowball::{ImpactFeedback, RunProgress, Snowball};
 use crate::state::{
-    fmt_lei, AppState, DebrisBurstEvent, DestructionPopupEvent, GameMode, GameSession,
-    GroundSlamWaveEvent, ItemCategory, RunStats, ScreenShakeEvent, SmashSfxKind, SnowBurstEvent,
-    TrophyAttachEvent,
+    AppState, DebrisBurstEvent, DestructionPopupEvent, GameMode, GroundSlamWaveEvent, ItemCategory,
+    ScreenShakeEvent, SmashSfxKind, SnowBurstEvent, TrophyAttachEvent, fmt_lei,
 };
 use crate::terrain::MountainTerrain;
 
@@ -179,16 +178,31 @@ pub fn setup_debris_pool(
     });
 }
 
+impl DebrisAssets {
+    fn material(&self, kind: SmashSfxKind, i: u32) -> Handle<StandardMaterial> {
+        match kind {
+            SmashSfxKind::Glass => self.glass_mat.clone(),
+            SmashSfxKind::Concrete => self.concrete_mat.clone(),
+            SmashSfxKind::Wood | SmashSfxKind::Tree => self.wood_mat.clone(),
+            SmashSfxKind::Car if i.is_multiple_of(4) => self.rubber_mat.clone(),
+            SmashSfxKind::Car if i.is_multiple_of(2) => self.metal_red_mat.clone(),
+            SmashSfxKind::Car => self.metal_ochre_mat.clone(),
+        }
+    }
+}
+
+type DebrisSlot = (
+    &'static mut Transform,
+    &'static mut Visibility,
+    &'static mut DebrisChunk,
+    &'static mut Mesh3d,
+    &'static mut MeshMaterial3d<StandardMaterial>,
+);
+
 pub fn spawn_debris_bursts(
     mut events: EventReader<DebrisBurstEvent>,
     mut assets: ResMut<DebrisAssets>,
-    mut q: Query<(
-        &mut Transform,
-        &mut Visibility,
-        &mut DebrisChunk,
-        &mut Mesh3d,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
+    mut q: Query<DebrisSlot>,
 ) {
     let mut rng = rand::thread_rng();
     for ev in events.read() {
@@ -197,28 +211,14 @@ pub fn spawn_debris_bursts(
             assets.next_slot = (assets.next_slot + 1) % assets.pool.len();
             let ent = assets.pool[slot];
             if let Ok((mut tf, mut vis, mut chunk, mut mesh, mut mat)) = q.get_mut(ent) {
-                let is_plank =
-                    matches!(ev.kind, SmashSfxKind::Wood | SmashSfxKind::Tree) && i % 2 == 0;
+                let is_plank = matches!(ev.kind, SmashSfxKind::Wood | SmashSfxKind::Tree)
+                    && i.is_multiple_of(2);
                 mesh.0 = if is_plank {
                     assets.plank_mesh.clone()
                 } else {
                     assets.chunk_mesh.clone()
                 };
-                mat.0 = match ev.kind {
-                    SmashSfxKind::Glass => assets.glass_mat.clone(),
-                    SmashSfxKind::Concrete => assets.concrete_mat.clone(),
-                    SmashSfxKind::Wood | SmashSfxKind::Tree => assets.wood_mat.clone(),
-                    SmashSfxKind::Car => {
-                        if i % 4 == 0 {
-                            assets.rubber_mat.clone()
-                        } else if i % 2 == 0 {
-                            assets.metal_red_mat.clone()
-                        } else {
-                            assets.metal_ochre_mat.clone()
-                        }
-                    }
-                    SmashSfxKind::Bounce => assets.concrete_mat.clone(),
-                };
+                mat.0 = assets.material(ev.kind, i);
                 let _ = ev.color;
                 tf.translation = ev.origin
                     + Vec3::new(
@@ -325,127 +325,119 @@ pub fn update_gondolas(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_destructible_collisions(
-    mut commands: Commands,
-    state: Res<State<AppState>>,
-    mut session: ResMut<GameSession>,
-    mut stats: ResMut<RunStats>,
-    audio: Res<AudioEngine>,
-    mut ball_q: Query<&mut Snowball>,
-    mut dq: Query<(Entity, &Transform, &mut Destructible, Has<Arch>)>,
-    mut wave_r: EventReader<GroundSlamWaveEvent>,
-    mut debris_w: EventWriter<DebrisBurstEvent>,
-    mut snow_w: EventWriter<SnowBurstEvent>,
-    mut popup_w: EventWriter<DestructionPopupEvent>,
-    mut rumble_w: EventWriter<RumbleEvent>,
-    mut shake_w: EventWriter<ScreenShakeEvent>,
-    mut trophy_w: EventWriter<TrophyAttachEvent>,
-) {
-    if !matches!(*state.get(), AppState::Playing) {
-        return;
+// Keep the scoop, vertical bounds and tier fixed during this frame. The
+// downhill reach uses the current radius after earlier impacts.
+struct CollisionFrame {
+    waves: Vec<GroundSlamWaveEvent>,
+    reach: f32,
+    tier: u8,
+    scoop: f32,
+    bottom: f32,
+    top: f32,
+}
+
+impl CollisionFrame {
+    fn new(ball: &Snowball, waves: Vec<GroundSlamWaveEvent>) -> Self {
+        let wave_reach = waves.iter().map(|w| w.max_radius).fold(0.0, f32::max);
+        let scoop = ball.scoop_radius();
+        Self {
+            waves,
+            reach: wave_reach.max(scoop + 18.0),
+            tier: ball.effective_tier(),
+            scoop,
+            bottom: ball.y - ball.radius,
+            top: ball.y + ball.radius,
+        }
     }
-    let Ok(mut ball) = ball_q.get_single_mut() else {
-        return;
-    };
 
-    let waves: Vec<GroundSlamWaveEvent> = wave_r.read().cloned().collect();
-    let wave_reach = waves.iter().map(|w| w.max_radius).fold(0.0, f32::max);
-    let eff_tier = ball.effective_tier();
-    let bx = ball.x;
-    let by = ball.y;
-    let bd = ball.d;
-    let scoop_r = ball.scoop_radius();
-    let ball_bot = by - ball.radius;
-    let ball_top = by + ball.radius;
-    let max_r = if session.mode == GameMode::ResortTour {
-        crate::config::MAX_TOUR_RADIUS
-    } else {
-        crate::config::MAX_ENDLESS_RADIUS
-    };
-
-    let mut rng = rand::thread_rng();
-
-    for (ent, tf, mut d, arch) in &mut dq {
-        if d.crushed {
-            continue;
-        }
-        let pos = tf.translation;
-        let obj_d = -pos.z;
-        let reach = d.half_extents.x.max(d.half_extents.z) + wave_reach.max(scoop_r + 18.0);
-        if (obj_d - bd).abs() > reach {
-            continue;
-        }
-
-        // Check direct snowball overlap OR shockwave blast!
-        let dx = (pos.x - bx).abs() - d.half_extents.x;
-        let dz = (obj_d - bd).abs() - d.half_extents.z;
-        let obj_bot = pos.y;
-        let obj_top = pos.y + d.half_extents.y * 2.0;
-
-        let direct_hit = dx < scoop_r * 0.85
+    fn direct_hit(&self, ball: &Snowball, pos: Vec3, half: Vec3, arch: bool) -> bool {
+        let dx = (pos.x - ball.x).abs() - half.x;
+        let dz = (-pos.z - ball.d).abs() - half.z;
+        let clearance = self.scoop * 0.85;
+        dx < clearance
             && dz < ball.radius * 0.88
-            && ball_bot < obj_top + 0.4
-            && ball_top > obj_bot - 0.5
-            && (!arch || Arch::hits_frame(bx - pos.x, scoop_r * 0.85, ball_top - obj_bot));
+            && self.bottom < pos.y + half.y * 2.0 + 0.4
+            && self.top > pos.y - 0.5
+            && (!arch || Arch::hits_frame(ball.x - pos.x, clearance, self.top - pos.y))
+    }
 
-        let slam_hit = !direct_hit
-            && d.required_tier <= eff_tier
-            && waves.iter().any(|w| {
-                let dist = Vec2::new(pos.x - w.origin.x, pos.z - w.origin.z).length();
-                dist < w.max_radius + d.half_extents.x.max(d.half_extents.z)
+    fn hits(&self, ball: &Snowball, pos: Vec3, d: &Destructible, arch: bool) -> bool {
+        let width = d.half_extents.x.max(d.half_extents.z);
+        if d.crushed || (-pos.z - ball.d).abs() > width + self.reach {
+            return false;
+        }
+        self.direct_hit(ball, pos, d.half_extents, arch)
+            || (d.required_tier <= self.tier
+                && self.waves.iter().any(|w| {
+                    let dist = Vec2::new(pos.x - w.origin.x, pos.z - w.origin.z).length();
+                    dist < w.max_radius + width
+                }))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn growth_during_a_frame_changes_downhill_reach_before_scoop_and_tier() {
+    let mut ball = Snowball::default();
+    let frame = CollisionFrame::new(&ball, Vec::new());
+    let half = Vec3::splat(0.5);
+    let ahead = -Vec3::Z * 2.0;
+    let beside = Vec3::X * 2.0;
+    assert!(!frame.direct_hit(&ball, ahead, half, false));
+    ball.radius = 2.0;
+    assert!(frame.direct_hit(&ball, ahead, half, false));
+    assert!(!frame.direct_hit(&ball, beside, half, false));
+    assert_eq!(frame.tier, 1);
+    let next = CollisionFrame::new(&ball, Vec::new());
+    assert!(next.direct_hit(&ball, beside, half, false));
+    assert_eq!(next.tier, 2);
+}
+
+#[derive(SystemParam)]
+pub struct SmashEffects<'w> {
+    feedback: ImpactFeedback<'w>,
+    debris: EventWriter<'w, DebrisBurstEvent>,
+    shake: EventWriter<'w, ScreenShakeEvent>,
+    trophy: EventWriter<'w, TrophyAttachEvent>,
+}
+
+impl SmashEffects<'_> {
+    fn bounce(&mut self, d: &Destructible, ball: &mut Snowball, x: f32) {
+        if ball.bounce_cooldown <= 0.0 {
+            let away_x = ball.x - x;
+            ball.apply_oversize_bounce(away_x);
+            self.feedback.audio.play_sfx(SfxKind::OversizeBounce);
+            self.feedback.rumble.send(RumbleEvent {
+                strong: 0.42,
+                weak: 0.30,
+                duration_secs: 0.18,
             });
-
-        if !direct_hit && !slam_hit {
-            continue;
+            self.shake.send(ScreenShakeEvent { strength: 0.30 });
+            self.feedback.popup.send(DestructionPopupEvent {
+                label: format!("{} (Tier {})", d.name, d.required_tier),
+                detail: "Grow bigger or hold RT to Ram!".to_string(),
+                big: false,
+                gold: false,
+            });
         }
+    }
 
-        if eff_tier < d.required_tier {
-            if direct_hit && ball.bounce_cooldown <= 0.0 {
-                ball.apply_oversize_bounce(bx - pos.x);
-                audio.play_sfx(SfxKind::OversizeBounce);
-                rumble_w.send(RumbleEvent {
-                    strong: 0.42,
-                    weak: 0.30,
-                    duration_secs: 0.18,
-                });
-                shake_w.send(ScreenShakeEvent { strength: 0.30 });
-                popup_w.send(DestructionPopupEvent {
-                    label: format!("{} (Tier {})", d.name, d.required_tier),
-                    detail: "Grow bigger or hold RT to Ram!".to_string(),
-                    big: false,
-                    gold: false,
-                });
-            }
-            continue;
-        }
-
-        // CRUSHED!
-        d.crushed = true;
-        ball.radius = (ball.radius + d.mass_gain).min(max_r);
-        // Every smash generously tops up RT Ram stamina so momentum stays joyful!
-        ball.ram_stamina = (ball.ram_stamina + 0.55).min(RAM_MAX_STAMINA);
-
-        let gained = stats.record_property(d.name, d.lei_value, d.score_value);
-        let is_big = matches!(
-            d.category,
-            ItemCategory::Building | ItemCategory::Landmark | ItemCategory::Gondola
-        ) || d.lei_value >= 300_000;
-
+    fn play_sound(&self, d: &Destructible, is_big: bool) {
         let sfx = match d.material_sfx {
             SmashSfxKind::Wood => SfxKind::WoodShatter,
             SmashSfxKind::Glass => SfxKind::GlassShatter,
             SmashSfxKind::Concrete => SfxKind::ConcreteCrumble,
             SmashSfxKind::Car => SfxKind::CarCrush,
             SmashSfxKind::Tree => SfxKind::TreeCrash,
-            SmashSfxKind::Bounce => SfxKind::OversizeBounce,
         };
-        audio.play_sfx(sfx);
+        self.feedback.audio.play_sfx(sfx);
 
         if is_big {
-            audio.play_fanfare(d.is_finale_palace);
+            self.feedback.audio.play_fanfare(d.is_finale_palace);
         }
+    }
 
+    fn burst(&mut self, d: &Destructible, ball: &Snowball, pos: Vec3, is_big: bool) {
         let burst_count = match d.category {
             ItemCategory::Landmark => 38,
             ItemCategory::Building => 20,
@@ -453,7 +445,7 @@ pub fn resolve_destructible_collisions(
             ItemCategory::Nature => 9,
             ItemCategory::Prop => 6,
         };
-        debris_w.send(DebrisBurstEvent {
+        self.debris.send(DebrisBurstEvent {
             origin: pos + Vec3::new(0.0, d.half_extents.y * 0.85, 0.0),
             velocity: Vec3::new(ball.vx * 0.45, 5.5, -ball.speed * 0.72),
             count: burst_count,
@@ -461,20 +453,22 @@ pub fn resolve_destructible_collisions(
             color: d.debris_color,
             scale: d.half_extents.x.max(d.half_extents.z).clamp(0.8, 5.2),
         });
-        snow_w.send(SnowBurstEvent {
+        self.feedback.snow.send(SnowBurstEvent {
             origin: pos + Vec3::new(0.0, d.half_extents.y * 0.6, 0.0),
             velocity: Vec3::new(ball.vx * 0.3, 4.0, -ball.speed * 0.5),
             count: if is_big { 28 } else { 9 },
             spread: d.half_extents.x.clamp(2.0, 10.0),
             confetti: d.is_finale_palace,
         });
+    }
 
-        rumble_w.send(RumbleEvent {
+    fn shake_on_impact(&mut self, d: &Destructible, is_big: bool) {
+        self.feedback.rumble.send(RumbleEvent {
             strong: if is_big { 0.85 } else { 0.36 },
             weak: if is_big { 0.65 } else { 0.28 },
             duration_secs: if is_big { 0.32 } else { 0.14 },
         });
-        shake_w.send(ScreenShakeEvent {
+        self.shake.send(ScreenShakeEvent {
             strength: if d.is_finale_palace {
                 1.1
             } else if is_big {
@@ -483,16 +477,18 @@ pub fn resolve_destructible_collisions(
                 0.20
             },
         });
+    }
 
+    fn reward(&mut self, d: &Destructible, is_big: bool, gained: u64, rng: &mut impl Rng) {
         if matches!(d.category, ItemCategory::Vehicle) && rng.gen_bool(0.45) {
-            trophy_w.send(TrophyAttachEvent { kind_index: 2 }); // Chrome bumper!
+            self.trophy.send(TrophyAttachEvent { kind_index: 2 }); // Chrome bumper!
         } else if matches!(d.category, ItemCategory::Building | ItemCategory::Prop)
             && rng.gen_bool(0.28)
         {
-            trophy_w.send(TrophyAttachEvent { kind_index: 3 }); // Timber plank!
+            self.trophy.send(TrophyAttachEvent { kind_index: 3 }); // Timber plank!
         }
 
-        popup_w.send(DestructionPopupEvent {
+        self.feedback.popup.send(DestructionPopupEvent {
             label: if d.is_finale_palace {
                 "PALATUL DEMOLAT!".to_string()
             } else {
@@ -502,23 +498,43 @@ pub fn resolve_destructible_collisions(
             big: is_big,
             gold: d.is_finale_palace || matches!(d.category, ItemCategory::Landmark),
         });
+    }
+}
 
-        if d.is_finale_palace {
-            stats.palaces_flattened += 1;
-            if session.mode == GameMode::ResortTour {
-                session.finale_timer = 3.5;
+impl Destructible {
+    fn crush(&mut self, ball: &mut Snowball, progress: &mut RunProgress) -> u64 {
+        self.crushed = true;
+        ball.radius = (ball.radius + self.mass_gain).min(progress.max_radius());
+        ball.ram_stamina = (ball.ram_stamina + 0.55).min(RAM_MAX_STAMINA);
+        let gained = progress
+            .stats
+            .record_property(self.name, self.lei_value, self.score_value);
+        if self.is_finale_palace {
+            progress.stats.palaces_flattened += 1;
+            if progress.session.mode == GameMode::ResortTour {
+                progress.session.finale_timer = 3.5;
             }
         }
+        gained
+    }
 
+    fn remove(
+        &self,
+        commands: &mut Commands,
+        ent: Entity,
+        pos: Vec3,
+        ball: &Snowball,
+        rng: &mut impl Rng,
+    ) {
         // Launch smaller props/vehicles/trees spinning outward before despawning!
         if matches!(
-            d.category,
+            self.category,
             ItemCategory::Vehicle
                 | ItemCategory::Prop
                 | ItemCategory::Nature
                 | ItemCategory::Gondola
         ) {
-            let side = if pos.x >= bx { 1.0 } else { -1.0 };
+            let side = if pos.x >= ball.x { 1.0 } else { -1.0 };
             commands
                 .entity(ent)
                 .remove::<Destructible>()
@@ -539,5 +555,46 @@ pub fn resolve_destructible_collisions(
         } else {
             commands.entity(ent).despawn_recursive();
         }
+    }
+}
+
+pub fn resolve_destructible_collisions(
+    mut commands: Commands,
+    state: Res<State<AppState>>,
+    mut progress: RunProgress,
+    mut effects: SmashEffects,
+    mut ball_q: Query<&mut Snowball>,
+    mut dq: Query<(Entity, &Transform, &mut Destructible, Has<Arch>)>,
+    mut wave_r: EventReader<GroundSlamWaveEvent>,
+) {
+    if !matches!(*state.get(), AppState::Playing) {
+        return;
+    }
+    let Ok(mut ball) = ball_q.get_single_mut() else {
+        return;
+    };
+    let frame = CollisionFrame::new(&ball, wave_r.read().cloned().collect());
+    let mut rng = rand::thread_rng();
+
+    for (ent, tf, mut d, arch) in &mut dq {
+        let pos = tf.translation;
+        if !frame.hits(&ball, pos, &d, arch) {
+            continue;
+        }
+        if frame.tier < d.required_tier {
+            effects.bounce(&d, &mut ball, pos.x);
+            continue;
+        }
+
+        let gained = d.crush(&mut ball, &mut progress);
+        let is_big = matches!(
+            d.category,
+            ItemCategory::Building | ItemCategory::Landmark | ItemCategory::Gondola
+        ) || d.lei_value >= 300_000;
+        effects.play_sound(&d, is_big);
+        effects.burst(&d, &ball, pos, is_big);
+        effects.shake_on_impact(&d, is_big);
+        effects.reward(&d, is_big, gained, &mut rng);
+        d.remove(&mut commands, ent, pos, &ball, &mut rng);
     }
 }

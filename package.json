@@ -1,0 +1,14 @@
+{
+  "name": "doom-resort-tooling",
+  "private": true,
+  "description": "Development tooling for Doom Resort. The game does not use Node.",
+  "scripts": {
+    "lint:md": "markdownlint-cli2",
+    "lint:md:fix": "markdownlint-cli2 --fix"
+  },
+  "devDependencies": {
+    "jscpd": "5.4.3",
+    "markdown-it": "15.0.3",
+    "markdownlint-cli2": "0.24.1"
+  }
+}

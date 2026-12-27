@@ -139,11 +139,7 @@ pub fn base_crush_tier(radius: f32) -> u8 {
 
 pub fn effective_crush_tier(radius: f32, ramming: bool) -> u8 {
     let base = base_crush_tier(radius);
-    if ramming {
-        (base + 1).min(5)
-    } else {
-        base
-    }
+    if ramming { (base + 1).min(5) } else { base }
 }
 
 pub fn cruise_speed_for_distance(distance: f32) -> f32 {

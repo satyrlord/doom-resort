@@ -203,17 +203,27 @@ pub fn spawn_slam_waves(
     }
 }
 
+type Flakes<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Transform, &'static mut AmbientFlake),
+    (Without<Particle>, Without<Camera3d>),
+>;
+type SlamRings<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static mut Transform, &'static mut SlamRing),
+    (Without<Particle>, Without<AmbientFlake>, Without<Camera3d>),
+>;
+
 pub fn update_particles(
     mut commands: Commands,
     time: Res<Time>,
     state: Res<State<AppState>>,
     cam_q: Query<&Transform, With<Camera3d>>,
     mut pq: Query<(&mut Transform, &mut Visibility, &mut Particle), Without<Camera3d>>,
-    mut fq: Query<(&mut Transform, &mut AmbientFlake), (Without<Particle>, Without<Camera3d>)>,
-    mut rq: Query<
-        (Entity, &mut Transform, &mut SlamRing),
-        (Without<Particle>, Without<AmbientFlake>, Without<Camera3d>),
-    >,
+    flakes: Flakes,
+    mut rings: SlamRings,
 ) {
     let dt = time.delta_secs().min(0.05);
     if *state.get() == AppState::Paused {
@@ -238,7 +248,7 @@ pub fn update_particles(
         tf.scale = Vec3::splat((p.start_scale * remain).max(0.05));
     }
 
-    for (ent, mut tf, mut ring) in &mut rq {
+    for (ent, mut tf, mut ring) in &mut rings {
         ring.age += dt;
         if ring.age >= ring.duration {
             commands.entity(ent).despawn_recursive();
@@ -251,15 +261,17 @@ pub fn update_particles(
     }
 
     if let Ok(cam_tf) = cam_q.get_single() {
-        let elapsed = time.elapsed_secs();
-        for (mut tf, mut f) in &mut fq {
-            f.offset.y -= f.speed * dt;
-            if f.offset.y < -12.0 {
-                f.offset.y = 26.0;
-            }
-            let sway_x = (elapsed * 1.4 + f.sway).sin() * 1.8;
-            tf.translation =
-                cam_tf.translation + Vec3::new(f.offset.x + sway_x, f.offset.y, f.offset.z);
+        update_flakes(flakes, cam_tf.translation, time.elapsed_secs(), dt);
+    }
+}
+
+fn update_flakes(mut flakes: Flakes, camera: Vec3, elapsed: f32, dt: f32) {
+    for (mut tf, mut f) in &mut flakes {
+        f.offset.y -= f.speed * dt;
+        if f.offset.y < -12.0 {
+            f.offset.y = 26.0;
         }
+        let sway_x = (elapsed * 1.4 + f.sway).sin() * 1.8;
+        tf.translation = camera + Vec3::new(f.offset.x + sway_x, f.offset.y, f.offset.z);
     }
 }

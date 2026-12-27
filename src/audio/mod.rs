@@ -3,14 +3,14 @@ pub mod foley;
 mod music;
 
 use bevy::prelude::*;
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use rodio::{OutputStream, Sink, Source};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use crate::audio::balkan_synth::{soft_limit, BalkanBrassSynth, SAMPLE_RATE};
+use crate::audio::balkan_synth::{BalkanBrassSynth, SAMPLE_RATE, soft_limit};
 use crate::audio::foley::{FoleyMixer, SfxKind};
 use crate::state::{AppState, GameSession, MusicMode, RunStats};
 
@@ -383,6 +383,16 @@ pub fn export_audio_preview(path: impl AsRef<Path>) -> Result<(), Box<dyn std::e
     let mut source = CombinedSource::new(rx, unbounded().0, SharedAudioParams::new());
     source.player.switch(Some(music::open(finale, true)?));
     let mut writer = hound::WavWriter::create(path, spec)?;
+    render_preview(&mut writer, source, tx)?;
+    writer.finalize()?;
+    Ok(())
+}
+
+fn render_preview<W: std::io::Write + std::io::Seek>(
+    writer: &mut hound::WavWriter<W>,
+    mut source: CombinedSource,
+    tx: Sender<AudioCmd>,
+) -> Result<(), Box<dyn std::error::Error>> {
     source.params.grounded.store(true, Ordering::Relaxed);
     source
         .params
@@ -414,11 +424,11 @@ pub fn export_audio_preview(path: impl AsRef<Path>) -> Result<(), Box<dyn std::e
         }
 
         for _ in 0..2 {
-            writer.write_sample((source.next().unwrap() * 32767.0) as i16)?;
+            let sample = source.next().ok_or("The preview audio ended early.")?;
+            writer.write_sample((sample * 32767.0) as i16)?;
         }
     }
 
-    writer.finalize()?;
     Ok(())
 }
 

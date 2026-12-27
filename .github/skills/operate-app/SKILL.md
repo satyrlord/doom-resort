@@ -10,8 +10,9 @@ description: Launch Doom Resort in isolation for interactive play, screenshots, 
 2. Select one mode below. Tell the user before a visible or audible session.
    Screenshot capture opens a window with music and sound off.
    Use `--silent` for all play tests except tests of music or sound.
-3. Use a new working directory for each test session. Scores and `assets/music/` use
-   this directory. Bevy loads models and textures from the project through
+3. Use a new working directory for each test session.
+   Scores and `assets/music/` use this directory.
+   Bevy loads models and textures from the project through
    the child process variable `BEVY_ASSET_ROOT`.
 4. Check the output for the selected mode. Keep requested evidence.
    Close only sessions you started for the test.

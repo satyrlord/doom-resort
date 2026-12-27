@@ -9,6 +9,10 @@ description: Run or repair Doom Resort checks for a change, build failure, or re
    affected code, and tests. Record the initial worktree state.
 2. Select the checks below. For a full gate, include all applicable areas.
    Respect explicit limits on checks. Run commands from the repository root.
+   Follow the Quality gate section in the README for setup.
+   Run `python tools/quality-gate.py` for all automated checks.
+   For a committed change, pass `--base REV` with the revision before the change.
+   Then perform the applicable game checks below.
 3. Run independent checks even if another check fails. Use a release executable
    only after the current build succeeds.
 4. If the user requests repairs, record the diagnostic before each fix.
@@ -22,7 +26,7 @@ description: Run or repair Doom Resort checks for a change, build failure, or re
 | Change | Evidence |
 | --- | --- |
 | Instructions or documentation | Check paths, commands, and links against current files. For skills, use [create-skill](../create-skill/SKILL.md). |
-| Rust or dependencies | Run focused tests, then `cargo test` and `cargo build --release`. For a full Rust review, also run `cargo fmt --all -- --check` and `cargo clippy --all-targets`. |
+| Rust or dependencies | Run focused tests, then the [automated gate](../../../tools/quality-gate.py). Fix the cause of each finding. Keep the lint levels and measurement limits intact. |
 | Game assets | Check generation and load paths, run tests and the release build, then inspect the affected scene. |
 | Blender script | Check Python syntax. For generation changes, run the README command on an isolated copy with Blender. Compare the output set and inspect it in the game. |
 | Rendering, UI, camera, terrain | Inspect [release captures](../operate-app/SKILL.md). Exercise affected states outside the preview separately. |

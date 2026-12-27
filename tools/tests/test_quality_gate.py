@@ -1,0 +1,32 @@
+"""Verify that independent checks run after failures."""
+import importlib.util
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "quality-gate.py"
+SPEC = importlib.util.spec_from_file_location("gate", SCRIPT)
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
+
+
+class QualityGateTests(unittest.TestCase):
+    def test_failure_does_not_skip_other_checks(self):
+        commands = [["missing"], ["failed"], ["passed"]]
+        results = [FileNotFoundError(), subprocess.CompletedProcess([], 1),
+                   subprocess.CompletedProcess([], 0)]
+        with patch.object(gate.subprocess, "run", side_effect=results) as run, patch("builtins.print"):
+            self.assertEqual(gate.run(commands), 1)
+            self.assertEqual([call.args[0] for call in run.call_args_list], commands)
+
+    def test_success(self):
+        with patch.object(gate.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                patch("builtins.print"):
+            self.assertEqual(gate.run([["passed"]]), 0)
+
+    def test_base_revision_is_isolated_from_cli_options(self):
+        commands = list(gate.checks("-bad-ref"))
+        self.assertIn("--base=-bad-ref", next(cmd for cmd in commands if "tools/measure-change.py" in cmd))
+        self.assertIn(["git", "diff", "--check", "--end-of-options", "-bad-ref", "--"], commands)
