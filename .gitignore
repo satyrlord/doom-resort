@@ -1,0 +1,11 @@
+# Rust build output
+debug/
+target/
+
+# Cargo lockfile
+# Keep for applications, remove this line for libraries
+Cargo.lock
+
+# Backup files
+**/*.rs.bk
+*.pdb
