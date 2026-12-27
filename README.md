@@ -152,3 +152,8 @@ with the same names. To compare outputs, run the script in a separate copy.
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python tools/generate_assets.py
 ```
+
+## Design notes
+
+The [Postăvaru descent estimates](docs/postavaru.md) compare route lengths
+and run times for four possible game modes.
