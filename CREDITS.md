@@ -26,10 +26,14 @@ under
 
 Doom Resort renames the files by scene. The four Orkestra files retain their
 original audio and metadata.
-The finale omits the cover image and retains the original MP3 audio, title and
+The finale file has no cover image. It retains the original MP3 audio, title, and
 artist.
-During playback, the game adjusts levels, skips some opening silence, loops the
-recordings and crossfades between scenes.
+During playback, the game changes the recordings in these ways:
+
+- It adjusts the levels.
+- It skips some silence at the start.
+- It repeats each recording.
+- It crossfades between scenes.
 
 ## Font, graphics and controller data
 
@@ -41,11 +45,11 @@ recordings and crossfades between scenes.
   Stachowiak.
   The game uses this display transform for the resort camera. See the
   [MIT notice](licenses/Tony-Mc-Mapface-MIT.txt).
-- **[AgX](https://github.com/sobotka/AgX)** by Troy Sobotka, via
+- **[AgX](https://github.com/sobotka/AgX)** by Troy Sobotka, from
   [MrLixm's AgXc](https://github.com/MrLixm/AgXc/tree/898198e0490b0551ed81412a0c22e0b72fffb7cd),
   and **[Filmic Blender](https://github.com/sobotka/filmic-blender)** by Troy
   Sobotka.
-  Bevy includes these color lookup tables alongside Tony McMapface.
+  Bevy includes these color lookup tables and Tony McMapface.
   [Bevy's conversion notes](https://github.com/bevyengine/bevy/blob/v0.15.3/crates/bevy_core_pipeline/src/tonemapping/luts/info.txt)
   describe the source of each table.
 - **[SMAA](https://www.iryoku.com/smaa/)** by Jorge Jimenez, Jose I. Echevarria,

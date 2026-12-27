@@ -1,35 +1,24 @@
 # Doom Resort: Piscu Rosu '84
 
-A native Rust 3D winter demolition arcade game set in a 1980s Communist Eastern
-Bloc ski resort, inspired by fixing the missing audio, missing Xbox controller
-support, browser performance issues, frantic pacing, short run length, and
-distracting traps of `adirberkowitz.com/avalanche`.
+Roll a snowball through a 1980s Eastern Bloc ski resort. Crush fences, cars
+and hotels as the snowball grows. Keep the combo alive to increase your score.
+Skiers and tourists tumble away unharmed. There are no enemies or death traps.
+
+Doom Resort is a native 3D game built with Rust and Bevy.
+`adirberkowitz.com/avalanche` is the inspiration for this game.
 
 ## Features
 
-- **1980s Eastern Bloc Winter Resort**: 34 custom beveled, PBR-textured Blender
-  5.3.1 `.glb` assets including Dacia 1310s (cream, blue, red), Lada Niva 4x4,
-  Trabant 601, Ikarus-260 ski buses, snow-plow tractors, *Mici & Vin Fiert*
-  kiosks, timber Carpathian cabanas, brutalist concrete *Hotel Carpați* wings,
-  vintage gondolas, brass-band gazebos, hot-tub decks, lush snow-laden Norway
-  spruces, colorful skiers & tourists with fur *căciulă* hats, and the **Palatul
-  Sporturilor de Iarnă '84** Grand Finale Palace.
-- **Pure Destruction Buffet**: Zero enemies, zero tunnel/cave traps, zero
-  yeti/monsters, zero powerup icons, and zero gore (bystander reactions are
-  isolated behind `BystanderReactionEvent` using whimsical zero-gore cartoon
-  tumbling).
-- **Balkan folk soundtrack** by The Underscore Orkestra and John Bartmann. The
-  menu and report share one theme. Each zone has its own track. Endless Carnival
-  repeats the four tracks each lap. See the [credits and licenses](CREDITS.md).
-- **Custom Music Support**: Drop `.mp3`, `.ogg`, `.wav`, or `.flac` files into
-  `assets/music/` and press `M` (or Select on an Xbox controller, or use the
-  Pause menu) to switch playlists while keeping all procedural SFX active.
-- **Full Xbox Controller + Rumble Support**: Native `gilrs` gamepad handling
-  with dual-motor haptic feedback and full menu/pause/report navigation, plus
-  keyboard/mouse support.
-- **Relaxed Pacing & Long Tour**: ~5-minute **Resort Tour** (`5,400 m` across 4
-  distinct atmospheric lighting zones) plus **Endless Carnival** mode, with an
-  elevated 3/4 downhill chase camera and zero instant-death traps.
+- **Resort Tour** takes about five minutes. Flatten the palace to start the
+  finale. If you miss it, the tour ends at 5,400 m.
+- **Endless Carnival** repeats the four zones each lap. To end a run and
+  record your score, select **Finish & Print Report** in Pause.
+- An elevated chase camera follows the snowball downhill. The 34
+  [Blender models](assets/models/) include *Mici & Vin Fiert* kiosks,
+  Dacia 1310s and the *Palatul Sporturilor de Iarnă '84*.
+- The Underscore Orkestra and John Bartmann provide the Balkan folk
+  soundtrack. The menu and report share one theme. Each zone has its own
+  track. See the [credits and licenses](CREDITS.md).
 
 ## Controls
 
@@ -42,19 +31,37 @@ distracting traps of `adirberkowitz.com/avalanche`.
 | Wide Scoop-Drift | `B` | `Shift` |
 | Pause Menu | `Start` | `Esc` |
 | Switch Music Source | `Select` | `M` |
+| Move menu focus | Left Stick / D-Pad | `W` / `A` / `S` / `D` or arrow keys |
+| Confirm selection | `A` | `Enter` or `Space` |
+| Close high scores or Pause | `B` | `Esc` |
+
+You can also click menu buttons with the mouse. Xbox controllers support
+dual-motor rumble.
+
+Press Hop once to jump. Press it again in the air to slam.
+If Ram stamina is empty, release the trigger or key. Press it again after some stamina
+returns.
+
+### Music and sound
+
+Put personal `.mp3`, `.ogg`, `.wav`, or `.flac` files in
+[`assets/music/`](assets/music/README.txt) under the working directory.
+To change the playlist, use **Switch Music Source** in Pause or the shortcut above.
+Sound effects stay active when you switch.
 
 In Pause, select **Music** or **Sound** to turn that channel on or off.
-Music controls the soundtrack, fanfares and custom playlist. Sound controls
-effects, rolling snow, and menu clicks.
-Use **−** and **+** to adjust the volume. Each channel keeps its level when you
-turn it off.
+**Music** controls the soundtrack, the fanfares, and the custom playlist.
+**Sound** controls the effects, the snow roll sound, and the menu clicks.
+Use **-** and **+** to adjust the volume. If you turn a channel off, it keeps its
+volume.
 Your settings apply until you close the game.
 
-When Ram stamina runs out, release the trigger or key. Press it again after some
-stamina returns.
+### High scores
 
-Resort Tour ends after the palace finale or at 5,400 m if you miss the palace.
-Endless Carnival continues past the finish line.
+The game saves the top ten scores in `doom_resort_scores.json` in the working
+directory. If the game cannot read that file, it keeps a backup before the
+next save. The first backup is `doom_resort_scores.json.unreadable-1`.
+Each subsequent backup uses the next free number.
 
 ## Build and Run
 
@@ -66,12 +73,18 @@ cargo build --release
 .\target\release\doom-resort.exe
 ```
 
-For a standalone build, copy `assets/`, `licenses/`,
-`CREDITS.md` and `LICENSE.md` next to the executable.
+For a standalone build, copy these items to the folder of the executable:
+
+- `assets/`
+- `licenses/`
+- `CREDITS.md`
+- `LICENSE.md`
+
 Keep the five soundtrack files in [assets/soundtrack/](assets/soundtrack/).
 The game uses the synthesized band only if all five files are missing.
-Set `BEVY_ASSET_ROOT` to the directory that contains `assets` to override the
-default location.
+To change the location of the game assets, set `BEVY_ASSET_ROOT` to the
+directory that contains `assets`. Personal music and scores still use the
+working directory.
 
 ### Quality gate
 
@@ -96,13 +109,13 @@ Cargo uses the committed lockfile. Clippy also rejects excessive argument
 counts and complex types when you run it separately.
 
 The gate checks whitespace and measures changes against `HEAD`.
-Use `--base REV` to include commits since another revision.
+To include the commits after a different revision, use `--base REV`.
 The [measurement tool](tools/measure-change.py) includes new Rust files.
 It flags changed production functions with cyclomatic complexity of 10 or more.
-It reports duplicate blocks that touch changed lines when they contain at
-least five lines and 50 tokens.
-For optional coverage analysis, pass an existing LCOV file to
-`python tools/measure-change.py --lcov FILE`.
+It also reports each duplicate block that includes a changed line. The minimum size of a
+block is five lines and 50 tokens.
+For an optional coverage analysis, run `python tools/measure-change.py --lcov FILE`.
+Use an existing LCOV file.
 
 For changes to the game, use the
 [verification guide](.github/skills/run-quality-gate/SKILL.md)
@@ -123,22 +136,19 @@ playback for the entire session.
 # Export 12 seconds of finale music and effects to a WAV file
 .\target\release\doom-resort.exe --export-audio-preview preview.wav
 
-# Capture 5 live 3D PNG screenshots across the menu and all 4 zones
+# Capture 5 PNG screenshots of the menu and all 4 zones
 .\target\release\doom-resort.exe --capture-preview .\previews
 ```
 
-The capture command returns an error if a required model or texture fails to
-load.
+If a required model or texture does not load, the capture command returns an error.
 The load timeout is eight seconds.
 
 ### Regenerate Blender Assets
 
+The [generator](tools/generate_assets.py) writes to `assets/models/` and
+`assets/textures/` relative to the project root. It replaces existing files
+with the same names. To compare outputs, run the script in a separate copy.
+
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python tools/generate_assets.py
 ```
-
-Local high scores are stored in `doom_resort_scores.json` in the working
-directory.
-If the game cannot read that file, it renames it to
-`doom_resort_scores.json.unreadable-1` (or the next free number) before it saves
-new scores.

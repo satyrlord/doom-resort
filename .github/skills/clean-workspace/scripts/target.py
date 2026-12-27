@@ -1,4 +1,4 @@
-"""Audit this checkout's Cargo target. Only clear debug incremental sessions."""
+"""Audit the Cargo target directory of this checkout, or clear its debug incremental cache."""
 
 import argparse
 from collections import Counter
@@ -88,7 +88,8 @@ def require_idle():
     command = (f"if (Get-Process -Name {BUILD_TOOLS} -ErrorAction SilentlyContinue) "
                "{ exit 1 } else { exit 0 }")
     if subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", command]).returncode:
-        raise ValueError("Check for active Rust builds. Retry when all builds stop.")
+        raise ValueError("A Rust build is active, or the process check failed. Wait until all builds stop. "
+                         "Then run the command again.")
 
 
 def clear_incremental():
@@ -99,16 +100,16 @@ def clear_incremental():
     require_idle()
     for path in (TARGET, DEBUG, CACHE):
         if not os.path.lexists(path):
-            print("No debug incremental cache.")
+            print("There is no debug incremental cache.")
             return
         if not stat.S_ISDIR(inspect(path).st_mode) or path.resolve(strict=True) != path.absolute():
-            raise ValueError(f"Check the directory at {path}.")
+            raise ValueError(f"Expected a directory without links at {path}. Keep the cache.")
     if subprocess.check_output(["git", "ls-files", "-z", "--", str(CACHE)]):
-        raise ValueError("The cache contains tracked files.")
+        raise ValueError("Git tracks files in the cache. Keep the cache.")
     subprocess.run(["git", "check-ignore", "-q", "--", str(CACHE)], check=True)
     lock = DEBUG / ".cargo-lock"
     if not stat.S_ISREG(inspect(lock).st_mode):
-        raise ValueError("Check the Cargo lock file.")
+        raise ValueError(f"Expected a file at {lock}. Keep the cache.")
     # Cargo locks the build directory. Never create or truncate its lock file.
     with lock.open("r+b") as handle:
         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -128,22 +129,23 @@ def clear_incremental():
             else:
                 raise ValueError(f"The cache file changed at {path}. Stop cleanup.")
         if any(CACHE.iterdir()):
-            raise ValueError("The incremental cache is no longer empty.")
+            raise ValueError("A build added files to the incremental cache. Stop cleanup.")
     print(json.dumps(dict(cleared=CACHE.as_posix(), **sizes(entries.values()))))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--clear-incremental", action="store_true")
+    parser.add_argument("--clear-incremental", action="store_true",
+                        help="remove the contents of target/debug/incremental (Windows only)")
     args = parser.parse_args()
     root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"]).decode().strip()
     cwd = Path.cwd().resolve(strict=True)
     if Path(root).resolve() != cwd or Path(__file__).resolve().parents[4] != cwd:
-        raise ValueError("Run this helper from its project root.")
+        raise ValueError("Run this helper from the root of its project.")
     # Expand Windows short names in the checkout prefix for the absolute cache path checks.
     os.chdir(cwd)
     if not os.path.lexists(TARGET):
-        print("No target directory.")
+        print("There is no target directory.")
     elif args.clear_incremental:
         clear_incremental()
     else:

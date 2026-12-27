@@ -1,29 +1,45 @@
 ---
 name: audio-review
-description: Listen to Doom Resort music and sound effects to assess balance, timing, and audible defects.
+description: Listen to Doom Resort music and sound effects to assess balance, timing, and audible defects. Use for a request about how the game sounds, a custom playlist, or a WAV preview.
 ---
 
 # Review game audio
 
-1. Identify the requested source. Use the supplied file, a fresh
-   [offline export](../operate-app/SKILL.md), or a capture of actual gameplay.
-   For a live issue, record the game state, device path, and action.
-2. Listen to the complete recording before you interpret measurements.
-   Use audio input directly when available. For long files, use consecutive
-   clips in order. Record first impressions with timestamps.
-3. Check how well each cue survives the music and rolling sound. For the
-   12-second export, compare the rising intensity and individual impacts with
-   the event times in [export_audio_preview](../../../src/audio/mod.rs).
-   Check for clicks, masking, stereo imbalance, and distortion.
-4. Measure relevant properties separately. The current export uses stereo
-   16-bit PCM at 44,100 Hz. Check duration, channel activity, and peaks.
-   Trace a suspect cue through the synth or foley mixer and its caller.
-5. For playlist, pause, or device issues, check live playback. Test the
-   empty playlist and the return to built-in music when relevant. Verify that
-   sound effects remain audible.
-6. Report what you heard, what you measured, and what you inferred. Identify
-   missing time ranges or unavailable audio input. Limit conclusions to the
-   source you checked. For requested fixes, repeat the same listening test.
+1. Identify the requested source. Use one of these sources:
 
-The offline export bypasses the device and live event delivery. A clean file
-cannot establish output latency, controller response, or playlist behavior.
+   - the supplied file
+   - a new [offline export](../operate-app/SKILL.md)
+   - a capture of live play
+
+   For a live defect, record the game state, the device path, and the action.
+2. Listen to the complete recording before you interpret measurements.
+   If direct audio input is available, use it. For a long file, listen to
+   consecutive clips in order. Record your first impressions with timestamps.
+3. Compare each cue with the music and the snow roll sound. Listen for clicks,
+   masked cues, stereo imbalance, and distortion.
+
+   - For the 12-second export, compare the impacts and the fanfare with the event
+     times in [render_preview](../../../src/audio/mod.rs).
+   - Only the synthesized band responds to combos. The export uses a recorded
+     finale track. To test combo changes, play in an isolated copy with all
+     five soundtrack files absent.
+
+4. Measure the relevant properties separately. The export is stereo 16-bit PCM
+   at 44,100 Hz.
+
+   - Check the duration, the channel activity, and the peaks.
+   - If a cue is suspect, trace it through the synth or foley mixer to its caller.
+
+5. For a playlist, pause, or device defect, check live playback.
+
+   - Test an empty `assets/music/` folder and the return to the resort soundtrack.
+   - Make sure that you still hear the sound effects.
+
+6. If the user requested a repair, correct the cause. Then repeat the same
+   listening test.
+7. Report what you heard, what you measured, and what you inferred as separate
+   items. Identify each missing time range and unavailable audio input.
+   Limit each conclusion to the source that you checked.
+
+The offline export does not use the audio device or live events. A clean file
+does not prove output latency, controller response, or playlist behavior.

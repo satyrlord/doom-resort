@@ -1,92 +1,78 @@
 # Test slop
 
-Identify which defect each test can detect. Investigate suspicious patterns
-before you change a test.
+Identify the defect that each test can detect. Examine a suspicious pattern before you
+change the test.
 
-## Contents
+## Evidence
 
-- [Qualification evidence](#qualification-evidence)
-- [High-confidence candidates](#high-confidence-candidates)
-- [Contract-tracing candidates](#contract-tracing-candidates)
-- [Valid counterexamples](#valid-counterexamples)
-- [Cleanup process](#cleanup-process)
-- [Dispositions](#dispositions)
+Before you edit a candidate, identify the behavior that it protects and the relevant
+defect. Check the current code, the contract, and the related tests.
 
-## Qualification evidence
-
-Before you edit a candidate, identify its protected behavior and relevant
-defect. Check current code, the contract, and related tests if available.
-
-For example, a score test can verify sorting and JSON serialization without
-writing a file. Keep that coverage. If a change affects the save path, test
-file creation and reload in a separate directory.
+For example, a score test can verify the sort order and the JSON data without a file.
+Keep that test. If a change affects the save path, also test the file in a separate
+directory. Create the file and load it again.
 
 Coverage, test count, file size, mock count, and assertion count are not proof.
-Coverage shows execution. It does not prove that a test checked a meaningful
+Coverage shows only that the code ran. It does not show that a test checked a useful
 result.
 
-## High-confidence candidates
+## Strong candidates
 
-- empty bodies, tautologies, self-equality, and assertions that accept almost
+- empty tests, comparisons of a value with itself, and assertions that accept almost
   any result
 - stale `#[ignore]` markers or disabled test modules
-- files that current runner configuration cannot discover
-- missing imports, feature-only compile failures, and fixtures that conflict
-  with contracts
-- a mocked subject under test
-- assertions that repeat a configured mock result
-- leaked environment variables, files, device state, or fixture state
-- real sleeps, arbitrary timeouts, and immediate reads of eventual UI state
-- native UI assertions that check coordinates only and hide user intent
-- blind capture updates, unstable snapshots, and debug output
+- test files that `cargo test` or `unittest` cannot discover
+- fixtures that conflict with the contract
+- a mock that replaces the code under test
+- assertions that only repeat the configured result of a mock
+- environment variables, files, or state that remain after a test
+- sleeps and arbitrary timeouts
+- UI assertions that check only coordinates and not the result for the player
+- debug output
 
-## Contract-tracing candidates
+## Candidates that need a contract check
 
-- happy paths that omit owned failures or boundaries
-- assertions on private methods or unowned call order
-- expected values that restate production code
-- mocks for fast deterministic collaborators
-- several tests with the same setup and behavioral assertion
-- one test that mixes unrelated behavior
-- shared setup that hides or performs unused work
-- broad snapshots that exceed the stable public contract
-- built-artifact paths that add no integration or runtime evidence
+- tests of the normal path that omit the failures and limits of the same code
+- assertions on private functions or on a call order that no contract requires
+- expected values that repeat the production calculation
+- mocks for fast code with a repeatable result
+- several tests with the same setup and the same assertion
+- one test that checks unrelated behavior
+- shared setup that a test does not use
 
-## Valid counterexamples
+## Valid patterns
 
-- the Rust test runner detects a panic, compile, callback, or non-panic contract
-  without an explicit assertion
-- several assertions describe one coherent outcome
-- a table or literal makes boundaries clear
-- a mock controls a slow, destructive, random, or external boundary
-- exact interaction is the public contract
-- a fixed wait is part of an explicit timing contract
-- a focused snapshot owns a stable render, schema, or serialized value
-- a simple test protects an important invariant
-- small duplication improves isolation and local clarity
+Do not remove a test only because it has one of these patterns:
 
-## Cleanup process
+- The test has no assertion, but the runner detects a panic or a compile failure.
+- Several assertions describe one result.
+- A table or a literal makes the limits clear.
+- A mock controls a slow, destructive, random, or external dependency.
+- The exact interaction is the public contract.
+- A fixed wait is part of a time contract.
+- A simple test protects an important rule.
+- A small duplication keeps the tests independent and clear.
 
-1. Read the Cargo manifest, feature settings, production code, contract, and
-   relevant tests.
-   Record the runner, environment, fixtures, and expected behavior.
-2. Run the candidate unchanged with the narrowest configured command.
-   Record the result and any existing failures.
-3. State the unique behavior and defect for each candidate.
-4. If the result is uncertain, introduce a controlled fault in an isolated
-   copy when possible. Check that the test fails for the expected reason.
-   Discard the copy.
+## Cleanup procedure
+
+1. Read the manifest, the production code, the contract, and the relevant tests.
+   Record the runner, the environment, the fixtures, and the expected behavior.
+2. Run the unchanged candidate with the narrowest command. Record the result and each
+   existing failure.
+3. State the unique behavior and the defect for each candidate.
+4. If the value of the test is uncertain, put a controlled fault in an isolated copy.
+   Make sure that the test fails for the expected reason. Then discard the copy.
 5. Select the smallest safe action from the list below.
-6. Run every changed test and the test suite that owns it.
-7. Report each decision, failure, and unverified case.
+6. Run each changed test and its test suite.
+7. Report each decision, each failure, and each case that you did not verify.
 
-For a native UI test, use the [release build](../operate-app/SKILL.md).
-Inspect captures for appearance. Exercise navigation and focus in the game.
+For UI behavior, use the [release build](../operate-app/SKILL.md). Examine captures for
+the appearance. Test navigation and focus in the game.
 
-## Dispositions
+## Actions
 
-- **Keep** a test with unique coverage or unresolved value.
-- **Refactor** an unstable assertion to check an observable result.
-- **Merge** similar tests only if distinct cases remain visible.
+- **Keep** a test with unique coverage or an unresolved value.
+- **Refactor** an unstable assertion so that it checks an observable result.
+- **Merge** similar tests only if each distinct case stays visible.
 - **Delete** an empty or proven duplicate test if no protection is lost.
-- **Replace** a broken test that provides the only check for a contract.
+- **Replace** a broken test that is the only check for a contract.

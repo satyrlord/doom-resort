@@ -2,22 +2,21 @@
 
 ## Check meaning and voice
 
-1. Identify the reader and the action or decision the text supports.
-   Use the author's examples or nearby text for the same audience.
-   Keep the resort humor and period language in player-facing copy.
-2. Locate the exact words that obscure a fact or delay the action.
-   For an audit, quote the shortest useful passage and explain the effect.
-   Leave the draft intact.
-3. For an edit, try the second paragraph as the opening. If the first adds
-   nothing, cut it. Check the conclusion for the same repetition.
-   Replace vague praise with a verified detail or remove it.
-4. Compare the revision with the original. Check names, numbers, commands,
-   conditions, exceptions, and uncertainty. Keep the structure unless it
-   obstructs the task. Stop when another edit would only change the voice.
+1. Identify the reader and the action or decision that the text supports. Use the
+   author's examples or nearby text for the same audience. Keep the resort humor and
+   the 1980s language in player-facing text.
+2. Find the exact words that hide a fact or delay the action. For an audit, quote the
+   shortest useful passage and explain the effect. Do not change the draft.
+3. For an edit, try the second paragraph as the start. If the first paragraph adds
+   nothing, remove it. Check the conclusion for the same repetition. Replace vague
+   praise with a verified detail, or remove it.
+4. Compare the revision with the original. Check the names, numbers, commands,
+   conditions, exceptions, and uncertainty. Keep the structure unless it prevents the
+   task. If another edit changes only the voice, stop.
 
-For example, shorten "It is important to note that your settings will only
-apply until you close the game" to "Your settings apply until you close the
-game." The time limit matters. Likewise, keep "about" in a duration estimate.
+For example, change "It is important to note that your settings will only apply until you
+close the game" to "Your settings apply until you close the game." The time limit is
+necessary. Also keep "about" in an estimate of a duration.
 
 ## ASD-STE100 writing policy
 
@@ -37,8 +36,8 @@ repository. If a source is necessary, link to the
 
 ## STE checks
 
-Use these checks after the evidence pass. Form alone does not prove that a
-claim is true.
+Use these checks after you verify the facts. Correct form does not prove that a claim
+is true.
 
 - Use one word for one meaning. Use the term that the code uses.
 - Use simple, common words. Use technical names and technical verbs when the
@@ -56,30 +55,30 @@ claim is true.
 
 Preserve the meaning and each necessary fact when you shorten text.
 
-## Empty framing
+## Empty text
 
-- an introduction that delays the actual point
-- a rhetorical question or fragment used only for emphasis
-- a vague declaration with no concrete information
+- an introduction that delays the main point
+- a rhetorical question or a fragment that adds only emphasis
+- a vague statement with no concrete information
 - text about what the document will say
-- a transition that the heading already supplies
-- a decorative heading or bold label that repeats the next line
+- a transition that repeats the heading
+- a decorative heading or a bold label that repeats the next line
 
 ## Inflated style
 
-- business or trend words that replace a specific claim
-- repeated contrasts that restate one conclusion
+- business or trend words in place of a specific claim
+- repeated contrasts with one conclusion
 - absolute claims without evidence
-- repeated sentence patterns that imply false equivalence
-- strings of fragments that hide a cause, condition, or result
-- modifiers or passive clauses that hide the actor or claim
+- repeated sentence patterns that make different items look equal
+- fragments that hide a cause, a condition, or a result
+- modifiers or passive clauses that hide the actor or the claim
 
 ## Stale information
 
 - historical notes with no current constraint
 - TODO items with no owner, condition, or work item
 - descriptions of removed files, commands, or behavior
-- summaries that omit evidence needed for action
+- summaries that omit the evidence for an action
 
-If history explains a current constraint or prevents a rejected decision, keep
-it. If necessary, move that fact to its durable owner.
+If a historical fact explains a current constraint or prevents a rejected decision, keep
+it. If necessary, move that fact to the document that owns it.

@@ -1,34 +1,42 @@
 ---
 name: explore-test
-description: Play-test a feature in the native game and report reproducible bugs and usability issues.
+description: Play-test a feature in the native game and report reproducible bugs and usability issues. Use for a request to try a feature, reproduce a bug in play, or test controls and menus.
 ---
 
 # Explore a feature
 
-1. Define one player goal and an observable outcome. Compare the
-   [controls](../../../README.md), implementation, and relevant tests.
+1. Define one player goal and an observable result. Compare the
+   [controls](../../../README.md), the implementation, and the relevant tests.
    List the actions, input methods, states, and limits in scope.
-2. Start an [isolated interactive session](../operate-app/SKILL.md). Record
-   the build, mode, input device, window size, and starting state. Record
-   the seed if available. A new run can generate a different slope.
-3. Exercise the normal path first. Check each relevant edge in the same build.
+2. Start an [isolated interactive session](../operate-app/SKILL.md). Record the
+   build, the mode, the input device, the window size, and the initial state.
+   The slope is random. A new run can have a different layout.
+3. Do the normal path first. Then check each relevant edge in the same build.
 
    - For motion, try a short press, a hold, a release, and a direction change.
-     Distinguish the first hop from a mid-air slam.
-   - For menus, check focus, cancel, pause, resume, and repeated confirmation.
-     Watch for one press that affects two screens.
-   - For run transitions, check the finale or next lap, report, and restart.
-     Check score persistence by reopening the same isolated session directory.
-   - For controllers, distinguish input events from physical rumble.
-     A keyboard result cannot verify a gamepad.
+     Test the first hop and the mid-air slam separately.
+   - For menus, check focus, back, pause, resume, and repeated confirmation.
+     Look for one press that affects two screens.
+   - For run transitions, check the finale or the next lap, the report, and the
+     restart.
+   - For saved scores, close the game. Then open it again in the same isolated
+     session directory.
+   - For controllers, check input events and physical rumble separately.
+     A keyboard result does not verify a gamepad.
 
-4. Record actions and results as they occur. For each issue, capture the
-   expected result, observed result, reproduction steps, frequency, and evidence.
-   Retry from a known state. Distinguish location-dependent failures from
-   repeatable input errors.
-5. Close the test instance. Keep the evidence needed for the report. List
-   confirmed defects by impact, then usability concerns, verified actions,
-   and gaps. If you cannot interact with the window, report that limit.
-   Preview frames alone do not verify a play session.
-6. Only if the request includes repairs, fix confirmed causes and repeat
-   their reproduction steps.
+4. Record each action and its result immediately. For each issue, record these
+   items:
+
+   - the expected result and the observed result
+   - the reproduction steps
+   - the frequency
+   - the evidence
+
+   Try the steps again from a known state. Find out whether the failure depends on
+   the location or on the input.
+5. Close the test instance. Keep the evidence that the report needs.
+6. If the user requested repairs, correct each confirmed cause. Then repeat its
+   reproduction steps. If not, do not change the code.
+7. Report the confirmed defects in order of impact. Then report the usability
+   concerns, the verified actions, and the gaps. If you cannot interact with the
+   window, report that limit. Preview frames alone do not verify a play session.
