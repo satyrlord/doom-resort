@@ -25,6 +25,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          # The v0 cache contains optimized dependencies and release files.
+          prefix-key: v1-rust
           cache-directories: target/quality-tools
       - uses: actions/setup-python@v7
         with:
@@ -35,10 +37,22 @@ jobs:
           cache: npm
       - run: npm ci
       - run: cargo install --locked --root target/quality-tools rust-code-analysis-cli --version 0.0.25
-      - name: Run checks and build the game
+      - name: Run checks
         env:
           BASE: ${{ github.event.pull_request && 'HEAD^1' || github.event.before }}
         run: |
           git rev-parse --verify --quiet --end-of-options "$env:BASE^{commit}" *> $null
           if ($LASTEXITCODE -ne 0) { $env:BASE = 'HEAD^' }
-          python tools/quality-gate.py --base $env:BASE
+          python tools/quality-gate.py --ci --base $env:BASE
+
+  release:
+    runs-on: windows-latest
+    env:
+      # Compile faster than the local release profile, which uses one unit.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the game
+        run: cargo build --release --locked

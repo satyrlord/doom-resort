@@ -31,6 +31,20 @@ class QualityGateTests(unittest.TestCase):
         self.assertIn(["cargo", "test", "--lib", "--no-default-features", "--locked"], commands)
         self.assertIn(["cargo", "test", "--workspace", "--all-targets", "--locked"], commands)
 
+    def test_ci_changes_only_dependency_optimization_and_release_build(self):
+        local = list(gate.checks("HEAD"))
+        release = ["cargo", "build", "--release", "--locked"]
+        self.assertIn(release, local)
+        self.assertFalse(any("--config" in cmd for cmd in local))
+
+        ci = list(gate.checks("HEAD", ci=True))
+        compiled = [cmd for cmd in ci if cmd[:2] in (["cargo", "clippy"], ["cargo", "test"])]
+        self.assertEqual(len(compiled), 3)
+        for cmd in compiled:
+            self.assertEqual(cmd[2:4], gate.CI_CONFIG)
+        without_config = [cmd[:2] + cmd[4:] if cmd in compiled else cmd for cmd in ci]
+        self.assertEqual(without_config, [cmd for cmd in local if cmd != release])
+
     def test_base_revision_is_isolated_from_cli_options(self):
         commands = list(gate.checks("-bad-ref"))
         self.assertIn("--base=-bad-ref", next(cmd for cmd in commands if "tools/measure-change.py" in cmd))

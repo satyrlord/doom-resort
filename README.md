@@ -119,6 +119,11 @@ It runs Clippy with warnings as errors and builds the release executable.
 Cargo uses the committed lockfile. Clippy also rejects excessive argument
 counts and complex types when you run it separately.
 
+For shorter builds, the [CI workflow](.github/workflows/ci.yml) uses `--ci`.
+This option compiles dependencies without optimization and omits the release build.
+A separate CI job builds the release executable with 16 codegen units.
+Do not use `--ci` for a full local check.
+
 The gate checks whitespace and measures changes against `HEAD`.
 To include the commits after a different revision, use `--base REV`.
 The [measurement tool](tools/measure-change.py) includes new Rust files.

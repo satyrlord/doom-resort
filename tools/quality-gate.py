@@ -7,9 +7,13 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Cargo.toml fully optimizes dependencies for the frame rate of local builds.
+# CI does not play the game, so it compiles them without optimization.
+CI_CONFIG = ["--config", 'profile.dev.package."*".opt-level=0']
 
 
-def checks(base):
+def checks(base, ci=False):
+    config = CI_CONFIG if ci else []
     python = sys.executable
     yield ["cargo", "fmt", "--all", "--", "--check"]
     yield [python, "tools/check-rust-format.py"]
@@ -18,10 +22,11 @@ def checks(base):
     yield [python, "-m", "unittest", "discover", "-s", "tools/tests"]
     yield [python, "tools/measure-change.py", f"--base={base}"]
     yield ["git", "diff", "--check", "--end-of-options", base, "--"]
-    yield ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
-    yield ["cargo", "test", "--lib", "--no-default-features", "--locked"]
-    yield ["cargo", "test", "--workspace", "--all-targets", "--locked"]
-    yield ["cargo", "build", "--release", "--locked"]
+    yield ["cargo", "clippy", *config, "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
+    yield ["cargo", "test", *config, "--lib", "--no-default-features", "--locked"]
+    yield ["cargo", "test", *config, "--workspace", "--all-targets", "--locked"]
+    if not ci:
+        yield ["cargo", "build", "--release", "--locked"]
 
 
 def run(commands):
@@ -45,4 +50,8 @@ def run(commands):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="HEAD", help="Git revision to compare with the worktree")
-    sys.exit(run(checks(parser.parse_args().base)))
+    parser.add_argument("--ci", action="store_true",
+                        help="Compile dependencies without optimization and omit the release build, "
+                             "which has its own CI job")
+    args = parser.parse_args()
+    sys.exit(run(checks(args.base, args.ci)))
