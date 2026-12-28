@@ -39,31 +39,52 @@ const MODELS: [(Model, &str); 30] = [
 ];
 
 #[derive(Resource)]
-pub struct ResortAssets(HashMap<Model, Handle<Scene>>);
+pub struct ResortAssets {
+    scenes: HashMap<Model, Handle<Scene>>,
+    point_lights: bool,
+}
 
 pub fn load_resort_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut required: ResMut<RequiredAssets>,
+    software: Option<Res<crate::display::SoftwareRenderer>>,
+    preview: Option<Res<crate::preview::PreviewCapture>>,
 ) {
-    let scenes = MODELS.map(|(model, name)| {
-        let scene =
-            asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{name}")));
-        required.track(&scene);
-        (model, scene)
+    let use_mesh_trees = software.is_some() && preview.is_none();
+    let scenes = MODELS
+        .into_iter()
+        .filter(|(model, _)| {
+            !use_mesh_trees || !matches!(model, Model::SpruceSmall | Model::SpruceTall)
+        })
+        .map(|(model, name)| {
+            let scene =
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{name}")));
+            required.track(&scene);
+            (model, scene)
+        })
+        .collect();
+    commands.insert_resource(ResortAssets {
+        scenes,
+        point_lights: software.is_none(),
     });
-    commands.insert_resource(ResortAssets(HashMap::from(scenes)));
 }
 
 pub fn attach_resort_scenes(
     mut commands: Commands,
     assets: Res<ResortAssets>,
+    spruces: Option<Res<super::spruce::Spruces>>,
     models: Query<(Entity, &Model, Option<&LampLight>), Added<Model>>,
 ) {
     for (entity, model, light) in &models {
         let mut object = commands.entity(entity);
-        object.insert(SceneRoot(assets.0[model].clone()));
-        if let Some(light) = light {
+        if let Some(trees) = &spruces
+            && trees.attach(&mut object, *model)
+        {
+            continue;
+        }
+        object.insert(SceneRoot(assets.scenes[model].clone()));
+        if let Some(light) = light.filter(|_| assets.point_lights) {
             let (color, intensity, range, y) = match light {
                 LampLight::Palace => (Color::srgb(1.0, 0.78, 0.42), 450_000.0, 36.0, 6.0),
                 LampLight::Boulevard => (Color::srgb(1.0, 0.72, 0.32), 280_000.0, 26.0, 5.8),

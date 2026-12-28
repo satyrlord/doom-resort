@@ -2,8 +2,11 @@
 pub mod camera;
 pub mod debris;
 mod models;
+mod powder;
 pub mod snowball;
+mod spruce;
 pub mod terrain;
+pub(crate) mod track;
 
 use crate::{lighting::*, particles::*, preview::RequiredAssets};
 use bevy::prelude::*;
@@ -19,41 +22,52 @@ pub struct ResortViewPlugin;
 
 impl Plugin for ResortViewPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_sub_app(bevy::render::RenderApp).is_some() {
+            app.add_plugins(MaterialPlugin::<track::SnowSurface>::default());
+        } else {
+            app.init_asset::<track::SnowSurface>();
+        }
         app.init_resource::<RequiredAssets>()
             .init_resource::<CameraRig>()
             .add_systems(
                 Startup,
                 (
                     setup_lighting_and_camera,
+                    software_lighting.run_if(resource_exists::<crate::display::SoftwareRenderer>),
                     setup_terrain_visuals,
+                    track::setup_track_shader,
                     setup_particles,
+                    powder::setup,
                     setup_debris_pool,
                     load_resort_assets,
+                    spruce::setup.run_if(resource_exists::<crate::display::SoftwareRenderer>),
                 ),
             )
             .add_systems(PostStartup, setup_snowball)
+            .add_systems(
+                PostUpdate,
+                powder::update
+                    .after(bevy::render::camera::CameraUpdateSystem)
+                    .before(bevy::ui::UiSystem::Layout),
+            )
             .add_systems(
                 Update,
                 (
                     (reset_view, clear_run_effects).run_if(on_event::<WorldReset>),
                     (
                         attach_resort_scenes,
+                        update_snowfall,
                         roll_snowball,
                         update_zone_lighting,
                         (
                             update_camera_rig,
                             refresh_terraces,
                             stream_terrain_chunks,
-                            update_trench_ribbon,
+                            track::update_track,
                         )
                             .chain(),
                         (spawn_debris_bursts, update_debris).chain(),
-                        (
-                            snow_trail,
-                            spawn_snow_bursts,
-                            spawn_slam_waves,
-                            update_particles,
-                        )
+                        (spawn_snow_bursts, spawn_slam_waves, update_particles)
                             .chain()
                             .after(update_camera_rig),
                         attach_trophies,
@@ -68,13 +82,13 @@ impl Plugin for ResortViewPlugin {
 fn reset_view(
     mut commands: Commands,
     mut visuals: ResMut<TerrainVisuals>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    mut surfaces: ResMut<Assets<track::SnowSurface>>,
     mut rig: ResMut<CameraRig>,
     mut player: Single<(&Snowball, &mut Transform)>,
     mut slots: Query<&mut Visibility, With<TrophySlot>>,
     mut trophies: ResMut<TrophyAssets>,
 ) {
-    reset_terrain_chunks(&mut commands, &mut visuals, &mut meshes);
+    reset_terrain_chunks(&mut commands, &mut visuals, &mut surfaces);
     *rig = CameraRig::default();
     let (ball, transform) = &mut *player;
     **transform = Transform::from_translation(ball.pos()).with_scale(Vec3::splat(ball.radius));

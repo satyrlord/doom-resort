@@ -1,6 +1,7 @@
 mod common;
 mod controls;
 mod files;
+mod options;
 mod presentation;
 mod runs;
 
@@ -16,18 +17,12 @@ use doom_resort::{
     destructibles::{self, WorldEntity},
     snowball::Snowball,
     state::{self, *},
-    terrain::MountainTerrain,
     world_gen::WorldDirector,
 };
 use input::{MenuInput, dispatch_rumble, read_player_input};
 use particles::{Particle, SlamRing};
 use ui::popups::FloatingPopup;
-use view::{
-    camera::CameraRig,
-    debris::DebrisChunk,
-    snowball::TrophySlot,
-    terrain::{TerrainVisuals, update_trench_ribbon},
-};
+use view::{camera::CameraRig, debris::DebrisChunk, snowball::TrophySlot, terrain::TerrainVisuals};
 
 fn state_app(state: AppState) -> App {
     let mut app = App::new();
@@ -41,6 +36,10 @@ fn state_app(state: AppState) -> App {
 
 /// The complete game schedule without a window, GPU, audio device, or score file.
 fn headless_menu(fps: f64) -> App {
+    desktop_fixture(fps, false)
+}
+
+fn desktop_fixture(fps: f64, software: bool) -> App {
     use bevy::input::gamepad::GamepadRumbleRequest;
     use bevy::time::TimeUpdateStrategy;
 
@@ -49,6 +48,7 @@ fn headless_menu(fps: f64) -> App {
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
         .init_asset::<Image>()
+        .init_asset::<Shader>()
         .init_asset::<Scene>()
         .init_resource::<ClearColor>()
         .init_resource::<AmbientLight>()
@@ -62,9 +62,27 @@ fn headless_menu(fps: f64) -> App {
             GameAudioPlugin { silent: true },
             ScorePlugin { path: None },
             ControlsPlugin,
+            display::DisplayPlugin::default(),
             ResortViewPlugin,
             InterfacePlugin,
         ));
+    if software {
+        let device = display::AdapterChoice::Software;
+        let profiles = display::VideoProfiles {
+            adapter: device,
+            ..default()
+        };
+        app.insert_resource(display::SoftwareRenderer)
+            .insert_resource(profiles)
+            .insert_resource(display::VideoSettings::software())
+            .insert_resource(display::Adapters {
+                startup: device,
+                software: true,
+                ..default()
+            });
+        app.world_mut()
+            .spawn((display::game_window(&profiles), bevy::window::PrimaryWindow));
+    }
     app.update();
     assert_eq!(state(&app), AppState::Menu);
     app

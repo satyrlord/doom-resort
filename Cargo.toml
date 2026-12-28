@@ -15,7 +15,7 @@ desktop = [
     "bevy/bevy_gilrs", "bevy/bevy_gltf", "bevy/bevy_ui", "bevy/bevy_winit",
     "bevy/default_font", "bevy/png", "bevy/smaa_luts", "bevy/sysinfo_plugin",
     "bevy/tonemapping_luts", "bevy/x11",
-    "dep:crossbeam-channel", "dep:hound", "dep:noise", "dep:rodio",
+    "dep:crossbeam-channel", "dep:hound", "dep:noise", "dep:rodio", "dep:wgpu",
 ]
 
 [dependencies]
@@ -27,6 +27,12 @@ crossbeam-channel = { version = "0.5", optional = true }
 hound = { version = "3.5", optional = true }
 noise = { version = "0.9", optional = true }
 rodio = { version = "0.20.1", optional = true }
+wgpu = { version = "23.0.1", default-features = false, optional = true }
+
+# Bevy 0.15 uses wgpu 23, which filters out the Windows software renderer.
+# See vendor/wgpu-hal/README.md for the backport of gfx-rs/wgpu#6843.
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
 
 [lints.clippy]
 too_many_arguments = "deny"

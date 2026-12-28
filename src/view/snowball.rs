@@ -8,7 +8,7 @@ use super::terrain::load_repeating_tex;
 use crate::preview::RequiredAssets;
 use doom_resort::config::MAX_TROPHIES;
 use doom_resort::snowball::Snowball;
-use doom_resort::state::{AppState, GameClock, SnowBurstEvent, TrophyAttachEvent};
+use doom_resort::state::{AppState, GameClock, TrophyAttachEvent};
 
 #[derive(Component)]
 pub struct TrophySlot;
@@ -192,40 +192,4 @@ pub fn roll_snowball(
 
     tf.translation = ball.pos();
     tf.scale = Vec3::splat(ball.radius);
-}
-
-pub fn snow_trail(
-    clock: Res<GameClock>,
-    state: Res<State<AppState>>,
-    ball: Single<&Snowball>,
-    mut snow: EventWriter<SnowBurstEvent>,
-) {
-    if !state.get().in_run() || !ball.grounded {
-        return;
-    }
-    let dt = clock.ball_delta(*state.get());
-    let plumes_per_60hz_frame = if ball.scooping { 0.95 } else { 0.55 };
-    let plumes = plumes_per_60hz_frame * dt * 60.0 + rand::thread_rng().gen_range(0.0..1.0_f32);
-    if plumes >= 1.0 {
-        let spread = if ball.scooping {
-            ball.radius * 1.9
-        } else {
-            ball.radius * 0.9
-        };
-        snow.send(SnowBurstEvent {
-            origin: Vec3::new(
-                ball.x,
-                ball.y - ball.radius * 0.65,
-                -ball.d + ball.radius * 0.6,
-            ),
-            velocity: Vec3::new(
-                ball.vx * 0.25,
-                2.2 + if ball.ramming { 2.0 } else { 0.0 },
-                3.5,
-            ),
-            count: plumes as u32 * if ball.scooping { 3 } else { 1 },
-            spread,
-            confetti: false,
-        });
-    }
 }

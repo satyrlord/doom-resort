@@ -19,9 +19,9 @@ pub struct Particle {
 
 #[derive(Component)]
 pub struct AmbientFlake {
-    pub offset: Vec3,
-    pub speed: f32,
-    pub sway: f32,
+    origin: Vec2,
+    speed: f32,
+    phase: f32,
 }
 
 #[derive(Component)]
@@ -104,27 +104,7 @@ pub fn setup_particles(
         pool.push(e);
     }
 
-    // Gentle ambient alpine snowfall orbiting the camera
-    let mut rng = rand::thread_rng();
-    let flake_mesh = meshes.add(Cuboid::new(0.18, 0.18, 0.18));
-    for _ in 0..140 {
-        commands.spawn((
-            NotShadowCaster,
-            Mesh3d(flake_mesh.clone()),
-            MeshMaterial3d(snow_mat.clone()),
-            Transform::from_xyz(0.0, -400.0, 0.0),
-            AmbientFlake {
-                offset: Vec3::new(
-                    rng.gen_range(-42.0..42.0),
-                    rng.gen_range(-10.0..26.0),
-                    rng.gen_range(-65.0..18.0),
-                ),
-                speed: rng.gen_range(2.4..5.2),
-                sway: rng.gen_range(0.0..std::f32::consts::TAU),
-            },
-        ));
-    }
-
+    spawn_snowfall(&mut commands);
     commands.insert_resource(ParticleAssets {
         ring_mesh,
         snow_mat,
@@ -209,27 +189,12 @@ pub fn spawn_slam_waves(
     }
 }
 
-type Flakes<'w, 's> = Query<
-    'w,
-    's,
-    (&'static mut Transform, &'static mut AmbientFlake),
-    (Without<Particle>, Without<Camera3d>),
->;
-type SlamRings<'w, 's> = Query<
-    'w,
-    's,
-    (Entity, &'static mut Transform, &'static mut SlamRing),
-    (Without<Particle>, Without<AmbientFlake>, Without<Camera3d>),
->;
-
 pub fn update_particles(
     mut commands: Commands,
     clock: Res<GameClock>,
     state: Res<State<AppState>>,
-    cam_q: Query<&Transform, With<Camera3d>>,
-    mut pq: Query<(&mut Transform, &mut Visibility, &mut Particle), Without<Camera3d>>,
-    flakes: Flakes,
-    mut rings: SlamRings,
+    mut pq: Query<(&mut Transform, &mut Visibility, &mut Particle)>,
+    mut rings: Query<(Entity, &mut Transform, &mut SlamRing), Without<Particle>>,
 ) {
     let dt = clock.delta_secs;
     if *state.get() == AppState::Paused {
@@ -265,20 +230,60 @@ pub fn update_particles(
         let r = 0.6 + (ring.max_radius - 0.6) * ease;
         tf.scale = Vec3::new(r, 0.35 * (1.0 - t * 0.7), r);
     }
-
-    if let Ok(cam_tf) = cam_q.get_single() {
-        update_flakes(flakes, cam_tf.translation, clock.elapsed_secs, dt);
-    }
 }
 
-fn update_flakes(mut flakes: Flakes, camera: Vec3, elapsed: f32, dt: f32) {
-    for (mut tf, mut f) in &mut flakes {
-        f.offset.y -= f.speed * dt;
-        if f.offset.y < -12.0 {
-            f.offset.y = 26.0;
-        }
-        let sway_x = (elapsed * 1.4 + f.sway).sin() * 1.8;
-        tf.translation = camera + Vec3::new(f.offset.x + sway_x, f.offset.y, f.offset.z);
+// A sparse screen-space layer below the HUD. Only the small flake quads
+// need blending, even on a large window.
+fn spawn_snowfall(commands: &mut Commands) {
+    let mut rng = rand::thread_rng();
+    commands
+        .spawn((
+            GlobalZIndex(1),
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+        ))
+        .with_children(|sky| {
+            for _ in 0..60 {
+                let depth = rng.gen_range(0.0_f32..1.0).powi(2);
+                let size = Val::Px(2.0 + 4.5 * depth);
+                sky.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: size,
+                        height: size,
+                        ..default()
+                    },
+                    BorderRadius::MAX,
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.38 + 0.38 * depth)),
+                    AmbientFlake {
+                        origin: Vec2::new(rng.gen_range(0.0..102.0), rng.gen_range(0.0..102.0)),
+                        speed: rng.gen_range(3.0..6.0) + 10.0 * depth,
+                        phase: rng.gen_range(0.0..std::f32::consts::TAU),
+                    },
+                ));
+            }
+        });
+}
+
+pub fn update_snowfall(
+    clock: Res<GameClock>,
+    state: Res<State<AppState>>,
+    mut flakes: Query<(&AmbientFlake, &mut Node)>,
+) {
+    if *state.get() == AppState::Paused {
+        return;
+    }
+    let time = clock.elapsed_secs;
+    for (flake, mut node) in &mut flakes {
+        let drop = time * flake.speed;
+        let drift = (time * 1.3 + flake.phase).sin() * flake.speed * 0.12;
+        node.left = Val::Percent((flake.origin.x + drop * 0.11 + drift).rem_euclid(102.0) - 1.0);
+        node.top = Val::Percent((flake.origin.y + drop).rem_euclid(102.0) - 1.0);
     }
 }
 

@@ -2,8 +2,9 @@
 debug/
 target/
 
-# Local scores and personal music
+# Local scores, options and personal music
 doom_resort_scores.json*
+doom_resort_options.json*
 assets/music/*
 !assets/music/README.txt
 

@@ -1,11 +1,12 @@
-//! 4-zone atmospheric lighting, sky ClearColor, DistanceFog, three sun shadow cascades,
-//! and HDR + Bloom + TonyMcMapface camera configuration.
+//! Four lighting zones with separate camera and shadow costs for CPU rendering.
 
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{CascadeShadowConfig, CascadeShadowConfigBuilder, DistanceFog, FogFalloff};
+use bevy::pbr::{DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
 
+use crate::display::SoftwareRenderer;
 use doom_resort::snowball::Snowball;
 use doom_resort::{
     config::TOUR_DISTANCE,
@@ -119,7 +120,18 @@ fn sun_cascades() -> CascadeShadowConfig {
     .build()
 }
 
-pub fn setup_lighting_and_camera(mut commands: Commands) {
+fn software_cascade() -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: 1,
+        minimum_distance: 0.5,
+        maximum_distance: 125.0,
+        ..default()
+    }
+    .build()
+}
+
+pub fn setup_lighting_and_camera(mut commands: Commands, software: Option<Res<SoftwareRenderer>>) {
+    let software = software.is_some();
     let p = PRESETS[0];
     commands.insert_resource(ClearColor(rgb(p.sky)));
     commands.insert_resource(AmbientLight {
@@ -135,24 +147,22 @@ pub fn setup_lighting_and_camera(mut commands: Commands) {
             shadow_depth_bias: 0.04,
             shadow_normal_bias: 1.4,
         },
-        sun_cascades(),
+        if software {
+            software_cascade()
+        } else {
+            sun_cascades()
+        },
         Transform::default().looking_to(p.sun_dir, Vec3::Y),
         MainSun,
     ));
 
-    commands.spawn((
+    let mut camera = commands.spawn((
         Camera3d::default(),
         Camera {
-            hdr: true,
+            hdr: !software,
             ..default()
         },
         Msaa::Sample4,
-        Tonemapping::TonyMcMapface,
-        Bloom {
-            intensity: 0.22,
-            low_frequency_boost: 0.45,
-            ..default()
-        },
         Projection::Perspective(PerspectiveProjection {
             fov: 52.0_f32.to_radians(),
             near: 0.4,
@@ -168,6 +178,28 @@ pub fn setup_lighting_and_camera(mut commands: Commands) {
         },
         Transform::from_xyz(0.0, 14.0, 22.0).looking_at(Vec3::new(0.0, 0.0, -30.0), Vec3::Y),
     ));
+    if software {
+        camera.insert((Tonemapping::None, ShadowFilteringMethod::Hardware2x2));
+        commands.insert_resource(DirectionalLightShadowMap { size: 512 });
+    } else {
+        camera.insert((
+            Tonemapping::TonyMcMapface,
+            Bloom {
+                intensity: 0.22,
+                low_frequency_boost: 0.45,
+                ..default()
+            },
+        ));
+    }
+}
+
+// Keep StandardMaterial and its asset bindings. Only replace the forward
+// fragment stage on the active CPU device, before any meshes are prepared.
+pub fn software_lighting(mut shaders: ResMut<Assets<Shader>>) {
+    shaders.insert(
+        bevy::pbr::PBR_SHADER_HANDLE.id(),
+        Shader::from_wgsl(include_str!("software.wgsl"), "doom_resort/software.wgsl"),
+    );
 }
 
 pub fn update_zone_lighting(

@@ -16,6 +16,7 @@ input devices, interface, renderer and sound.
 | [Property](../src/destructibles.rs) and [bystander](../src/bystanders.rs) systems | Impacts, reactions and rewards |
 | [ControlsPlugin](../src/input.rs) | Keyboard, gamepad, menu navigation input and rumble |
 | [InterfacePlugin](../src/ui/mod.rs) | Screen layout, focus, text, player choices and feedback |
+| [DisplayPlugin](../src/display.rs) | Video settings, adapter selection, window mode and frame rate |
 | [ResortViewPlugin](../src/view/mod.rs) | Models, lights, camera, terrain meshes, particles and trophies |
 | [GameAudioPlugin](../src/audio/mod.rs) | Device, playlist, mixer, sound settings and preview export |
 | [Preview capture](../src/preview.rs) | Asset checks, staged screenshots and output errors |
@@ -45,6 +46,43 @@ Bevy applies the next state at the next state transition.
 On entry to Report, `ScoreSet` records the run and attempts the save.
 The report reads the result after this set. With `ScorePlugin { path: None }`,
 the records stay in memory.
+
+## Video settings
+
+The desktop reads [video settings](../src/display/settings.rs) before Bevy creates the renderer.
+Preview capture uses the defaults and does not read or write the options file.
+The [adapter selector](../src/display/adapter.rs) identifies cards by vendor, device and unit.
+On Windows, the [local wgpu fix](../vendor/wgpu-hal/README.md) lets the game select the system
+software renderer.
+
+The [Options panel](../src/ui/options/mod.rs) edits a copy of both video profiles.
+Graphics cards share one profile. Software renderers use the other.
+The parent menu receives no input until Options closes.
+Apply updates the window, camera and sun in Present.
+With V-sync on, the game requests FIFO presentation and checks the current monitor once per second.
+The renderer uses the lower of the monitor refresh rate and the frame cap.
+With V-sync off, only the frame cap limits the renderer.
+The [texture filter](../src/display/filtering.rs) adds mip levels to the copies of textures
+that the renderer uploads. A filter change also refreshes material bindings.
+The [options tests](../src/tests/options.rs) cover input, live changes and file errors.
+
+### Rendering cost
+
+The [resolution control](../src/display/scale.rs) renders a smaller world image when necessary.
+A second camera displays that image behind the interface at the window resolution.
+At native resolution the 3D camera draws directly to the window.
+
+The active CPU adapter selects a [simpler lighting shader](../src/software.wgsl).
+This shader uses sunlight, ambient light, fog and emissive colors.
+The CPU renderer omits bloom and point lights. It uses one 512×512 shadow map when shadows are on.
+The [software spruce meshes](../src/view/spruce.rs) share the same branch tips and snow lines.
+They crossfade at 88–110 m for small trees and 184–230 m for tall trees.
+Trees fade in from 335 m to 270 m. The collision shape stays the same at all distances.
+
+Both renderers draw [ambient snow](../src/particles.rs) and [powder spray](../src/view/powder.rs)
+as 2D layers below the HUD. Impacts and debris stay in the 3D scene.
+The [snow track](../src/view/track.rs) records ground contact every half metre.
+The [surface shader](../src/view/track.wgsl) reads this fixed-size history to shade the track.
 
 ## Change a screen
 

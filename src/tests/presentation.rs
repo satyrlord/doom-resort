@@ -1,94 +1,5 @@
 use super::*;
 
-fn trench_app() -> (App, Entity) {
-    use bevy::render::{primitives::Aabb, view::visibility::calculate_bounds};
-    let mut app = state_app(AppState::Playing);
-    let trench = app
-        .world_mut()
-        .spawn((Aabb::default(), Mesh3d::default()))
-        .id();
-    app.world_mut().spawn(Snowball::default());
-    app.init_resource::<MountainTerrain>()
-        .init_resource::<Assets<Mesh>>()
-        .insert_resource(TerrainVisuals {
-            trench_entity: Some(trench),
-            ..default()
-        })
-        .add_systems(Update, (update_trench_ribbon, calculate_bounds).chain());
-    (app, trench)
-}
-
-#[test]
-fn trench_bounds_follow_new_rows_and_discard_teleports() {
-    use bevy::render::primitives::Aabb;
-    let (mut app, trench) = trench_app();
-    for start in [18.0, 3000.0, 1520.0] {
-        for d in [start, start + 2.0] {
-            ball(&mut app).d = d;
-            app.update();
-        }
-        let bounds = app.world().get::<Aabb>(trench).unwrap();
-        assert_eq!(bounds.center.z, -start - 1.0);
-        assert_eq!(bounds.half_extents.z, 1.0);
-    }
-}
-
-#[test]
-fn rolling_trench_reuses_storage_and_keeps_only_the_latest_140_rows() {
-    use bevy::render::mesh::VertexAttributeValues;
-    let (mut app, trench) = trench_app();
-    let mut pointers = None;
-    for row in 0..165 {
-        let d = 3000.0 + 2.0 * row as f32;
-        {
-            let mut player = ball(&mut app);
-            player.d = d;
-            player.x = row as f32 * 0.1;
-            player.grounded = row % 4 != 0;
-        }
-        app.update();
-        if row < 139 {
-            continue;
-        }
-        let world = app.world();
-        let meshes = world.resource::<Assets<Mesh>>();
-        let mesh = meshes.get(&world.get::<Mesh3d>(trench).unwrap().0).unwrap();
-        let VertexAttributeValues::Float32x3(vertices) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
-        else {
-            panic!("Missing positions")
-        };
-        assert_eq!(vertices.len(), 140 * 7);
-        assert_eq!(vertices[0][2], -(d - 278.0));
-        assert_eq!(vertices[979][2], -d);
-        let x = row as f32 * 0.1;
-        let y = world.resource::<MountainTerrain>().height_at(x, d);
-        let center = vertices[976];
-        let expected = if row % 4 == 0 {
-            y - 1.5
-        } else {
-            y + 0.03 * (0.98 * 0.92 * 0.45) + 0.04
-        };
-        assert!((center[1] - expected).abs() < 0.001);
-        let indices = mesh.indices().unwrap();
-        assert_eq!(indices.len(), 139 * 6 * 6);
-        assert_eq!(indices.iter().max(), Some(979));
-        let VertexAttributeValues::Float32x2(uvs) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap()
-        else {
-            panic!("Missing texture coordinates")
-        };
-        assert_eq!(uvs[0], [0.0, 0.0]);
-        assert_eq!(uvs[979], [1.0, 139.0 * 0.25]);
-        let current = (
-            uvs.as_ptr(),
-            vertices.as_ptr(),
-            mesh.get_index_buffer_bytes().unwrap().as_ptr(),
-        );
-        assert_eq!(*pointers.get_or_insert(current), current);
-        assert_eq!(meshes.len(), 1);
-    }
-}
-
 #[test]
 fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
     let mut app = headless_game(GameMode::EndlessCarnival, 60.0);
@@ -258,15 +169,15 @@ fn returning_to_menu_clears_run_effects_and_hides_trophies() {
 }
 
 #[test]
-fn snow_and_confetti_skip_the_shadow_pass_but_debris_still_casts() {
+fn ambient_snow_is_2d_and_only_debris_casts_shadows() {
     use bevy::pbr::NotShadowCaster;
     use particles::AmbientFlake;
 
     let mut app = headless_menu(60.0);
     let world = app.world_mut();
-    let mut flake_query = world.query_filtered::<Has<NotShadowCaster>, With<AmbientFlake>>();
+    let mut flake_query = world.query_filtered::<(Has<Node>, Has<Mesh3d>), With<AmbientFlake>>();
     assert!(flake_query.iter(world).next().is_some());
-    assert!(flake_query.iter(world).all(|excluded| excluded));
+    assert!(flake_query.iter(world).all(|(flat, mesh)| flat && !mesh));
     let mut particles = world.query_filtered::<Has<NotShadowCaster>, With<Particle>>();
     assert_eq!(
         particles.iter(world).filter(|excluded| *excluded).count(),
@@ -277,4 +188,177 @@ fn snow_and_confetti_skip_the_shadow_pass_but_debris_still_casts() {
         debris.iter(world).filter(|excluded| !*excluded).count(),
         config::MAX_DEBRIS
     );
+}
+
+#[test]
+fn ambient_snow_drifts_behind_the_hud_and_freezes_with_the_run() {
+    use particles::AmbientFlake;
+    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let world = app.world_mut();
+    let (id, parent) = world
+        .query_filtered::<(Entity, &Parent), With<AmbientFlake>>()
+        .iter(world)
+        .next()
+        .unwrap();
+    let parent = parent.get();
+    assert!(world.get::<GlobalZIndex>(parent).unwrap().0 < 5);
+    let position = |app: &App| {
+        let node = app.world().get::<Node>(id).unwrap();
+        (node.left, node.top)
+    };
+    let initial = position(&app);
+    app.update();
+    assert_ne!(initial, position(&app));
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    let paused = position(&app);
+    for _ in 0..15 {
+        app.update();
+    }
+    assert_eq!(position(&app), paused);
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    assert_ne!(position(&app), paused);
+}
+
+#[test]
+fn software_uses_a_single_shadow_cascade_and_a_lightweight_forward_pass() {
+    use bevy::core_pipeline::bloom::Bloom;
+    use bevy::pbr::{CascadeShadowConfig, DirectionalLightShadowMap, PBR_SHADER_HANDLE};
+    let mut app = desktop_fixture(60.0, true);
+    let world = app.world_mut();
+    let (camera, bloom) = world
+        .query_filtered::<(&Camera, Has<Bloom>), With<Camera3d>>()
+        .single(world);
+    assert!(!camera.hdr && !bloom);
+    assert_eq!(
+        world
+            .query::<&Window>()
+            .single(world)
+            .resolution
+            .physical_size(),
+        UVec2::new(960, 540)
+    );
+    assert_eq!(
+        *world
+            .query_filtered::<&Msaa, With<Camera3d>>()
+            .single(world),
+        Msaa::Off
+    );
+    assert!(
+        !world
+            .query::<&DirectionalLight>()
+            .single(world)
+            .shadows_enabled
+    );
+    assert!(
+        world
+            .resource::<Assets<Shader>>()
+            .contains(PBR_SHADER_HANDLE.id())
+    );
+    assert_eq!(world.resource::<DirectionalLightShadowMap>().size, 512);
+    assert_eq!(
+        world.query::<&CascadeShadowConfig>().single(world).bounds,
+        [125.0]
+    );
+    let mut app = headless_menu(60.0);
+    let world = app.world_mut();
+    let (camera, bloom) = world
+        .query_filtered::<(&Camera, Has<Bloom>), With<Camera3d>>()
+        .single(world);
+    assert!(camera.hdr && bloom);
+    assert_eq!(
+        world
+            .query::<&CascadeShadowConfig>()
+            .single(world)
+            .bounds
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn software_spruces_share_two_meshes_per_size_and_keep_the_same_collision_targets() {
+    use bevy::render::view::visibility::VisibilityRange;
+    use doom_resort::world_gen::Model;
+    use std::collections::HashSet;
+    let mut app = desktop_fixture(60.0, true);
+    let world = app.world_mut();
+    let mut trees = world.query::<(&Model, &Children, &destructibles::Destructible)>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let mut ids = HashSet::new();
+    for (model, children, property) in trees.iter(world) {
+        let (transition, triangles) = match model {
+            Model::SpruceTall => (184.0..230.0, [460, 180]),
+            Model::SpruceSmall => (88.0..110.0, [292, 117]),
+            _ => continue,
+        };
+        assert_eq!(property.category, ItemCategory::Nature);
+        assert_eq!(children.len(), 2);
+        let near = world.get::<VisibilityRange>(children[0]).unwrap();
+        let far = world.get::<VisibilityRange>(children[1]).unwrap();
+        assert_eq!(near.end_margin, transition);
+        assert_eq!(far.start_margin, near.end_margin);
+        assert_eq!(far.end_margin, 270.0..335.0);
+        assert!(!near.use_aabb && !far.use_aabb);
+        for (i, &child) in children.iter().enumerate() {
+            let mesh = world.get::<Mesh3d>(child).unwrap();
+            ids.insert(mesh.id());
+            let mesh = meshes.get(mesh.id()).unwrap();
+            assert_eq!(mesh.count_vertices(), triangles[i] * 3);
+            assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL));
+            assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR));
+        }
+    }
+    assert_eq!(ids.len(), 4);
+}
+
+#[test]
+fn the_2d_spray_tracks_the_contact_through_a_jump_and_resolution_changes() {
+    use bevy::render::camera::{CameraUpdateSystem, ManualTextureViews, camera_system};
+    use bevy::window::{PrimaryWindow, WindowCreated, WindowResized, WindowScaleFactorChanged};
+    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    clear_the_piste(&mut app);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app.init_resource::<ManualTextureViews>()
+        .add_event::<WindowCreated>()
+        .add_event::<WindowResized>()
+        .add_event::<WindowScaleFactorChanged>()
+        .add_systems(
+            PostUpdate,
+            camera_system::<Projection>.in_set(CameraUpdateSystem),
+        );
+    let visible = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Node, (With<ImageNode>, Without<Mesh3d>)>()
+            .iter(world)
+            .filter(|node| node.display == Display::Flex)
+            .count()
+    };
+    app.update();
+    assert_eq!(visible(&mut app), 24);
+    tap(&mut app, KeyCode::Space);
+    assert!(!ball(&mut app).grounded);
+    assert_eq!(visible(&mut app), 0);
+    for _ in 0..180 {
+        app.update();
+        if ball(&mut app).grounded {
+            break;
+        }
+    }
+    assert_eq!(visible(&mut app), 24);
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    for scale in [display::RenderScale::Half, display::RenderScale::Full] {
+        app.world_mut()
+            .resource_mut::<display::VideoSettings>()
+            .scale = scale;
+        app.update();
+        assert_eq!(visible(&mut app), 24);
+    }
+    app.world_mut().send_event(RunCommand::MainMenu);
+    app.update();
+    app.update();
+    assert_eq!(visible(&mut app), 0);
 }

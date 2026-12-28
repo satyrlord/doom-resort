@@ -97,11 +97,8 @@ fn run(launch: Launch) -> Result<AppExit, String> {
 
 fn desktop(silent: bool, preview: Option<PreviewCapture>) -> AppExit {
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(game_assets()).set(WindowPlugin {
-        primary_window: Some(display::game_window()),
-        ..default()
-    }))
-    .insert_resource(AudioSettings {
+    display::install(&mut app, game_assets(), preview.is_some());
+    app.insert_resource(AudioSettings {
         music_enabled: !silent,
         sound_enabled: !silent,
         ..default()
@@ -116,7 +113,6 @@ fn desktop(silent: bool, preview: Option<PreviewCapture>) -> AppExit {
         },
         ResortViewPlugin,
         InterfacePlugin,
-        display::FrameLimitPlugin,
     ));
 
     if let Some(capture) = preview {

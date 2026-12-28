@@ -5,7 +5,7 @@ and hotels as the snowball grows. Keep the combo alive to increase your score.
 Skiers and tourists tumble away unharmed. There are no enemies or death traps.
 
 Doom Resort is a native 3D game built with Rust and Bevy.
-V-sync is on by default. The game renders at most 120 frames per second.
+V-sync is on by default. The graphics card and software renderer have separate settings.
 The [architecture guide](docs/architecture.md) describes the simulation library,
 the desktop plugins, and the tests for each.
 `adirberkowitz.com/avalanche` is the inspiration for this game.
@@ -36,7 +36,7 @@ the desktop plugins, and the tests for each.
 | Switch Music Source | `Select` | `M` |
 | Move menu focus | Left Stick / D-Pad | `W` / `A` / `S` / `D` or arrow keys |
 | Confirm selection | `A` | `Enter` or `Space` |
-| Close high scores or Pause | `B` | `Esc` |
+| Close a list, Options, High Scores or Pause | `B` | `Esc` |
 
 You can also click menu buttons with the mouse. Xbox controllers support
 dual-motor rumble.
@@ -44,6 +44,40 @@ dual-motor rumble.
 Press Hop once to jump. Press it again in the air to slam.
 If Ram stamina is empty, release the trigger or key. Press it again after some stamina
 returns.
+
+### Video options
+
+Select **Options** in the main menu or in Pause.
+Use Up and Down to move between rows. Use Left and Right to change a value.
+You can also click a row or press Confirm to open its list or change a switch.
+
+**Video adapter** starts on **Automatic**. You can select a numbered graphics card or
+**Software rendering**. The header shows the active adapter.
+The other rows show the settings for the selected renderer.
+
+| Option | Choices | Graphics card default | Software default |
+| --- | --- | --- | --- |
+| Display mode | Windowed, borderless fullscreen | Windowed, 1280×720 | Windowed, 960×540 |
+| 3D resolution | Up to 480p, 50%, 75%, 100% | 100% | 100% |
+| Antialiasing (MSAA) | Off, 2x, 4x | 4x | Off |
+| Anisotropic filtering | Off, 2x, 4x, 8x, 16x | Off | Off |
+| Shadows | On, off | On | Off |
+| V-sync | On, off | On | On |
+| Frame rate cap | 30, 60, 120 FPS, uncapped | 120 FPS | 30 FPS |
+| Show FPS | On, off | Off | Off |
+
+Select **Apply** to save changes to `doom_resort_options.json` in the working directory.
+Changes for the active renderer apply immediately. Restart the game to change the adapter.
+**Back** discards unsaved changes.
+To reset the selected renderer, select **Restore Defaults**, then **Apply**.
+
+The game skips unavailable choices.
+If the saved adapter is missing, the game selects one automatically.
+Software rendering uses the CPU. For better performance, keep the window small.
+**3D resolution** changes the size of the rendered scene. Text and menus use the window resolution.
+**Up to 480p** limits the scene height to 480 pixels and keeps the aspect ratio.
+V-sync can limit the frame rate to the display refresh rate even when the cap is off.
+To start with the defaults, close the game. Rename `doom_resort_options.json`.
 
 ### Music and sound
 
@@ -59,7 +93,7 @@ In Pause, select **Music** or **Sound** to turn that channel on or off.
 **Sound** controls the effects, the snow roll sound, and the menu clicks.
 Use **-** and **+** to adjust the volume. If you turn a channel off, it keeps its
 volume.
-Your settings apply until you close the game.
+Audio settings apply until you close the game.
 
 ### High scores
 

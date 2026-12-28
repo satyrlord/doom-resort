@@ -30,12 +30,14 @@ pub enum MenuAction {
     StartTour,
     StartEndless,
     ToggleScores,
+    Options,
     Quit,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseAction {
     Resume,
+    Options,
     SwitchSource,
     MusicVolDown,
     ToggleMusic,
@@ -59,6 +61,7 @@ pub struct MenuNav {
     pub main_index: usize,
     pub pause_index: usize,
     pub showing_scores: bool,
+    pub showing_options: bool,
 }
 
 pub fn spawn_menu_ui(mut commands: Commands, session: Res<AudioSettings>) {
@@ -195,6 +198,7 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<AudioSettings>) {
                         );
                         spawn_menu_button(row, "ENDLESS CARNIVAL", 200.0, MenuAction::StartEndless);
                         spawn_menu_button(row, "HIGH SCORES", 155.0, MenuAction::ToggleScores);
+                        spawn_menu_button(row, "OPTIONS", 138.0, MenuAction::Options);
                         spawn_menu_button(row, "QUIT", 100.0, MenuAction::Quit);
                     });
 
@@ -280,6 +284,7 @@ fn spawn_pause_overlay(commands: &mut Commands, session: &AudioSettings) {
                     ));
                     use PauseAction::*;
                     spawn_menu_button(card, "RESUME", 340.0, Resume);
+                    spawn_menu_button(card, "OPTIONS", 340.0, Options);
                     spawn_menu_button(card, "SWITCH MUSIC SOURCE", 340.0, SwitchSource);
 
                     for (down, toggle, up) in [
@@ -318,10 +323,13 @@ pub fn update_menu_visibility(
     if !state.is_changed() && !nav.is_changed() {
         return;
     }
-    let menu = *state.get() == AppState::Menu;
+    let menu = *state.get() == AppState::Menu && !nav.showing_options;
     set_visible(&mut menu_q, menu);
     set_visible(&mut scores_q, menu && nav.showing_scores);
-    set_visible(&mut pause_q, *state.get() == AppState::Paused);
+    set_visible(
+        &mut pause_q,
+        *state.get() == AppState::Paused && !nav.showing_options,
+    );
 }
 
 fn set_visible<F: bevy::ecs::query::QueryFilter>(query: &mut Query<&mut Node, F>, show: bool) {
@@ -500,6 +508,10 @@ fn execute_menu_action(
         MenuAction::ToggleScores => {
             nav.showing_scores = !nav.showing_scores;
         }
+        MenuAction::Options => {
+            nav.showing_scores = false;
+            nav.showing_options = true;
+        }
         MenuAction::Quit => {
             exit_w.send(AppExit::Success);
         }
@@ -614,7 +626,10 @@ impl PauseMenu<'_, '_> {
         if focus != self.nav.pause_index {
             self.nav.pause_index = focus;
         }
-        if let Some(action) = triggered {
+        if triggered == Some(PauseAction::Options) {
+            self.nav.showing_options = true;
+            controls.audio.send(AudioAction::Click);
+        } else if let Some(action) = triggered {
             controls.execute(action);
         }
     }

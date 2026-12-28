@@ -66,6 +66,9 @@ During playback, the game changes the recordings in these ways:
 [Bevy](https://github.com/bevyengine/bevy/tree/v0.15.3) supplies the game engine
 and rendering pipeline.
 See the [Bevy MIT license](licenses/Bevy-MIT.txt).
+[wgpu](https://github.com/gfx-rs/wgpu) supplies the graphics backends.
+See the [MIT notice](licenses/wgpu-MIT.txt) and the
+[Windows software renderer fix](vendor/wgpu-hal/README.md).
 The [Blender script](tools/generate_assets.py) calls the
 [asset builders](tools/resort_assets/) to create models, textures and sign lettering.
 The game generates sound effects and fanfares in [Rust](src/audio/).

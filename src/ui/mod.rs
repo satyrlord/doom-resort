@@ -1,11 +1,12 @@
 mod format;
 pub mod hud;
 pub mod menu;
+pub(crate) mod options;
 pub mod popups;
 pub mod report;
 pub(crate) mod widgets;
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::audio::AudioAction;
 use crate::input::MenuInput;
@@ -46,11 +47,15 @@ pub struct InterfacePlugin;
 impl Plugin for InterfacePlugin {
     fn build(&self, app: &mut App) {
         use self::{hud::*, menu::*, popups::*, report::*};
+        options::install(app);
         app.init_resource::<UiScale>()
             .init_resource::<doom_resort::scores::HighScoreStore>()
             .init_resource::<crate::audio::AudioSettings>()
             .init_resource::<MenuInput>()
+            .init_resource::<PointerMotion>()
             .add_event::<AudioAction>()
+            .add_event::<CursorMoved>()
+            .add_systems(Update, track_pointer.in_set(GameSet::Input))
             .add_systems(Startup, (spawn_menu_ui, spawn_hud_ui, spawn_report_ui))
             .add_systems(
                 OnEnter(AppState::Report),
@@ -59,8 +64,10 @@ impl Plugin for InterfacePlugin {
             .add_systems(
                 Update,
                 (
-                    handle_menu_input,
-                    handle_pause_and_music_hotkeys,
+                    (handle_menu_input, handle_pause_and_music_hotkeys)
+                        .chain()
+                        .run_if(|nav: Res<MenuNav>| !nav.showing_options),
+                    options::handle_options,
                     update_report_ui,
                 )
                     .chain()
@@ -109,8 +116,31 @@ type ButtonStyle<T> = (
     &'static mut BorderColor,
 );
 
-type MouseChanges<'w, 's, T> =
-    Query<'w, 's, (&'static Interaction, &'static T), Changed<Interaction>>;
+#[derive(Resource, Default)]
+struct PointerMotion(bool);
+
+fn track_pointer(mut events: EventReader<CursorMoved>, mut motion: ResMut<PointerMotion>) {
+    motion.0 = !events.is_empty();
+    events.clear();
+}
+
+#[derive(SystemParam)]
+struct MouseChanges<'w, 's, T: Component> {
+    buttons: Query<'w, 's, (&'static Interaction, &'static T), Changed<Interaction>>,
+    motion: Res<'w, PointerMotion>,
+}
+
+impl<T: Component + Copy> MouseChanges<'_, '_, T> {
+    fn target(&self, interaction: Interaction) -> Option<T> {
+        // Showing a menu beneath the cursor must not steal keyboard or controller focus.
+        if interaction == Interaction::Hovered && !self.motion.0 {
+            return None;
+        }
+        self.buttons
+            .iter()
+            .find_map(|(&value, &target)| (value == interaction).then_some(target))
+    }
+}
 
 // Action variants are in focus order. A click takes precedence over a simultaneous confirmation.
 fn button_action<'a, A: Component + Copy>(
@@ -125,16 +155,12 @@ fn button_action<'a, A: Component + Copy>(
     } else {
         None
     };
-    for (interaction, &action) in changes {
-        let position = index_of(action);
-        match interaction {
-            Interaction::Hovered => *index = position,
-            Interaction::Pressed => {
-                *index = position;
-                return Some(action);
-            }
-            Interaction::None => {}
-        }
+    if let Some(action) = changes.target(Interaction::Pressed) {
+        *index = index_of(action);
+        return Some(action);
+    }
+    if let Some(action) = changes.target(Interaction::Hovered) {
+        *index = index_of(action);
     }
     confirmed
 }

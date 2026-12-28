@@ -2,31 +2,27 @@
 
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
+use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::primitives::Aabb;
 use doom_resort::terrain::{MountainTerrain, TERRACE_MARGIN, TerraceAdded};
 use std::collections::HashMap;
 
+use super::track::{SnowSurface, SnowTrack};
 use crate::preview::RequiredAssets;
 use doom_resort::config::{
     CHUNK_COLS, CHUNK_LENGTH, CHUNK_ROWS, DESPAWN_BEHIND, PISTE_HALF_WIDTH, SPAWN_AHEAD,
     TERRAIN_HALF_WIDTH,
 };
 use doom_resort::snowball::Snowball;
-use doom_resort::state::AppState;
 
 #[derive(Component)]
 pub struct AlpineRing;
 
-const MAX_TRENCH_ROWS: usize = 140;
-const MAX_TRENCH_GAP: f32 = 8.0;
-
 #[derive(Resource, Default)]
 pub struct TerrainVisuals {
-    pub snow_material: Handle<StandardMaterial>,
+    pub snow_material: Handle<SnowSurface>,
     pub chunks: HashMap<i32, Entity>,
-    pub trench_entity: Option<Entity>,
-    pub last_trench_d: Option<f32>,
+    pub last_track_d: Option<f32>,
 }
 
 pub(crate) fn load_repeating_tex(
@@ -51,6 +47,7 @@ pub fn setup_terrain_visuals(
     mut required: ResMut<RequiredAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut surfaces: ResMut<Assets<SnowSurface>>,
 ) {
     let snow_alb = load_repeating_tex(&asset_server, "textures/snow_albedo.png", true);
     let snow_nrm = load_repeating_tex(&asset_server, "textures/snow_normal.png", false);
@@ -62,7 +59,7 @@ pub fn setup_terrain_visuals(
         required.track(image);
     }
 
-    let snow_material = materials.add(StandardMaterial {
+    let base = StandardMaterial {
         base_color: Color::srgb(0.98, 0.99, 1.0),
         base_color_texture: Some(snow_alb),
         normal_map_texture: Some(snow_nrm),
@@ -71,15 +68,10 @@ pub fn setup_terrain_visuals(
         metallic: 0.0,
         reflectance: 0.42,
         ..default()
-    });
-
-    let trench_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.74, 0.84, 0.96),
-        base_color_texture: Some(trench_alb),
-        normal_map_texture: Some(trench_nrm),
-        perceptual_roughness: 0.65,
-        metallic: 0.0,
-        ..default()
+    };
+    let snow_material = surfaces.add(SnowSurface {
+        base,
+        extension: SnowTrack::new(trench_alb, trench_nrm),
     });
 
     let mountain_ring_material = materials.add(StandardMaterial {
@@ -98,18 +90,8 @@ pub fn setup_terrain_visuals(
         AlpineRing,
     ));
 
-    let trench_mesh = meshes.add(empty_trench_mesh());
-    let trench_entity = commands
-        .spawn((
-            Mesh3d(trench_mesh),
-            MeshMaterial3d(trench_material),
-            Transform::default(),
-        ))
-        .id();
-
     commands.insert_resource(TerrainVisuals {
         snow_material,
-        trench_entity: Some(trench_entity),
         ..default()
     });
 }
@@ -212,108 +194,6 @@ fn build_alpine_ring_mesh() -> Mesh {
     surface_mesh(positions, normals, indices).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
-const TRENCH_PROFILE: [(f32, f32); 7] = [
-    (-1.35, -0.02),
-    (-1.05, 0.14),
-    (-0.78, 0.24),
-    (0.0, 0.03),
-    (0.78, 0.24),
-    (1.05, 0.14),
-    (1.35, -0.02),
-];
-
-// A degenerate triangle keeps the mesh valid until two rows form a strip.
-fn empty_trench_mesh() -> Mesh {
-    surface_mesh(
-        vec![[0.0, -50.0, 0.0]; 3],
-        vec![[0.0, 1.0, 0.0]; 3],
-        vec![0, 1, 2],
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 3])
-}
-
-const ROW_WIDTH: usize = TRENCH_PROFILE.len();
-type TrenchRow = [[f32; 3]; ROW_WIDTH];
-
-fn trench_row(terrain: &MountainTerrain, ball: &Snowball) -> TrenchRow {
-    let hw = (ball.scoop_radius() * 0.92).max(0.8);
-    let height = (hw * 0.45).clamp(0.4, 1.8);
-    TRENCH_PROFILE.map(|(px, py)| {
-        let x = ball.x + px * hw;
-        let ground = terrain.height_at(x, ball.d);
-        let y = if ball.grounded {
-            ground + py * height + 0.04
-        } else {
-            ground - 1.5
-        };
-        [x, y, -ball.d]
-    })
-}
-
-fn start_trench(row: TrenchRow) -> Mesh {
-    let capacity = MAX_TRENCH_ROWS * ROW_WIDTH;
-    let mut positions = Vec::with_capacity(capacity);
-    positions.extend_from_slice(&row);
-    let mut mesh = surface_mesh(
-        positions,
-        Vec::with_capacity(capacity),
-        Vec::with_capacity((MAX_TRENCH_ROWS - 1) * (ROW_WIDTH - 1) * 6),
-    )
-    .with_inserted_attribute(
-        Mesh::ATTRIBUTE_UV_0,
-        Vec::<[f32; 2]>::with_capacity(capacity),
-    );
-    extend_trench_grid(&mut mesh, 0);
-    mesh
-}
-
-fn append_trench_row(mesh: &mut Mesh, row: TrenchRow) {
-    let Some(VertexAttributeValues::Float32x3(positions)) =
-        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-    else {
-        unreachable!("The trench has three position coordinates per vertex.");
-    };
-
-    // Once the strip is full, the grid, UVs and normals stay fixed. Only the
-    // positions slide. Old samples keep the surface they crossed, even after pruning.
-    if positions.len() == ROW_WIDTH * MAX_TRENCH_ROWS {
-        positions.copy_within(ROW_WIDTH.., 0);
-        let tail = positions.len() - ROW_WIDTH;
-        positions[tail..].copy_from_slice(&row);
-        return;
-    }
-    let index = positions.len() / ROW_WIDTH;
-    positions.extend_from_slice(&row);
-    extend_trench_grid(mesh, index);
-}
-
-fn extend_trench_grid(mesh: &mut Mesh, index: usize) {
-    let Some(VertexAttributeValues::Float32x3(normals)) =
-        mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
-    else {
-        unreachable!("The trench requires normals.");
-    };
-    normals.resize((index + 1) * ROW_WIDTH, [0.0, 1.0, 0.2]);
-    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
-    else {
-        unreachable!("The trench requires texture coordinates.");
-    };
-    for column in 0..ROW_WIDTH {
-        uvs.push([column as f32 / (ROW_WIDTH - 1) as f32, index as f32 * 0.25]);
-    }
-    let Some(Indices::U32(indices)) = mesh.indices_mut() else {
-        unreachable!("The trench requires 32-bit indices.");
-    };
-    if index == 0 {
-        indices.extend_from_slice(&[0, 0, 0]);
-        return;
-    }
-    if index == 1 {
-        indices.clear();
-    }
-    append_grid_row(indices, index - 1, ROW_WIDTH);
-}
-
 fn append_grid_row(indices: &mut Vec<u32>, row: usize, stride: usize) {
     for column in 0..stride - 1 {
         let a = (row * stride + column) as u32;
@@ -326,15 +206,14 @@ fn append_grid_row(indices: &mut Vec<u32>, row: usize, stride: usize) {
 pub fn reset_terrain_chunks(
     commands: &mut Commands,
     visuals: &mut TerrainVisuals,
-    meshes: &mut Assets<Mesh>,
+    surfaces: &mut Assets<SnowSurface>,
 ) {
     for (_, ent) in visuals.chunks.drain() {
         commands.entity(ent).despawn_recursive();
     }
-    visuals.last_trench_d = None;
-    if let Some(te) = visuals.trench_entity {
-        let empty = meshes.add(empty_trench_mesh());
-        commands.entity(te).insert(Mesh3d(empty)).remove::<Aabb>();
+    visuals.last_track_d = None;
+    if let Some(snow) = surfaces.get_mut(&visuals.snow_material) {
+        snow.extension.clear();
     }
 }
 
@@ -394,46 +273,6 @@ pub fn stream_terrain_chunks(
     if let (Ok(cam_tf), Ok(mut ring_tf)) = (cam_q.get_single(), ring_q.get_single_mut()) {
         ring_tf.translation = cam_tf.translation - Vec3::Y * 30.0;
     }
-}
-
-pub fn update_trench_ribbon(
-    mut commands: Commands,
-    state: Res<State<AppState>>,
-    terrain: Res<MountainTerrain>,
-    mut visuals: ResMut<TerrainVisuals>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    ball: Single<&Snowball>,
-    mut handles: Query<&mut Mesh3d>,
-) {
-    if !state.get().in_run() {
-        return;
-    }
-    let Some(entity) = visuals.trench_entity else {
-        return;
-    };
-    let Ok(mut handle) = handles.get_mut(entity) else {
-        return;
-    };
-    let step = visuals.last_trench_d.map(|d| ball.d - d);
-    if step.is_some_and(|s| (0.0..1.05).contains(&s)) {
-        return;
-    }
-
-    // Move the private CPU buffers to a fresh asset ID. Bevy 0.15 releases
-    // render allocations on handle retirement, not when a mesh is modified.
-    let previous = meshes.remove(handle.id());
-    let row = trench_row(&terrain, &ball);
-    let mesh = match (previous, step) {
-        (Some(mut mesh), Some(0.0..=MAX_TRENCH_GAP)) => {
-            append_trench_row(&mut mesh, row);
-            mesh
-        }
-        _ => start_trench(row),
-    };
-    visuals.last_trench_d = Some(ball.d);
-    handle.0 = meshes.add(mesh);
-    // Bevy recalculates bounds only for entities without an Aabb.
-    commands.entity(entity).remove::<Aabb>();
 }
 
 /// Only rebuild existing chunks whose vertices or normal samples touch a new terrace.

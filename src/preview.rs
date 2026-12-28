@@ -167,7 +167,7 @@ impl PreviewScene<'_, '_> {
             self.rig.initialized = false;
         }
         self.session.last_tier = base_crush_tier(zone.radius);
-        self.visuals.last_trench_d = None;
+        self.visuals.last_track_d = None;
         for popup in &self.popups {
             commands.entity(popup).despawn_recursive();
         }
@@ -287,7 +287,7 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
             ..default()
         })
         .insert_resource(TerrainVisuals {
-            last_trench_d: Some(10.0),
+            last_track_d: Some(10.0),
             ..default()
         })
         .add_systems(Update, |mut commands: Commands, mut scene: PreviewScene| {
@@ -311,7 +311,7 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
     assert!(
         app.world()
             .resource::<TerrainVisuals>()
-            .last_trench_d
+            .last_track_d
             .is_none()
     );
 }
