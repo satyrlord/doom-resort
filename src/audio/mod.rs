@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use crate::audio::balkan_synth::{BalkanBrassSynth, SAMPLE_RATE, soft_limit};
 use crate::audio::foley::{FoleyMixer, SfxKind};
+use crate::view::caught::{CaughtGuest, RIDE_SECS, exposure};
 use doom_resort::{
     GameSet,
     snowball::Snowball,
@@ -24,6 +25,7 @@ use doom_resort::{
 
 enum AudioCmd {
     Sfx(SfxKind),
+    StartYell,
     Fanfare { grand: bool },
     Track(u32, Option<music::Stream>),
 }
@@ -105,6 +107,7 @@ struct SharedAudioParams {
     intensity: AtomicU32,
     roll_speed: AtomicU32,
     roll_radius: AtomicU32,
+    yell_exposure: AtomicU32,
     grounded: AtomicBool,
     braking: AtomicBool,
     paused: AtomicBool,
@@ -120,6 +123,7 @@ impl Default for SharedAudioParams {
             intensity: AtomicU32::new(0.20_f32.to_bits()),
             roll_speed: AtomicU32::new(0.0_f32.to_bits()),
             roll_radius: AtomicU32::new(1.0_f32.to_bits()),
+            yell_exposure: AtomicU32::new(0),
             grounded: AtomicBool::new(false),
             braking: AtomicBool::new(false),
             paused: AtomicBool::new(false),
@@ -145,6 +149,7 @@ impl CombinedSource {
         while let Ok(cmd) = self.rx.try_recv() {
             match cmd {
                 AudioCmd::Sfx(kind) => self.foley.trigger(kind),
+                AudioCmd::StartYell => self.foley.start_yell(),
                 AudioCmd::Fanfare { grand } => self.synth.trigger_fanfare(grand),
                 AudioCmd::Track(id, stream) => {
                     self.track_id = id;
@@ -216,7 +221,8 @@ impl Iterator for CombinedSource {
         self.foley.braking = !paused && self.params.braking.load(Ordering::Relaxed);
 
         let (ml, mr) = self.music_frame(paused, synth_on);
-        let (sl, sr) = self.foley.next_frame();
+        let yell = f32::from_bits(self.params.yell_exposure.load(Ordering::Relaxed));
+        let (sl, sr) = self.foley.next_frame(yell, paused);
 
         let l = soft_limit(ml * music_vol * 0.72 + sl * 0.85);
         let r = soft_limit(mr * music_vol * 0.72 + sr * 0.85);
@@ -380,8 +386,10 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     let total_secs = 12.0_f32;
     let total_samples = (total_secs * SAMPLE_RATE) as usize;
 
+    let bonk = 1.6;
     let mut events = [
-        (1.6, AudioCmd::Sfx(SfxKind::BystanderBonk)),
+        (bonk, AudioCmd::Sfx(SfxKind::BystanderBonk)),
+        (bonk, AudioCmd::StartYell),
         (3.2, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Car))),
         (4.0, AudioCmd::Track(1, Some(town))),
         (4.8, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Glass))),
@@ -394,6 +402,17 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
 
     for i in 0..total_samples {
         let t = i as f32 / SAMPLE_RATE;
+        // Roll the guest from the underside toward the chase camera at 16 m/s.
+        let age = t - bonk;
+        let yell = if (0.0..RIDE_SECS).contains(&age) {
+            exposure((age * 16.0 / 2.6 - 1.15).sin(), age / RIDE_SECS, false)
+        } else {
+            0.0
+        };
+        source
+            .params
+            .yell_exposure
+            .store(yell.to_bits(), Ordering::Relaxed);
         while let Some((_, cmd)) = events.next_if(|(at, _)| t >= *at) {
             let _ = tx.send(cmd);
         }
@@ -501,6 +520,23 @@ fn sync_audio_params(
     engine.sync_track(current, session.mode, &settings, stats.distance_m);
 }
 
+fn sync_yell(
+    state: Res<State<AppState>>,
+    guest: Query<Ref<CaughtGuest>>,
+    engine: Res<AudioEngine>,
+) {
+    let guest = guest.get_single().ok().filter(|_| state.get().in_run());
+    let level = guest.as_ref().map_or(0.0, |guest| guest.exposure);
+    engine
+        .params
+        .yell_exposure
+        .store(level.to_bits(), Ordering::Relaxed);
+    // The gap between two rides can be shorter than one audio buffer.
+    if guest.is_some_and(|guest| guest.is_added()) {
+        let _ = engine.tx.send(AudioCmd::StartYell);
+    }
+}
+
 fn play_cues(mut cues: EventReader<SoundCue>, engine: Res<AudioEngine>) {
     for &cue in cues.read() {
         let effect = match cue {
@@ -537,7 +573,10 @@ impl Plugin for GameAudioPlugin {
             .add_systems(OnEnter(AppState::Report), |engine: Res<AudioEngine>| {
                 engine.play_sfx(SfxKind::ReceiptPrint)
             })
-            .add_systems(PostUpdate, (sync_audio_params, play_cues).chain());
+            .add_systems(
+                PostUpdate,
+                (sync_audio_params, sync_yell, play_cues).chain(),
+            );
     }
 }
 

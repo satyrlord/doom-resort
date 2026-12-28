@@ -23,6 +23,7 @@ pub struct Snowball {
     pub speed: f32,
     pub radius: f32,
     pub grounded: bool,
+    pub just_landed: bool,
     pub airborne_time: f32,
     pub slamming: bool,
     pub ramming: bool,
@@ -44,6 +45,7 @@ impl Default for Snowball {
             speed: GameMode::default().cruise(0.0),
             radius: START_RADIUS,
             grounded: true,
+            just_landed: false,
             airborne_time: 0.0,
             slamming: false,
             ramming: false,
@@ -328,6 +330,7 @@ impl Snowball {
         self.y += self.vy * dt;
         if self.y <= target_y {
             let impact_v = (self.vy + self.speed * grade).abs();
+            self.just_landed = true;
             self.y = target_y;
             self.grounded = true;
             self.vy = -self.speed * grade;
@@ -377,6 +380,7 @@ pub fn step_snowball_physics(
     if !state.get().in_run() {
         return;
     }
+    ball.just_landed = false;
     if *state.get() == AppState::FinaleClimax {
         ball.settle(&terrain, clock.delta_secs);
         return;

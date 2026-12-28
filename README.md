@@ -2,7 +2,9 @@
 
 Roll a snowball through a 1980s Eastern Bloc ski resort. Crush fences, cars
 and hotels as the snowball grows. Keep the combo alive to increase your score.
-Skiers and tourists tumble away unharmed. There are no enemies or death traps.
+Most skiers and tourists tumble away unharmed. Sometimes one rolls along with you,
+yelling on each turn until the snow covers them. Land on someone to see boots stick out.
+There are no enemies or death traps.
 
 Doom Resort is a native 3D game built with Rust and Bevy.
 V-sync is on by default. The graphics card and software renderer have separate settings.

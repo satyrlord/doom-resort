@@ -1,4 +1,4 @@
-//! Rolling snow and one-shot sound effects.
+//! Rolling snow, passenger yells and one-shot sound effects.
 
 use std::f32::consts::TAU;
 
@@ -78,7 +78,44 @@ impl Default for Voice {
     }
 }
 
+#[derive(Default)]
+struct Yell {
+    samples: Vec<i16>,
+    cursor: usize,
+    level: f32,
+    filtered: f32,
+}
+
+impl Yell {
+    fn load() -> Self {
+        let wav = include_bytes!("../../assets/sfx/bystander-yell.wav");
+        let samples = hound::WavReader::new(&wav[..])
+            .and_then(|reader| reader.into_samples().collect())
+            .unwrap_or_default();
+        Self {
+            samples,
+            ..Self::default()
+        }
+    }
+
+    fn sample(&mut self, exposure: f32, paused: bool) -> f32 {
+        if paused || exposure <= 0.0 {
+            return 0.0;
+        }
+        let Some(&sample) = self.samples.get(self.cursor) else {
+            return 0.0;
+        };
+        self.cursor += 1;
+        // Smooth the game's frame steps and roll off treble behind the snow.
+        self.level += 0.003 * (exposure - self.level);
+        let cutoff = 0.045 + 0.72 * self.level;
+        self.filtered += cutoff * (f32::from(sample) / 32768.0 - self.filtered);
+        self.filtered * self.level * 1.65
+    }
+}
+
 pub struct FoleyMixer {
+    yell: Yell,
     voices: [Voice; 24],
     next_slot: usize,
     rng: NoiseRng,
@@ -103,6 +140,7 @@ impl Default for FoleyMixer {
 impl FoleyMixer {
     pub fn new() -> Self {
         Self {
+            yell: Yell::load(),
             voices: [Voice::default(); 24],
             next_slot: 0,
             rng: NoiseRng::new(0x1984_CAFE),
@@ -116,6 +154,12 @@ impl FoleyMixer {
             braking: false,
             sfx_gain: 0.85,
         }
+    }
+
+    pub fn start_yell(&mut self) {
+        self.yell.cursor = 0;
+        self.yell.level = 0.0;
+        self.yell.filtered = 0.0;
     }
 
     pub fn trigger(&mut self, kind: SfxKind) {
@@ -179,8 +223,11 @@ impl FoleyMixer {
         (l, r)
     }
 
-    pub fn next_frame(&mut self) -> (f32, f32) {
+    pub fn next_frame(&mut self, exposure: f32, paused: bool) -> (f32, f32) {
         let (mut l, mut r) = self.roll();
+        let yell = self.yell.sample(exposure, paused);
+        l += yell;
+        r += yell;
         let noise_sample = self.rng.bipolar();
         for v in self.voices.iter_mut() {
             if !v.active {
@@ -401,6 +448,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn yell_follows_exposure_pauses_and_rewinds() {
+        let mut mixer = FoleyMixer::new();
+        assert_eq!(
+            mixer.yell.samples.len(),
+            (crate::view::caught::RIDE_SECS * SAMPLE_RATE) as usize
+        );
+        let mut level = |exposure| {
+            mixer.start_yell();
+            let yell = &mut mixer.yell;
+            let energy: f32 = (0..10000)
+                .map(|_| yell.sample(exposure, false).powi(2))
+                .sum();
+            assert_eq!(yell.sample(exposure, true), 0.0);
+            assert_eq!(yell.cursor, 10000);
+            energy
+        };
+        let near = level(1.0);
+        assert!(near > 1.0 && near > 50.0 * level(0.08));
+        assert_eq!(near, level(1.0));
+    }
+
+    #[test]
     fn every_effect_produces_a_finite_bounded_signal() {
         let kinds = [
             SfxKind::Smash(SmashSfxKind::Car),
@@ -425,7 +494,7 @@ mod tests {
             let seconds = if kind == SfxKind::UiClick { 0.07 } else { 0.6 };
             let n = (SAMPLE_RATE * seconds) as usize;
             for _ in 0..n {
-                let (l, r) = m.next_frame();
+                let (l, r) = m.next_frame(0.0, false);
                 assert!(l.is_finite() && r.is_finite());
                 peak = peak.max(l.abs()).max(r.abs());
                 sum_sq += l * l + r * r;

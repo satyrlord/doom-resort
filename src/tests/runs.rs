@@ -1,4 +1,5 @@
 use super::*;
+use view::caught::CaughtGuest;
 
 #[test]
 fn crossing_the_line_ends_each_map_even_without_the_town_hall() {
@@ -117,10 +118,104 @@ fn repeated_pause_finish_requests_record_one_score() {
     );
 }
 
-#[test]
-fn a_slam_scores_even_if_pause_lands_on_the_same_frame() {
+fn place_tourist(app: &mut App, side: f32, phase: f32) -> Entity {
     use bystanders::{Bystander, BystanderKind};
 
+    let snowball = ball(app);
+    let (x, d) = (snowball.x + side, snowball.d + 0.4);
+    app.world_mut()
+        .spawn((
+            doom_resort::world_gen::Model::TouristPlum,
+            Transform::from_xyz(x, 0.0, -d),
+            WorldEntity { spawn_d: d },
+            Bystander {
+                kind: BystanderKind::Tourist,
+                label: "Tourist",
+                lei_value: 100,
+                score_value: 10,
+                base_x: x,
+                d,
+                phase,
+                speed_downhill: 0.0,
+                weave_amp: 0.0,
+                tumbled: false,
+                vel: Vec3::ZERO,
+                ang_vel: Vec3::ZERO,
+            },
+        ))
+        .id()
+}
+
+fn passenger(app: &mut App) -> Option<(&CaughtGuest, &Transform)> {
+    let world = app.world_mut();
+    let mut query = world.query::<(&CaughtGuest, &Transform)>();
+    let mut guests = query.iter(world);
+    let first = guests.next();
+    assert!(guests.next().is_none());
+    first
+}
+
+#[test]
+fn caught_guest_turns_sinks_and_scores_once_on_each_map() {
+    for mode in GameMode::ALL {
+        let mut app = headless_game(mode, 30.0);
+        clear_the_piste(&mut app);
+        let guest = place_tourist(&mut app, 0.0, 0.1);
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(guest),
+            Some(&Visibility::Hidden)
+        );
+        let (rider, start) = passenger(&mut app).unwrap();
+        assert!(!rider.legs_out);
+        let anchor = start.translation.normalize();
+        let mut peak = 0.0_f32;
+        for _ in 0..90 {
+            app.update();
+            let (rider, pose) = passenger(&mut app).unwrap();
+            assert!(pose.translation.normalize().abs_diff_eq(anchor, 0.001));
+            peak = peak.max(rider.exposure);
+        }
+        let (rider, pose) = passenger(&mut app).unwrap();
+        assert!(peak > 0.65 && rider.exposure < 0.5);
+        assert!(pose.translation.length() < 0.3);
+        for _ in 0..31 {
+            app.update();
+        }
+        assert!(passenger(&mut app).is_none());
+        assert_eq!(app.world().resource::<RunStats>().bystanders_tumbled, 1);
+    }
+}
+
+#[test]
+fn direct_landings_catch_boots_and_restart_clears_the_paused_guest() {
+    for height in [0.0, 1.4] {
+        let mut app = headless_game(GameMode::Direct, 60.0);
+        clear_the_piste(&mut app);
+        let mut snowball = ball(&mut app);
+        snowball.grounded = false;
+        snowball.slamming = true;
+        snowball.airborne_time = 0.5;
+        snowball.vy = -34.0;
+        snowball.y += height;
+        place_tourist(&mut app, 0.0, 4.0);
+        place_tourist(&mut app, 1.1, 0.0);
+        tap(&mut app, KeyCode::Escape);
+        let (guest, pose) = passenger(&mut app).unwrap();
+        assert!(guest.legs_out && pose.translation.length() > 1.6);
+        assert!(pose.translation.dot(pose.rotation * Vec3::Y) < 0.0);
+        let age = guest.age;
+        app.update();
+        assert_eq!(passenger(&mut app).unwrap().0.age, age);
+        assert_eq!(app.world().resource::<RunStats>().bystanders_tumbled, 2);
+        app.world_mut().send_event(RunCommand::Restart);
+        app.update();
+        assert!(passenger(&mut app).is_none());
+    }
+}
+
+#[test]
+fn a_slam_scores_even_if_pause_lands_on_the_same_frame() {
     let mut app = headless_game(GameMode::Standard, 60.0);
     clear_the_piste(&mut app);
     let mut snowball = ball(&mut app);
@@ -128,26 +223,9 @@ fn a_slam_scores_even_if_pause_lands_on_the_same_frame() {
     snowball.slamming = true;
     snowball.vy = -34.0;
     // Outside the direct hit range and inside the shockwave.
-    let (x, d) = (snowball.x + 6.0, snowball.d);
-    app.world_mut().spawn((
-        Transform::from_xyz(x, 0.0, -d),
-        WorldEntity { spawn_d: d },
-        Bystander {
-            kind: BystanderKind::Tourist,
-            label: "Tourist",
-            lei_value: 100,
-            score_value: 10,
-            base_x: x,
-            d,
-            phase: 0.0,
-            speed_downhill: 0.0,
-            weave_amp: 0.0,
-            tumbled: false,
-            vel: Vec3::ZERO,
-            ang_vel: Vec3::ZERO,
-        },
-    ));
+    place_tourist(&mut app, 6.0, 0.0);
     tap(&mut app, KeyCode::Escape);
+    assert!(passenger(&mut app).is_none());
     let stats = app.world().resource::<RunStats>();
     assert_eq!((stats.bystanders_tumbled, stats.total_lei), (1, 100));
     app.update();

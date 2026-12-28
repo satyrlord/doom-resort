@@ -1,5 +1,6 @@
 //! Desktop rendering systems for simulation entities.
 pub mod camera;
+pub(crate) mod caught;
 pub mod debris;
 mod models;
 mod powder;
@@ -63,6 +64,11 @@ impl Plugin for ResortViewPlugin {
                             .chain(),
                         update_snowfall,
                         roll_snowball,
+                        (caught::catch_guest, caught::roll_guest)
+                            .chain()
+                            .after(attach_resort_scenes)
+                            .after(roll_snowball)
+                            .after(update_camera_rig),
                         update_zone_lighting,
                         (
                             update_camera_rig,
@@ -102,10 +108,12 @@ fn reset_view(
     }
 }
 
+type RunEffect = Or<(With<SlamRing>, With<caught::CaughtGuest>)>;
+
 /// Remove short-lived effects so that they do not leak into the menu or next run.
 fn clear_run_effects(
     mut commands: Commands,
-    short_lived: Query<Entity, With<SlamRing>>,
+    short_lived: Query<Entity, RunEffect>,
     mut particles: Query<(&mut Particle, &mut Visibility), Without<DebrisChunk>>,
     mut debris: Query<(&mut DebrisChunk, &mut Visibility)>,
 ) {

@@ -110,7 +110,8 @@ See the [MIT notice](licenses/wgpu-MIT.txt) and the
 The [Blender script](tools/generate_assets.py) calls the
 [asset builders](tools/resort_assets/) to create models and textures.
 [build_signs.py](tools/build_signs.py) draws the resort signs.
-The game generates sound effects and fanfares in [Rust](src/audio/).
+OpenAI Sound generated the [bystander yell](assets/sfx/bystander-yell.wav).
+The game filters the yell as the snowball turns. It generates the other effects and fanfares in [Rust](src/audio/).
 The [game license](LICENSE.md) covers the original assets. Third-party assets
 retain their own licenses.
 

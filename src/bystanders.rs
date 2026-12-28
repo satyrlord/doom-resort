@@ -87,6 +87,8 @@ pub fn update_bystanders_and_collisions(
 }
 
 impl Bystander {
+    pub const CONTACT_RADIUS: f32 = 0.68;
+
     fn move_on_slope(
         &mut self,
         tf: &mut Transform,
@@ -104,7 +106,7 @@ impl Bystander {
     fn direct_hit(&self, pos: Vec3, ball: &Snowball) -> bool {
         let dx = pos.x - ball.x;
         let dd = self.d - ball.d;
-        let hit_r = ball.scoop_radius() + 0.68;
+        let hit_r = ball.scoop_radius() + Self::CONTACT_RADIUS;
         dx * dx + dd * dd < hit_r * hit_r && (pos.y - ball.y).abs() < ball.radius + 1.85
     }
 
