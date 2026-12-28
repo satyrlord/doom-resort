@@ -14,7 +14,7 @@ impl Segment<'_, '_, '_> {
                 side * -0.10,
                 1.0,
                 Destructible {
-                    name: "Hotel Carpati Wing",
+                    name: "Hotel Carpați Wing",
                     category: ItemCategory::Building,
                     lei_value: 3_800_000,
                     score_value: 2400,

@@ -117,13 +117,13 @@ def build_grand_arch(mats):
         b.prism_y(pts if sx > 0 else list(reversed(pts)), 2.8, (0, 0, 0), mats["concrete"], bevel=0.06, name="pylon")
         b.box((3.2, 3.4, 0.8), (sx * 11.5, 0, 0.4), mats["concrete_dark"], bevel=0.05, name="foot")
         # Crimson ceremonial vertical banners hanging on inside edges
-        b.box((1.35, 0.14, 5.2), (sx * 8.85, -1.55, 7.6), mats["crimson"], name="banner")
+        b.box((1.35, 0.14, 5.2), (sx * 8.85, -1.55, 7.6), mats["sign_red"], name="banner")
         b.box((1.35, 0.16, 0.35), (sx * 8.85, -1.57, 5.0), mats["gold"], name="btrim")
     # Overhead steel truss beam & banner sign
     b.box((22.4, 2.4, 2.2), (0, 0, 11.1), mats["concrete_dark"], bevel=0.05, name="beam")
     b.box((22.6, 2.6, 0.36), (0, 0, 12.35), mats["snow"], bevel=0.08, name="beamsnow")
-    b.box((12.8, 0.24, 3.3), (0, -1.35, 11.1), mats["crimson"], bevel=0.04, name="sframe")
-    b.sign_panel(12.2, 3.0, (0, -1.50, 11.1), mats["sign_welcome"], name="sface")
+    b.box((12.8, 0.24, 3.3), (0, -1.35, 11.1), mats["sign_red"], bevel=0.04, name="sframe")
+    b.sign_panel(12.2, 3.0, (0, -1.50, 11.1), mats["sign_arch"], name="sface")
     # Central glowing golden winter emblem above the arch
     b.cyl(1.45, 1.45, 0.32, (0, -0.2, 13.7), mats["neon_gold"], segs=8, rot=(math.pi / 2, 0, 0), name="emblem")
     b.export("grand_arch.glb")
@@ -228,11 +228,11 @@ def build_palace_finale(mats):
     b.box((36.6, 24.8, 0.55), (0, 0.6, 15.45), mats["snow"], bevel=0.14, name="roofsnow")
     # Crimson ceremonial banners hanging from the frieze
     for bx in (-11.6, -5.8, 5.8, 11.6):
-        b.box((2.1, 0.18, 6.8), (bx, -12.35, 10.6), mats["crimson"], name="banner")
+        b.box((2.1, 0.18, 6.8), (bx, -12.35, 10.6), mats["sign_red"], name="banner")
         b.box((2.1, 0.22, 0.45), (bx, -12.38, 7.2), mats["gold"], name="btrim")
     # Grand front congress banner sign
-    b.box((14.8, 0.35, 3.8), (0, -12.38, 14.9), mats["crimson"], bevel=0.05, name="sback")
-    b.sign_panel(14.0, 3.4, (0, -12.58, 14.9), mats["sign_congres"], name="sface")
+    b.box((14.8, 0.35, 3.8), (0, -12.38, 14.9), mats["sign_red"], bevel=0.05, name="sback")
+    b.sign_panel(14.0, 3.4, (0, -12.58, 14.9), mats["sign_palat"], name="sface")
     # Colossal faceted glowing glass skylight dome
     b.sphere(9.4, (0, 1.6, 14.6), mats["glass_dome"], segs=16, rings=10, scale=(1.05, 0.92, 0.72), smooth=False, name="dome")
     # Structural gold ribs over dome

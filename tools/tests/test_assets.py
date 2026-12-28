@@ -1,4 +1,4 @@
-"""Check the model data that the desktop loads without starting Blender."""
+"""Check the model, sign, and font data that the desktop loads without starting Blender."""
 
 import json
 from pathlib import Path
@@ -6,7 +6,78 @@ import struct
 import unittest
 
 
-MODELS = Path(__file__).resolve().parents[2] / "assets" / "models"
+ROOT = Path(__file__).resolve().parents[2]
+MODELS = ROOT / "assets" / "models"
+TEXTURES = ROOT / "assets" / "textures"
+FONTS = (
+    ROOT / "src" / "ui" / "fonts" / "DoomResort-Slogan.ttf",
+    ROOT / "src" / "ui" / "fonts" / "DoomResort-Text.ttf",
+    ROOT / "src" / "ui" / "fonts" / "DoomResort-Slab.ttf",
+    ROOT / "tools" / "resort_assets" / "fonts" / "DoomResort-Enamel.ttf",
+)
+EXPECTED_GLYPHS = {
+    *range(0x20, 0x7F),
+    *range(0xA0, 0x149),
+    *range(0x14A, 0x17F),
+    *range(0x218, 0x21C),
+    *map(ord, "–—‘’“”„…"),
+}
+
+
+def read_ttf_cmap_and_advances(path: Path):
+    data = path.read_bytes()
+    num_tables = struct.unpack(">H", data[4:6])[0]
+    tables = {}
+    for i in range(num_tables):
+        tag, _, offset, length = struct.unpack(">4sIII", data[12 + i * 16 : 28 + i * 16])
+        tables[tag.decode("latin1")] = data[offset : offset + length]
+
+    num_hmetrics = struct.unpack(">H", tables["hhea"][34:36])[0]
+    hmtx = tables["hmtx"]
+    advances = [struct.unpack(">H", hmtx[i * 4 : i * 4 + 2])[0] for i in range(num_hmetrics)]
+    num_glyphs = struct.unpack(">H", tables["maxp"][4:6])[0]
+    if num_glyphs > num_hmetrics:
+        advances.extend([advances[-1]] * (num_glyphs - num_hmetrics))
+
+    cmap = tables["cmap"]
+    _, subtables = struct.unpack(">HH", cmap[:4])
+    mapping = {}
+    for i in range(subtables):
+        platform, encoding, offset = struct.unpack(">HHI", cmap[4 + i * 8 : 12 + i * 8])
+        fmt = struct.unpack(">H", cmap[offset : offset + 2])[0]
+        if (platform, encoding, fmt) == (3, 1, 4):
+            seg_count = struct.unpack(">H", cmap[offset + 6 : offset + 8])[0] // 2
+            pos = offset + 14
+            ends = struct.unpack(f">{seg_count}H", cmap[pos : pos + 2 * seg_count])
+            pos += 2 * seg_count + 2
+            starts = struct.unpack(f">{seg_count}H", cmap[pos : pos + 2 * seg_count])
+            pos += 2 * seg_count
+            deltas = struct.unpack(f">{seg_count}h", cmap[pos : pos + 2 * seg_count])
+            pos += 2 * seg_count
+            range_off_base = pos
+            range_offs = struct.unpack(f">{seg_count}H", cmap[pos : pos + 2 * seg_count])
+            for idx in range(seg_count):
+                if starts[idx] == 0xFFFF:
+                    break
+                for code in range(starts[idx], ends[idx] + 1):
+                    if range_offs[idx] == 0:
+                        gid = (code + deltas[idx]) & 0xFFFF
+                    else:
+                        gpos = range_off_base + idx * 2 + range_offs[idx] + (code - starts[idx]) * 2
+                        gid = struct.unpack(">H", cmap[gpos : gpos + 2])[0]
+                        if gid != 0:
+                            gid = (gid + deltas[idx]) & 0xFFFF
+                    if gid != 0:
+                        mapping[code] = gid
+            break
+    return mapping, advances
+
+
+def read_png_size(path: Path):
+    header = path.read_bytes()[:24]
+    if header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        raise ValueError(f"Invalid PNG header in {path.name}.")
+    return struct.unpack(">II", header[16:24])
 
 
 def read_model(path):
@@ -36,3 +107,26 @@ class ModelTests(unittest.TestCase):
             tops[material] = positions["max"][1]
         self.assertGreater(tops["HotWater"], tops["Wood"])
         self.assertLess(tops["HotWater"] - tops["Wood"], 0.03)
+
+    def test_embedded_and_sign_fonts_cover_expected_glyphs_with_tabular_digits(self):
+        for font in FONTS:
+            with self.subTest(font=font.name):
+                self.assertTrue(font.is_file())
+                cmap, advances = read_ttf_cmap_and_advances(font)
+                missing = EXPECTED_GLYPHS - cmap.keys()
+                self.assertEqual(missing, set())
+                digit_widths = {advances[cmap[ord(ch)]] for ch in "0123456789"}
+                self.assertEqual(len(digit_widths), 1)
+
+    def test_resort_sign_textures_match_their_panel_dimensions(self):
+        expected = {
+            "sign_arch.png": (1024, 252),
+            "sign_welcome.png": (768, 360),
+            "sign_congres.png": (768, 360),
+            "sign_palat.png": (1024, 248),
+            "sign_mici.png": (768, 210),
+            "sign_hotel.png": (768, 316),
+        }
+        for name, size in expected.items():
+            with self.subTest(sign=name):
+                self.assertEqual(read_png_size(TEXTURES / name), size)

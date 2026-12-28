@@ -72,7 +72,7 @@ pub(crate) fn game_window(profiles: &VideoProfiles) -> Window {
         (1280.0, 720.0)
     };
     Window {
-        title: "Doom Resort: Piscu Rosu '84".into(),
+        title: "Doom Resort: Piscu Roșu ’84".into(),
         resolution: size.into(),
         mode: settings.window_mode(),
         present_mode: settings.present_mode(),

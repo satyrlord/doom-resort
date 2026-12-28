@@ -1,4 +1,4 @@
-"""Tileable terrain textures and resort signs with fixed noise seeds."""
+"""Tileable terrain textures with fixed noise seeds, and the resort signs."""
 
 import math
 import os
@@ -7,61 +7,6 @@ import bpy
 import numpy as np
 
 from . import TEX_DIR
-
-
-FONT_5X7 = {
-    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-    "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
-    "C": ["01111", "10000", "10000", "10000", "10000", "10000", "01111"],
-    "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
-    "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
-    "G": ["01111", "10000", "10000", "10111", "10001", "10001", "01110"],
-    "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
-    "I": ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
-    "J": ["00111", "00010", "00010", "00010", "10010", "10010", "01100"],
-    "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
-    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
-    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
-    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-    "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
-    "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
-    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
-    "W": ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
-    "Y": ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
-    "0": ["01110", "10011", "10101", "10101", "11001", "10001", "01110"],
-    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-    "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-    "&": ["01100", "10010", "10100", "01000", "10101", "10010", "01101"],
-    "'": ["00100", "00100", "01000", "00000", "00000", "00000", "00000"],
-    "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
-    " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
-}
-
-
-def draw_text(img, text, cx, cy, scale_x, scale_y, color):
-    h, w, _ = img.shape
-    char_w = 6 * scale_x
-    total_w = len(text) * char_w - scale_x
-    start_x = int(cx - total_w / 2)
-    start_y = int(cy - 7 * scale_y / 2)
-    for idx, ch in enumerate(text.upper()):
-        glyph = FONT_5X7.get(ch, FONT_5X7[" "])
-        gx = start_x + idx * char_w
-        for r, row in enumerate(glyph):
-            for c, bit in enumerate(row):
-                if bit == "1":
-                    x0 = max(0, gx + c * scale_x)
-                    x1 = min(w, gx + (c + 1) * scale_x)
-                    y0 = max(0, start_y + r * scale_y)
-                    y1 = min(h, start_y + (r + 1) * scale_y)
-                    if x1 > x0 and y1 > y0:
-                        img[y0:y1, x0:x1] = color
 
 
 def save_png(rgb, filepath, colorspace="sRGB"):
@@ -204,75 +149,9 @@ def generate_textures():
     awn *= (0.93 + 0.07 * tileable_fbm(an, 12, 3, 66))[:, :, None]
     tex["awning_albedo"] = save_png(awn, os.path.join(TEX_DIR, "awning_albedo.png"), "sRGB")
 
-    # 6. Retro 1980s Resort Billboards & Signage (512x256)
-    def make_sign(bg, border, stripe, line1, line2, fg1, fg2, fname, seed):
-        img = np.zeros((256, 512, 3), dtype=np.float32)
-        img[:, :] = bg
-        # Subtle paper grain
-        g = tileable_fbm(256, 8, 3, seed)
-        grain_w = np.concatenate([g, g], axis=1)
-        img += (grain_w[:, :, None] - 0.5) * 0.04
-        # Border frame
-        img[:12, :] = border
-        img[-12:, :] = border
-        img[:, :12] = border
-        img[:, -12:] = border
-        # Diagonal vintage ski accent stripes in corners
-        yy_s, xx_s = np.mgrid[0:256, 0:512]
-        band = (xx_s + yy_s > 72) & (xx_s + yy_s < 96) & (yy_s < 90)
-        img[band] = stripe
-        band2 = (xx_s + yy_s > 670) & (xx_s + yy_s < 694) & (yy_s > 165)
-        img[band2] = stripe
-        # Bottom accent bar
-        img[196:212, 24:488] = stripe
-        draw_text(img, line1, 256, 86, 6, 7, fg1)
-        draw_text(img, line2, 256, 152, 4, 5, fg2)
-        return save_png(img, os.path.join(TEX_DIR, fname))
-
-    tex["sign_welcome"] = make_sign(
-        bg=[0.95, 0.90, 0.78],
-        border=[0.74, 0.12, 0.13],
-        stripe=[0.14, 0.25, 0.45],
-        line1="PISCU ROSU",
-        line2="STATIUNEA '84",
-        fg1=[0.74, 0.10, 0.11],
-        fg2=[0.12, 0.22, 0.42],
-        fname="sign_welcome.png",
-        seed=90,
-    )
-    tex["sign_mici"] = make_sign(
-        bg=[0.73, 0.12, 0.11],
-        border=[0.94, 0.77, 0.28],
-        stripe=[0.96, 0.91, 0.80],
-        line1="MICI &",
-        line2="VIN FIERT",
-        fg1=[0.98, 0.85, 0.34],
-        fg2=[0.98, 0.94, 0.85],
-        fname="sign_mici.png",
-        seed=91,
-    )
-    tex["sign_hotel"] = make_sign(
-        bg=[0.12, 0.20, 0.36],
-        border=[0.92, 0.72, 0.24],
-        stripe=[0.78, 0.15, 0.14],
-        line1="HOTEL",
-        line2="CARPATI '84",
-        fg1=[0.96, 0.80, 0.28],
-        fg2=[0.95, 0.93, 0.88],
-        fname="sign_hotel.png",
-        seed=92,
-    )
-    tex["sign_congres"] = make_sign(
-        bg=[0.66, 0.09, 0.11],
-        border=[0.95, 0.78, 0.25],
-        stripe=[0.95, 0.78, 0.25],
-        line1="CONGRESUL",
-        line2="DE SCHI '84",
-        fg1=[0.99, 0.88, 0.42],
-        fg2=[0.97, 0.93, 0.86],
-        fname="sign_congres.png",
-        seed=93,
-    )
+    # 6. Resort signs from tools/build_signs.py
+    for name in ("sign_arch", "sign_welcome", "sign_congres", "sign_palat", "sign_mici", "sign_hotel"):
+        tex[name] = bpy.data.images.load(os.path.join(TEX_DIR, f"{name}.png"))
 
     # 7. Stone Masonry Base texture (256x256)
     sn = 256

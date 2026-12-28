@@ -1,6 +1,7 @@
 //! Playlist selection, track changes and messages for the desktop controls.
 
 use super::{AudioEngine, AudioSettings, MusicMode, TrackRequest, TrackStatus, music};
+use crate::ui::type_face::{fit_label, has_glyph};
 use doom_resort::state::{AppState, GameMode};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -123,7 +124,7 @@ fn scan_tracks(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The embedded font has printable ASCII glyphs. Leave the actual file path intact.
+/// The embedded fonts have Latin glyphs. Leave the actual file path intact.
 fn track_label(path: &Path, index: usize) -> String {
     const LIMIT: usize = 32;
     let title = path
@@ -131,14 +132,10 @@ fn track_label(path: &Path, index: usize) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .trim();
-    if title.is_empty() || !title.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+    if title.is_empty() || !title.chars().all(has_glyph) {
         return format!("Custom Track {}", index + 1);
     }
-    if title.len() > LIMIT {
-        format!("{}...", &title[..LIMIT - 3])
-    } else {
-        title.to_string()
-    }
+    fit_label(title, LIMIT)
 }
 
 #[cfg(test)]
@@ -172,10 +169,11 @@ mod tests {
     fn long_or_unsupported_titles_fit_the_pause_menu_font() {
         assert_eq!(track_label(Path::new("one track.wav"), 0), "one track");
         assert_eq!(
-            track_label(Path::new("Poiana Brașov.mp3"), 1),
-            "Custom Track 2"
+            track_label(Path::new("Poiana Brașov.mp3"), 0),
+            "Poiana Brașov"
         );
-        let long = track_label(Path::new(&"A".repeat(150)), 2);
-        assert!(long.len() <= 32 && long.ends_with("..."));
+        assert_eq!(track_label(Path::new("Снежок.mp3"), 1), "Custom Track 2");
+        let long = track_label(Path::new(&"Ș".repeat(150)), 2);
+        assert!(long.chars().count() <= 32 && long.ends_with('…'));
     }
 }

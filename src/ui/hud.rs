@@ -7,11 +7,14 @@ use super::{
     format::{fmt_commas, fmt_lei},
     popups::PopupContainer,
     set_display, set_text,
-    widgets::spawn_music_toast,
+    type_face::{SMALL, slogan, text},
+    widgets::{band, notice, spawn_meter, spawn_music_toast},
 };
 use crate::audio::AudioSettings;
-use crate::ui::{COL_CREAM, COL_CRIMSON, COL_GOLD, COL_MUTED, COL_NAVY, COL_SNOW};
-use doom_resort::config::{COMBO_TIMEOUT, CRUSH_TIERS, RAM_MAX_STAMINA, ZONES, base_crush_tier};
+use crate::ui::{COL_BLUE, COL_INK, COL_PAPER, COL_PAPER_SHADE, COL_RED, COL_YELLOW};
+use doom_resort::config::{
+    COMBO_TIMEOUT, CRUSH_TIERS, CrushTierSpec, RAM_MAX_STAMINA, ZONES, base_crush_tier,
+};
 use doom_resort::snowball::Snowball;
 use doom_resort::state::{AppState, GameMode, GameSession, RunStats};
 
@@ -43,8 +46,44 @@ enum HudBar {
     Ram,
 }
 
+/// The ink in the box of one tier. Its height shows the state without color.
 #[derive(Component)]
-struct TierRowLabel(u8);
+struct TierBox {
+    spec: &'static CrushTierSpec,
+    state: TierState,
+}
+
+/// The foot band of the crush meter. It shows only while there is a badge.
+#[derive(Component)]
+struct RamBand;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TierState {
+    Locked,
+    Ram,
+    Reached,
+}
+
+impl TierState {
+    fn new(tier: u8, ball: &Snowball) -> Self {
+        if tier <= base_crush_tier(ball.radius) {
+            Self::Reached
+        } else if tier <= ball.effective_tier() {
+            Self::Ram
+        } else {
+            Self::Locked
+        }
+    }
+
+    /// Empty, half full, or full.
+    fn fill(self) -> Val {
+        Val::Percent(match self {
+            Self::Locked => 0.0,
+            Self::Ram => 50.0,
+            Self::Reached => 100.0,
+        })
+    }
+}
 
 pub fn spawn_hud_ui(mut commands: Commands) {
     commands
@@ -60,284 +99,283 @@ pub fn spawn_hud_ui(mut commands: Commands) {
             HudRoot,
         ))
         .with_children(|root| {
-            // Top-Left: Score, Combo Multiplier, LEI Damage, Bystanders
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(22.0),
-                    top: Val::Px(18.0),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(Val::Px(16.0), Val::Px(10.0)),
-                    border: UiRect::left(Val::Px(5.0)),
-                    row_gap: Val::Px(2.0),
-                    ..default()
-                },
-                BorderColor(COL_CRIMSON),
-                BorderRadius::all(Val::Px(4.0)),
-                BackgroundColor(COL_NAVY),
-            ))
-            .with_children(|tl| {
-                tl.spawn((
-                    Text::new("0"),
-                    TextFont {
-                        font_size: 42.0,
-                        ..default()
-                    },
-                    TextColor(COL_SNOW),
-                    HudLabel::Score,
-                ));
-                tl.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(10.0),
-                    ..default()
-                })
-                .with_children(|r| {
-                    r.spawn((
-                        Text::new("x1.0"),
-                        TextFont {
-                            font_size: 22.0,
-                            ..default()
-                        },
-                        TextColor(COL_GOLD),
-                        HudLabel::Combo,
-                    ));
-                    spawn_bar(r, HudBar::Combo, 110.0, 7.0, COL_GOLD, 0.0);
-                });
-                tl.spawn((
-                    Text::new("0 LEI"),
-                    TextFont {
-                        font_size: 18.0,
-                        ..default()
-                    },
-                    TextColor(COL_CREAM),
-                    HudLabel::Lei,
-                ));
-                tl.spawn((
-                    Text::new("0 guests tumbled"),
-                    TextFont {
-                        font_size: 14.0,
-                        ..default()
-                    },
-                    TextColor(COL_MUTED),
-                    HudLabel::Guests,
-                ));
-            });
-
-            // Top-Center: Zone label + progress bar + stacked destruction popups
-            root.spawn(Node {
-                position_type: PositionType::Absolute,
-                left: Val::Percent(25.0),
-                right: Val::Percent(25.0),
-                top: Val::Px(16.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(6.0),
-                ..default()
-            })
-            .with_children(|tc| {
-                tc.spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(Val::Px(18.0), Val::Px(6.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        row_gap: Val::Px(4.0),
-                        ..default()
-                    },
-                    BorderColor(COL_GOLD.with_alpha(0.5)),
-                    BorderRadius::all(Val::Px(4.0)),
-                    BackgroundColor(COL_NAVY),
-                ))
-                .with_children(|z| {
-                    z.spawn((
-                        Text::new(ZONES[0].name),
-                        TextFont {
-                            font_size: 16.0,
-                            ..default()
-                        },
-                        TextColor(COL_GOLD),
-                        HudLabel::Status(PlayStatus::Zone),
-                    ));
-                    spawn_bar(z, HudBar::Zone, 260.0, 6.0, COL_CRIMSON, 0.0);
-                });
-
-                spawn_music_toast(tc);
-
-                tc.spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(4.0),
-                        margin: UiRect::top(Val::Px(14.0)),
-                        ..default()
-                    },
-                    PopupContainer,
-                ));
-            });
-
+            spawn_score(root);
+            spawn_zone_and_notices(root);
             spawn_crush_meter(root);
             spawn_speed_panel(root);
         });
 }
 
-fn spawn_bar(
-    parent: &mut ChildBuilder,
-    marker: HudBar,
-    width: f32,
-    height: f32,
-    color: Color,
-    fill: f32,
-) {
-    parent
-        .spawn((
-            Node {
-                width: Val::Px(width),
-                height: Val::Px(height),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-            BorderRadius::all(Val::Px(3.0)),
-        ))
-        .with_children(|bar| {
-            bar.spawn((
-                Node {
-                    width: Val::Percent(fill),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                BackgroundColor(color),
-                BorderRadius::all(Val::Px(3.0)),
-                marker,
+fn padded(row_gap: f32) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+        row_gap: Val::Px(row_gap),
+        ..default()
+    }
+}
+
+fn spawn_score(root: &mut ChildBuilder) {
+    root.spawn(notice(Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(20.0),
+        top: Val::Px(16.0),
+        min_width: Val::Px(232.0),
+        ..default()
+    }))
+    .with_children(|plate| {
+        plate.spawn(padded(0.0)).with_children(|body| {
+            body.spawn((
+                Text::new("0"),
+                slogan(56.0),
+                TextColor(COL_RED),
+                HudLabel::Score,
+            ));
+            body.spawn((
+                Text::new("0 LEI"),
+                slogan(26.0),
+                TextColor(COL_INK),
+                HudLabel::Lei,
+            ));
+            body.spawn((
+                Text::new("0 guests tumbled"),
+                text(SMALL),
+                TextColor(COL_INK),
+                HudLabel::Guests,
             ));
         });
+        plate
+            .spawn(band(
+                COL_INK,
+                Node {
+                    column_gap: Val::Px(12.0),
+                    ..default()
+                },
+            ))
+            .with_children(|foot| {
+                foot.spawn((
+                    Text::new("×1.0"),
+                    slogan(26.0),
+                    TextColor(COL_YELLOW),
+                    HudLabel::Combo,
+                ));
+                spawn_meter(foot, Val::Px(120.0), 8.0, COL_RED, HudBar::Combo);
+            });
+    });
+}
+
+fn spawn_zone_and_notices(root: &mut ChildBuilder) {
+    root.spawn(Node {
+        position_type: PositionType::Absolute,
+        left: Val::Percent(25.0),
+        right: Val::Percent(25.0),
+        top: Val::Px(16.0),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        row_gap: Val::Px(6.0),
+        ..default()
+    })
+    .with_children(|column| {
+        column
+            .spawn(notice(Node {
+                min_width: Val::Px(300.0),
+                ..default()
+            }))
+            .with_children(|plate| {
+                plate
+                    .spawn(band(
+                        COL_BLUE,
+                        Node {
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                    ))
+                    .with_child((
+                        Text::new(ZONES[0].name),
+                        slogan(26.0),
+                        TextColor(COL_PAPER),
+                        HudLabel::Status(PlayStatus::Zone),
+                    ));
+                spawn_meter(plate, Val::Percent(100.0), 8.0, COL_RED, HudBar::Zone);
+            });
+
+        spawn_music_toast(column);
+
+        column.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(4.0),
+                margin: UiRect::top(Val::Px(14.0)),
+                ..default()
+            },
+            PopupContainer,
+        ));
+    });
 }
 
 fn spawn_crush_meter(root: &mut ChildBuilder) {
-    root.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(22.0),
-            top: Val::Percent(22.0),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::FlexEnd,
-            padding: UiRect::all(Val::Px(14.0)),
-            border: UiRect::right(Val::Px(4.0)),
-            row_gap: Val::Px(6.0),
-            ..default()
-        },
-        BorderColor(COL_GOLD),
-        BorderRadius::all(Val::Px(4.0)),
-        BackgroundColor(COL_NAVY),
-    ))
-    .with_children(|rt| {
-        rt.spawn((
+    root.spawn(notice(Node {
+        position_type: PositionType::Absolute,
+        right: Val::Px(20.0),
+        top: Val::Percent(22.0),
+        ..default()
+    }))
+    .with_children(|plate| {
+        plate.spawn(band(COL_INK, Node::default())).with_child((
             Text::new("CRUSH-O-METER"),
-            TextFont {
-                font_size: 14.0,
-                ..default()
-            },
-            TextColor(COL_GOLD),
+            slogan(22.0),
+            TextColor(COL_PAPER),
         ));
-        rt.spawn((
-            Text::new("2.0m"),
-            TextFont {
-                font_size: 24.0,
+        plate
+            .spawn(Node {
+                column_gap: Val::Px(14.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
                 ..default()
-            },
-            TextColor(COL_SNOW),
-            HudLabel::Status(PlayStatus::Diameter),
-        ));
-        rt.spawn((
+            })
+            .with_children(|body| {
+                body.spawn((
+                    Node {
+                        width: Val::Px(14.0),
+                        align_items: AlignItems::FlexEnd,
+                        ..default()
+                    },
+                    BackgroundColor(COL_PAPER_SHADE),
+                ))
+                .with_child((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(10.0),
+                        ..default()
+                    },
+                    BackgroundColor(COL_RED),
+                    HudBar::Diameter,
+                ));
+                body.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(5.0),
+                    ..default()
+                })
+                .with_children(|list| {
+                    list.spawn((
+                        Text::new("2.0 m"),
+                        slogan(38.0),
+                        TextColor(COL_INK),
+                        HudLabel::Status(PlayStatus::Diameter),
+                    ));
+                    for spec in CRUSH_TIERS.iter().rev() {
+                        spawn_tier(list, spec);
+                    }
+                });
+            });
+        // The band is the last item in the plate, so nothing moves when it appears.
+        plate
+            .spawn((
+                band(
+                    COL_INK,
+                    Node {
+                        display: Display::None,
+                        ..default()
+                    },
+                ),
+                RamBand,
+            ))
+            .with_child((
+                Text::new(""),
+                slogan(20.0),
+                TextColor(COL_YELLOW),
+                HudLabel::Status(PlayStatus::Ram),
+            ));
+    });
+}
+
+fn spawn_tier(list: &mut ChildBuilder, spec: &'static CrushTierSpec) {
+    list.spawn(Node {
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(8.0),
+        ..default()
+    })
+    .with_children(|row| {
+        row.spawn((
             Node {
-                width: Val::Px(14.0),
-                height: Val::Px(140.0),
+                width: Val::Px(16.0),
+                height: Val::Px(16.0),
+                border: UiRect::all(Val::Px(2.0)),
                 align_items: AlignItems::FlexEnd,
                 ..default()
             },
-            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-            BorderRadius::all(Val::Px(4.0)),
+            BorderColor(COL_INK),
         ))
-        .with_children(|bar| {
-            bar.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(10.0),
-                    ..default()
-                },
-                BackgroundColor(COL_CRIMSON),
-                BorderRadius::all(Val::Px(4.0)),
-                HudBar::Diameter,
-            ));
-        });
-
-        for spec in CRUSH_TIERS.iter().rev() {
-            rt.spawn((
-                Text::new(format!("{}: {}", spec.tier, spec.label)),
-                TextFont {
-                    font_size: 13.0,
-                    ..default()
-                },
-                TextColor(COL_MUTED),
-                TierRowLabel(spec.tier),
-            ));
-        }
-
-        rt.spawn((
-            Text::new(""),
-            TextFont {
-                font_size: 14.0,
+        .with_child((
+            Node {
+                width: Val::Percent(100.0),
+                height: TierState::Locked.fill(),
                 ..default()
             },
-            TextColor(COL_GOLD),
-            HudLabel::Status(PlayStatus::Ram),
+            BackgroundColor(COL_RED),
+            TierBox {
+                spec,
+                state: TierState::Locked,
+            },
+        ));
+        row.spawn((
+            Text::new(format!("{}. {}", spec.tier, spec.label)),
+            text(SMALL),
+            TextColor(COL_INK),
         ));
     });
 }
 
 fn spawn_speed_panel(root: &mut ChildBuilder) {
-    root.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(22.0),
-            bottom: Val::Px(20.0),
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
-            row_gap: Val::Px(4.0),
-            ..default()
-        },
-        BorderRadius::all(Val::Px(4.0)),
-        BackgroundColor(COL_NAVY),
-    ))
-    .with_children(|bl| {
-        bl.spawn((
-            Text::new("14 m/s"),
-            TextFont {
-                font_size: 20.0,
+    root.spawn(notice(Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(20.0),
+        bottom: Val::Px(18.0),
+        min_width: Val::Px(232.0),
+        ..default()
+    }))
+    .with_children(|plate| {
+        plate.spawn(padded(2.0)).with_children(|body| {
+            body.spawn((
+                Text::new("14 m/s"),
+                slogan(34.0),
+                TextColor(COL_INK),
+                HudLabel::Status(PlayStatus::Speed),
+            ));
+            body.spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
                 ..default()
-            },
-            TextColor(COL_SNOW),
-            HudLabel::Status(PlayStatus::Speed),
-        ));
-        spawn_bar(bl, HudBar::Ram, 160.0, 8.0, COL_GOLD, 100.0);
-        bl.spawn((
+            })
+            .with_children(|ram| {
+                ram.spawn((Text::new("Ram"), text(SMALL), TextColor(COL_INK)));
+                spawn_meter(ram, Val::Px(158.0), 10.0, COL_RED, HudBar::Ram);
+            });
+        });
+        plate.spawn(band(COL_INK, Node::default())).with_child((
             Text::new("Resort Soundtrack [M]"),
-            TextFont {
-                font_size: 12.0,
-                ..default()
-            },
-            TextColor(COL_MUTED),
+            text(SMALL),
+            TextColor(COL_PAPER),
             HudLabel::Status(PlayStatus::Music),
         ));
     });
 }
+
+type TierFilter = (Without<HudRoot>, Without<HudBar>);
+type RamBandFilter = (
+    With<RamBand>,
+    Without<HudRoot>,
+    Without<HudBar>,
+    Without<TierBox>,
+);
 
 #[derive(SystemParam)]
 pub struct Hud<'w, 's> {
     root: Query<'w, 's, &'static mut Node, With<HudRoot>>,
     bars: Query<'w, 's, (&'static HudBar, &'static mut Node), Without<HudRoot>>,
     labels: Query<'w, 's, (&'static HudLabel, &'static mut Text)>,
-    tiers: Query<'w, 's, (&'static TierRowLabel, &'static mut TextColor)>,
+    tiers: Query<'w, 's, (&'static mut TierBox, &'static mut Node), TierFilter>,
+    ram_band: Query<'w, 's, &'static mut Node, RamBandFilter>,
 }
 
 /// Only the rounded numbers and badges can change the visible text.
@@ -358,9 +396,14 @@ impl Readout {
     fn zone_label(&self) -> String {
         let name = ZONES[usize::from(self.zone - 1)].name;
         match self.lap {
-            Some(lap) => format!("{name}  (LAP {lap})"),
+            Some(lap) => format!("{name}  –  LAP {lap}"),
             None => name.to_string(),
         }
+    }
+
+    fn guests_label(&self) -> String {
+        let noun = if self.guests == 1 { "guest" } else { "guests" };
+        format!("{} {noun} tumbled", self.guests)
     }
 
     fn music_label(audio: &AudioSettings) -> String {
@@ -417,19 +460,20 @@ impl Hud<'_, '_> {
         for (label, mut text) in &mut self.labels {
             let value = match label {
                 HudLabel::Score => fmt_commas(values.score),
-                HudLabel::Combo => format!("x{:.1}", stats.multiplier()),
+                HudLabel::Combo => format!("×{:.1}", stats.multiplier()),
                 HudLabel::Lei => fmt_lei(values.lei),
-                HudLabel::Guests => {
-                    let noun = if values.guests == 1 {
-                        "guest"
-                    } else {
-                        "guests"
-                    };
-                    format!("{} {noun} tumbled", values.guests)
-                }
+                HudLabel::Guests => values.guests_label(),
                 HudLabel::Status(status) => status.text(values, audio),
             };
             set_text(&mut text, &value);
+        }
+        for mut band in &mut self.ram_band {
+            let display = if values.ram.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            set_display(&mut band, display);
         }
     }
 
@@ -453,18 +497,11 @@ impl Hud<'_, '_> {
     }
 
     fn display_tiers(&mut self, ball: &Snowball) {
-        let base_tier = base_crush_tier(ball.radius);
-        let eff_tier = ball.effective_tier();
-        for (row, mut col) in &mut self.tiers {
-            let color = if row.0 <= base_tier {
-                COL_CREAM
-            } else if row.0 == eff_tier && ball.ramming {
-                COL_GOLD
-            } else {
-                COL_MUTED.with_alpha(0.45)
-            };
-            if col.0 != color {
-                col.0 = color;
+        for (mut tier, mut node) in &mut self.tiers {
+            let state = TierState::new(tier.spec.tier, ball);
+            if tier.state != state {
+                tier.state = state;
+                node.height = state.fill();
             }
         }
     }
@@ -474,7 +511,7 @@ impl PlayStatus {
     fn text(&self, values: &Readout, audio: &AudioSettings) -> String {
         match self {
             Self::Zone => values.zone_label(),
-            Self::Diameter => format!("{:.1}m", values.diameter_tenths as f32 * 0.1),
+            Self::Diameter => format!("{:.1} m", values.diameter_tenths as f32 * 0.1),
             Self::Ram => values.ram.to_string(),
             Self::Speed => format!("{} m/s", values.speed),
             Self::Music => Readout::music_label(audio),
@@ -484,9 +521,9 @@ impl PlayStatus {
 
 fn ram_badge(ball: &Snowball) -> &'static str {
     if ball.ramming {
-        "RT +1 RAM TIER!"
+        "RAM: +1 TIER"
     } else if ball.scooping {
-        "SCOOP-DRIFT WIDE!"
+        "SCOOP-DRIFT: WIDE"
     } else {
         ""
     }
@@ -519,7 +556,11 @@ fn hud_updates_the_score_zone_and_stamina_independently() {
     let world = app.world_mut();
     let mut labels = world.query::<&Text>();
     assert!(labels.iter(world).any(|text| text.0 == "1,234"));
-    assert!(labels.iter(world).any(|text| text.0.ends_with("  (LAP 2)")));
+    assert!(
+        labels
+            .iter(world)
+            .any(|text| text.0.ends_with("  –  LAP 2"))
+    );
     let mut bars = world.query::<(&HudBar, &Node)>();
     assert!(
         bars.iter(world)
@@ -529,6 +570,53 @@ fn hud_updates_the_score_zone_and_stamina_independently() {
         bars.iter(world)
             .any(|(bar, node)| matches!(bar, HudBar::Ram) && node.width == Val::Percent(25.0))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn tier_boxes_show_reached_ram_and_locked_tiers_without_color() {
+    let mut app = App::new();
+    app.init_resource::<AudioSettings>()
+        .init_resource::<RunStats>()
+        .init_resource::<GameSession>()
+        .insert_resource(State::new(AppState::Playing))
+        .add_systems(Startup, spawn_hud_ui)
+        .add_systems(Update, update_hud);
+    let entity = app.world_mut().spawn(Snowball::default()).id();
+    for (radius, ramming, expected) in [
+        (
+            CRUSH_TIERS[1].min_radius,
+            false,
+            [100.0, 100.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            CRUSH_TIERS[1].min_radius,
+            true,
+            [100.0, 100.0, 50.0, 0.0, 0.0],
+        ),
+        // The tiers lock again after the ball shrinks and the ram ends.
+        (
+            CRUSH_TIERS[0].min_radius,
+            false,
+            [100.0, 0.0, 0.0, 0.0, 0.0],
+        ),
+        (CRUSH_TIERS[4].min_radius, true, [100.0; 5]),
+    ] {
+        let world = app.world_mut();
+        let mut ball = world.get_mut::<Snowball>(entity).unwrap();
+        ball.radius = radius;
+        ball.ramming = ramming;
+        app.update();
+        let world = app.world_mut();
+        let mut boxes: Vec<_> = world
+            .query::<(&TierBox, &Node)>()
+            .iter(world)
+            .map(|(tier, node)| (tier.spec.tier, node.height))
+            .collect();
+        boxes.sort_by_key(|(tier, _)| *tier);
+        let fills: Vec<_> = boxes.into_iter().map(|(_, height)| height).collect();
+        assert_eq!(fills, expected.map(Val::Percent));
+    }
 }
 
 #[cfg(test)]

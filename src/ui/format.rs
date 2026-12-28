@@ -33,14 +33,14 @@ pub fn mode_label(mode: GameMode) -> &'static str {
 
 pub fn stamp_label(total_lei: u64) -> &'static str {
     if total_lei >= 40_000_000 {
-        "PLAN DEPASIT 420%!"
+        "PLAN DEPĂȘIT 420%!"
     } else if total_lei >= 20_000_000 {
-        "CATASTROFA FESTIVA!"
+        "CATASTROFĂ FESTIVĂ!"
     } else if total_lei >= 8_000_000 {
-        "TOVARASUL AVALANSA!"
+        "TOVARĂȘUL AVALANȘĂ!"
     } else if total_lei >= 2_500_000 {
         "AVIZ FAVORABIL!"
     } else {
-        "INCALZIRE DE SEZON"
+        "ÎNCĂLZIRE DE SEZON"
     }
 }

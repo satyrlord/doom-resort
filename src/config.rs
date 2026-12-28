@@ -45,7 +45,7 @@ pub struct ZoneInfo {
 pub const ZONES: [ZoneInfo; 4] = [
     ZoneInfo {
         index: 1,
-        name: "ZONE 1: VARFUL CETATII",
+        name: "ZONE 1: VÎRFUL CETĂȚII",
         end_d: ZONE_1_END,
     },
     ZoneInfo {
@@ -60,7 +60,7 @@ pub const ZONES: [ZoneInfo; 4] = [
     },
     ZoneInfo {
         index: 4,
-        name: "ZONE 4: PIATA CONGRESULUI",
+        name: "ZONE 4: PIAȚA CONGRESULUI",
         end_d: TOUR_DISTANCE,
     },
 ];

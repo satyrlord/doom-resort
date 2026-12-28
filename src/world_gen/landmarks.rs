@@ -14,7 +14,7 @@ impl Segment<'_, '_, '_> {
             0.0,
             1.0,
             Destructible {
-                name: "Piscu Rosu Arch",
+                name: "Piscu Roșu Arch",
                 category: ItemCategory::Landmark,
                 lei_value: 900_000,
                 score_value: 1400,
@@ -97,7 +97,7 @@ impl Segment<'_, '_, '_> {
             0.0,
             1.0,
             Destructible {
-                name: "Palatul Sporturilor '84",
+                name: "Palatul Sporturilor ’84",
                 category: ItemCategory::Landmark,
                 lei_value: 25_000_000,
                 score_value: 12_000,

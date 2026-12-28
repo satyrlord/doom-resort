@@ -23,10 +23,25 @@ pub(crate) enum Target {
     NextPage,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Popup {
+    Item(usize),
+    NextPage(usize),
+}
+
+impl Popup {
+    pub(super) fn page(self) -> usize {
+        match self {
+            Self::Item(index) => index / PAGE_SIZE,
+            Self::NextPage(page) => page,
+        }
+    }
+}
+
 #[derive(Resource)]
 pub(super) struct Editor {
     focus: Target,
-    popup: Option<usize>,
+    popup: Option<Popup>,
     draft: VideoProfiles,
     feedback: Feedback,
 }
@@ -56,8 +71,8 @@ impl Editor {
     fn step(&mut self, fields: &Fields, adapters: &Adapters, delta: isize, horizontal: bool) {
         if let Target::Row(i) = self.focus {
             let field = &fields.0[i];
-            if let Some(selected) = self.popup {
-                self.popup = Some(field.step(selected, delta));
+            if let Some(popup) = self.popup {
+                self.popup = Some(Popup::Item(step_popup(field, popup, delta)));
                 return;
             }
             if horizontal {
@@ -90,16 +105,25 @@ impl Editor {
         }
     }
 
+    fn advance_page(&mut self, field: &Field, page: usize) {
+        let pages = field.choices.len().div_ceil(PAGE_SIZE);
+        let start = ((page + 1) % pages) * PAGE_SIZE;
+        let index = if field.choices[start].enabled {
+            start
+        } else {
+            field.step(start, 1)
+        };
+        self.popup = Some(Popup::Item(index));
+    }
+
     fn confirm_row(&mut self, field: &Field, adapters: &Adapters) {
         let selected = field.selected(&self.draft);
-        if let Some(index) = self.popup {
-            self.select(field, index, adapters);
-        } else if field.toggle {
-            self.select(field, 1 - selected, adapters);
-        } else if field.choices[selected].enabled {
-            self.popup = Some(selected);
-        } else {
-            self.popup = Some(field.step(selected, 1));
+        match self.popup {
+            Some(Popup::Item(index)) => self.select(field, index, adapters),
+            Some(Popup::NextPage(page)) => self.advance_page(field, page),
+            None if field.toggle => self.select(field, 1 - selected, adapters),
+            None if field.choices[selected].enabled => self.popup = Some(Popup::Item(selected)),
+            None => self.popup = Some(Popup::Item(field.step(selected, 1))),
         }
     }
 
@@ -160,17 +184,16 @@ impl Editor {
         fields: &Fields,
         adapters: &Adapters,
     ) {
-        let Target::Row(i) = self.focus else { return };
+        let (Target::Row(i), Some(popup)) = (self.focus, self.popup) else {
+            return;
+        };
         let row = &fields.0[i];
         match target {
             Target::Item(owner, index) if owner == i => {
                 self.point_at_item(row, index, pressed, adapters);
             }
-            Target::NextPage if pressed => {
-                let pages = row.choices.len().div_ceil(PAGE_SIZE);
-                let next = (self.popup.unwrap_or_default() / PAGE_SIZE + 1) % pages;
-                self.popup = Some(next * PAGE_SIZE);
-            }
+            Target::NextPage if pressed => self.advance_page(row, popup.page()),
+            Target::NextPage => self.popup = Some(Popup::NextPage(popup.page())),
             _ if pressed => self.popup = None,
             _ => {}
         }
@@ -180,7 +203,22 @@ impl Editor {
         if pressed {
             self.select(field, index, adapters);
         } else if field.choices[index].enabled {
-            self.popup = Some(index);
+            self.popup = Some(Popup::Item(index));
+        }
+    }
+}
+
+fn step_popup(field: &Field, popup: Popup, delta: isize) -> usize {
+    match popup {
+        Popup::Item(selected) => field.step(selected, delta),
+        Popup::NextPage(page) => {
+            let count = field.choices.len();
+            let anchor = if delta > 0 {
+                (page * PAGE_SIZE + count - 1) % count
+            } else {
+                ((page + 1) * PAGE_SIZE).min(count) % count
+            };
+            field.step(anchor, delta)
         }
     }
 }

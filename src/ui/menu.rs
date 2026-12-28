@@ -4,12 +4,12 @@ use bevy::{app::AppExit, ecs::system::SystemParam, prelude::*};
 
 use super::format::{fmt_commas, fmt_time, mode_label};
 use super::{
-    ButtonStyle, COL_CREAM, COL_CRIMSON, COL_CRIMSON_HOVER, COL_GOLD, COL_MUTED, COL_NAVY,
-    COL_NAVY_SOLID, COL_TEAL, MouseChanges, button_action, move_focus,
-};
-use super::{
-    set_display, set_text,
-    widgets::{spawn_menu_button, spawn_music_toast},
+    COL_BLUE, COL_GREY, COL_INK, COL_PAPER, COL_RED, COL_SCRIM, COL_YELLOW, MouseChanges,
+    button_action,
+    key_hints::spawn_key_hints,
+    move_focus, set_display, set_text,
+    type_face::{BODY, slogan, text},
+    widgets::{band, notice, paint_focus, spawn_menu_button, spawn_music_toast, spawn_row_button},
 };
 use crate::audio::{AudioAction, AudioSettings};
 use crate::input::MenuInput;
@@ -72,165 +72,136 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<AudioSettings>) {
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                padding: UiRect::all(Val::Px(28.0)),
                 ..default()
             },
             GlobalZIndex(10),
             MenuRoot,
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(Val::Px(44.0), Val::Px(22.0)),
-                    border: UiRect::all(Val::Px(3.0)),
-                    ..default()
-                },
-                BorderColor(COL_GOLD),
-                BorderRadius::all(Val::Px(6.0)),
-                BackgroundColor(COL_NAVY),
-            ))
-            .with_children(|banner| {
-                banner.spawn((
-                    Node {
-                        width: Val::Px(380.0),
-                        height: Val::Px(6.0),
-                        margin: UiRect::bottom(Val::Px(10.0)),
-                        ..default()
-                    },
-                    BackgroundColor(COL_CRIMSON),
-                ));
-                banner.spawn((
-                    Text::new("DOOM RESORT"),
-                    TextFont {
-                        font_size: 62.0,
-                        ..default()
-                    },
-                    TextColor(COL_CREAM),
-                ));
-                banner.spawn((
-                    Text::new("STATIUNEA PISCU ROSU '84"),
-                    TextFont {
-                        font_size: 23.0,
-                        ..default()
-                    },
-                    TextColor(COL_GOLD),
-                ));
-                banner.spawn((
-                    Text::new("Flatten the resort. Zero traps. Maximum Balkan brass."),
-                    TextFont {
-                        font_size: 15.0,
-                        ..default()
-                    },
-                    TextColor(COL_MUTED),
-                    Node {
-                        margin: UiRect::top(Val::Px(6.0)),
-                        ..default()
-                    },
-                ));
-            });
-
-            root.spawn((
-                Node {
-                    display: Display::None,
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    width: Val::Px(700.0),
-                    max_width: Val::Percent(100.0),
-                    padding: UiRect::all(Val::Px(20.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    row_gap: Val::Px(8.0),
-                    ..default()
-                },
-                BorderColor(COL_GOLD),
-                BorderRadius::all(Val::Px(6.0)),
-                BackgroundColor(COL_NAVY),
-                HighScoresPanel,
-            ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Text::new("TOP 10 -- PROCESE-VERBALE DE DAUNE"),
-                    TextFont {
-                        font_size: 20.0,
-                        ..default()
-                    },
-                    TextColor(COL_GOLD),
-                ));
-                panel.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        display: Display::Grid,
-                        grid_template_columns: RepeatedGridTrack::auto(6),
-                        column_gap: Val::Px(14.0),
-                        row_gap: Val::Px(4.0),
-                        ..default()
-                    },
-                    ScoresListContainer,
-                ));
-            });
-
+            spawn_poster(root);
+            // The resort stays in view beside the poster.
             root.spawn(Node {
+                flex_grow: 1.0,
                 flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(14.0),
+                align_items: AlignItems::Stretch,
+                row_gap: Val::Px(12.0),
+                padding: UiRect::all(Val::Px(20.0)),
                 ..default()
             })
-            .with_children(|bottom| {
-                spawn_music_toast(bottom);
-                bottom
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(14.0),
-                        flex_wrap: FlexWrap::Wrap,
-                        justify_content: JustifyContent::Center,
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        spawn_menu_button(
-                            row,
-                            "START RESORT TOUR (5 MIN)",
-                            260.0,
-                            MenuAction::StartTour,
-                        );
-                        spawn_menu_button(row, "ENDLESS CARNIVAL", 200.0, MenuAction::StartEndless);
-                        spawn_menu_button(row, "HIGH SCORES", 155.0, MenuAction::ToggleScores);
-                        spawn_menu_button(row, "OPTIONS", 138.0, MenuAction::Options);
-                        spawn_menu_button(row, "QUIT", 100.0, MenuAction::Quit);
-                    });
-
-                bottom
-                    .spawn((
-                        Node {
-                            padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BorderColor(COL_CREAM.with_alpha(0.25)),
-                        BorderRadius::all(Val::Px(4.0)),
-                        BackgroundColor(COL_NAVY),
-                    ))
-                    .with_children(|hint| {
-                        hint.spawn((
-                            Text::new(
-                                "LS / A-D Steer  |  LT / S Brake & Carve  |  \
-                                RT / W Ram (+1 Tier)  |  A / Space Hop & Slam  |  \
-                                B / Shift Scoop-Drift  |  M Music",
-                            ),
-                            TextFont {
-                                font_size: 14.0,
-                                ..default()
-                            },
-                            TextColor(COL_CREAM),
-                        ));
-                    });
+            .with_children(|side| {
+                spawn_scores_panel(side);
+                side.spawn(Node {
+                    flex_grow: 1.0,
+                    ..default()
+                });
+                side.spawn(Node {
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                })
+                .with_children(spawn_music_toast);
+                spawn_key_hints(side);
             });
         });
 
     spawn_pause_overlay(&mut commands, &session);
+}
+
+fn spawn_poster(root: &mut ChildBuilder) {
+    root.spawn((
+        Node {
+            width: Val::Px(400.0),
+            height: Val::Percent(100.0),
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Column,
+            border: UiRect::right(Val::Px(2.0)),
+            ..default()
+        },
+        BorderColor(COL_INK),
+        BackgroundColor(COL_PAPER),
+    ))
+    .with_children(|poster| {
+        poster
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::axes(Val::Px(28.0), Val::Px(22.0)),
+                    ..default()
+                },
+                BackgroundColor(COL_RED),
+            ))
+            .with_children(|title| {
+                // Both words fill the width of the poster.
+                for (word, size) in [("DOOM", 152.0), ("RESORT", 116.0)] {
+                    title.spawn((
+                        Text::new(word),
+                        slogan(size),
+                        TextColor(COL_YELLOW),
+                        // Pull the lines together. A capital needs only 0.7 of the size.
+                        Node {
+                            margin: UiRect::vertical(Val::Px(size * -0.16)),
+                            ..default()
+                        },
+                    ));
+                }
+                title.spawn((
+                    Text::new("STAȚIUNEA PISCU ROȘU"),
+                    slogan(30.0),
+                    TextColor(COL_PAPER),
+                    Node {
+                        margin: UiRect::top(Val::Px(24.0)),
+                        ..default()
+                    },
+                ));
+            });
+        poster
+            .spawn(Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(24.0)),
+                row_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|list| {
+                use MenuAction::*;
+                for (label, action) in [
+                    ("RESORT TOUR, 5 MIN", StartTour),
+                    ("ENDLESS CARNIVAL", StartEndless),
+                    ("HIGH SCORES", ToggleScores),
+                    ("OPTIONS", Options),
+                    ("QUIT", Quit),
+                ] {
+                    spawn_menu_button(list, label, 34.0, action);
+                }
+            });
+    });
+}
+
+fn spawn_scores_panel(side: &mut ChildBuilder) {
+    side.spawn((
+        notice(Node {
+            display: Display::None,
+            ..default()
+        }),
+        HighScoresPanel,
+    ))
+    .with_children(|panel| {
+        panel.spawn(band(COL_BLUE, Node::default())).with_child((
+            Text::new("HIGH SCORES"),
+            slogan(30.0),
+            TextColor(COL_PAPER),
+        ));
+        panel.spawn((
+            Node {
+                display: Display::Grid,
+                grid_template_columns: RepeatedGridTrack::auto(6),
+                justify_content: JustifyContent::SpaceBetween,
+                column_gap: Val::Px(18.0),
+                row_gap: Val::Px(5.0),
+                padding: UiRect::axes(Val::Px(18.0), Val::Px(14.0)),
+                ..default()
+            },
+            ScoresListContainer,
+        ));
+    });
 }
 
 fn spawn_pause_overlay(commands: &mut Commands, session: &AudioSettings) {
@@ -244,71 +215,80 @@ fn spawn_pause_overlay(commands: &mut Commands, session: &AudioSettings) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.05, 0.11, 0.68)),
+            BackgroundColor(COL_SCRIM),
             GlobalZIndex(25),
             PauseRoot,
         ))
         .with_children(|overlay| {
             overlay
-                .spawn((
-                    Node {
-                        width: Val::Px(460.0),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(10.0),
-                        padding: UiRect::all(Val::Px(26.0)),
-                        border: UiRect::all(Val::Px(3.0)),
-                        ..default()
-                    },
-                    BorderColor(COL_GOLD),
-                    BorderRadius::all(Val::Px(6.0)),
-                    BackgroundColor(COL_NAVY_SOLID),
-                ))
-                .with_children(|card| {
-                    card.spawn((
-                        Text::new("PAUSED"),
-                        TextFont {
-                            font_size: 38.0,
-                            ..default()
-                        },
-                        TextColor(COL_GOLD),
-                    ));
-                    card.spawn((
-                        Text::new("Source: Resort Soundtrack"),
-                        TextFont {
-                            font_size: 15.0,
-                            ..default()
-                        },
-                        TextColor(COL_TEAL),
-                        PauseMusicLabel,
-                    ));
-                    use PauseAction::*;
-                    spawn_menu_button(card, "RESUME", 340.0, Resume);
-                    spawn_menu_button(card, "OPTIONS", 340.0, Options);
-                    spawn_menu_button(card, "SWITCH MUSIC SOURCE", 340.0, SwitchSource);
-
-                    for (down, toggle, up) in [
-                        (MusicVolDown, ToggleMusic, MusicVolUp),
-                        (SfxVolDown, ToggleSound, SfxVolUp),
-                    ] {
-                        let label = toggle.volume_label(session).unwrap_or_default();
-                        card.spawn(Node {
-                            width: Val::Px(340.0),
-                            justify_content: JustifyContent::SpaceBetween,
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            spawn_menu_button(row, "-", 60.0, down);
-                            spawn_menu_button(row, &label, 204.0, toggle);
-                            spawn_menu_button(row, "+", 60.0, up);
-                        });
-                    }
-
-                    spawn_menu_button(card, "FINISH & PRINT REPORT", 340.0, FinishReport);
-                    spawn_menu_button(card, "RESTART RUN", 340.0, Restart);
-                    spawn_menu_button(card, "MAIN MENU", 340.0, MainMenu);
-                });
+                .spawn(notice(Node {
+                    width: Val::Px(400.0),
+                    ..default()
+                }))
+                .with_children(|card| spawn_pause_card(card, session));
         });
+}
+
+fn spawn_pause_card(card: &mut ChildBuilder, session: &AudioSettings) {
+    use PauseAction::*;
+    card.spawn(band(
+        COL_RED,
+        Node {
+            padding: UiRect::axes(Val::Px(28.0), Val::Px(6.0)),
+            ..default()
+        },
+    ))
+    .with_child((Text::new("PAUSED"), slogan(48.0), TextColor(COL_PAPER)));
+    card.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        padding: UiRect::axes(Val::Px(12.0), Val::Px(16.0)),
+        row_gap: Val::Px(4.0),
+        ..default()
+    })
+    .with_children(|list| {
+        spawn_menu_button(list, "RESUME", 28.0, Resume);
+        spawn_menu_button(list, "OPTIONS", 28.0, Options);
+        spawn_menu_button(list, "SWITCH MUSIC SOURCE", 28.0, SwitchSource);
+        list.spawn((
+            Text::new("Source: Resort Soundtrack"),
+            text(BODY),
+            TextColor(COL_GREY),
+            PauseMusicLabel,
+            Node {
+                margin: UiRect::new(Val::Px(18.0), Val::ZERO, Val::ZERO, Val::Px(6.0)),
+                ..default()
+            },
+        ));
+        for (down, toggle, up) in [
+            (MusicVolDown, ToggleMusic, MusicVolUp),
+            (SfxVolDown, ToggleSound, SfxVolUp),
+        ] {
+            let label = toggle.volume_label(session).unwrap_or_default();
+            list.spawn(Node {
+                display: Display::Grid,
+                grid_template_columns: vec![
+                    GridTrack::px(52.0),
+                    GridTrack::fr(1.0),
+                    GridTrack::px(52.0),
+                ],
+                column_gap: Val::Px(6.0),
+                padding: UiRect::horizontal(Val::Px(18.0)),
+                ..default()
+            })
+            .with_children(|row| {
+                spawn_row_button(row, "–", 24.0, down);
+                spawn_row_button(row, &label, 24.0, toggle);
+                spawn_row_button(row, "+", 24.0, up);
+            });
+        }
+        list.spawn(Node {
+            height: Val::Px(4.0),
+            ..default()
+        });
+        spawn_menu_button(list, "FINISH RUN", 28.0, FinishReport);
+        spawn_menu_button(list, "RESTART RUN", 28.0, Restart);
+        spawn_menu_button(list, "MAIN MENU", 28.0, MainMenu);
+    });
 }
 
 type PausePanel = (With<PauseRoot>, Without<MenuRoot>, Without<HighScoresPanel>);
@@ -357,39 +337,36 @@ pub fn refresh_highscores_list(
                     grid_column: GridPlacement::span(6),
                     ..default()
                 },
-                Text::new("No damage protocols filed yet. Go flatten something!"),
-                TextFont {
-                    font_size: 16.0,
-                    ..default()
-                },
-                TextColor(COL_MUTED),
+                Text::new("No runs yet."),
+                text(BODY),
+                TextColor(COL_INK),
             ));
             return;
         }
         spawn_score_row(
             p,
-            ["#", "MODE", "SCORE (PTS)", "DAMAGE (LEI)", "GUESTS", "TIME"],
-            COL_MUTED,
+            ["", "Mode", "Score", "Damage (lei)", "Guests", "Time"],
+            COL_GREY,
         );
         for (i, entry) in store.entries.iter().enumerate() {
             spawn_score_row(
                 p,
                 [
-                    &(i + 1).to_string(),
+                    &format!("{}.", i + 1),
                     mode_label(entry.mode),
                     &fmt_commas(entry.score),
                     &fmt_commas(entry.total_lei),
                     &entry.bystanders.to_string(),
                     &fmt_time(entry.elapsed_secs as f32),
                 ],
-                if i == 0 { COL_GOLD } else { COL_CREAM },
+                COL_INK,
             );
         }
     });
 }
 
 fn spawn_score_row(parent: &mut ChildBuilder, cells: [&str; 6], color: Color) {
-    for (column, text) in cells.into_iter().enumerate() {
+    for (column, cell) in cells.into_iter().enumerate() {
         parent.spawn((
             Node {
                 justify_self: if column < 2 {
@@ -399,11 +376,8 @@ fn spawn_score_row(parent: &mut ChildBuilder, cells: [&str; 6], color: Color) {
                 },
                 ..default()
             },
-            Text::new(text),
-            TextFont {
-                font_size: 15.0,
-                ..default()
-            },
+            Text::new(cell),
+            text(BODY),
             TextColor(color),
         ));
     }
@@ -463,28 +437,13 @@ pub fn handle_menu_input(
 pub fn highlight_main_button(
     state: Res<State<AppState>>,
     nav: Res<MenuNav>,
-    mut buttons: Query<ButtonStyle<MenuAction>>,
+    mut buttons: Query<(&MenuAction, &mut BackgroundColor)>,
 ) {
     if *state.get() != AppState::Menu || !(nav.is_changed() || state.is_changed()) {
         return;
     }
-    let index = nav.main_index;
-    for (b, mut bg, mut border) in &mut buttons {
-        if *b as usize == index {
-            bg.0 = if *b == MenuAction::StartTour {
-                COL_CRIMSON_HOVER
-            } else {
-                COL_CRIMSON
-            };
-            border.0 = COL_GOLD;
-        } else {
-            bg.0 = if *b == MenuAction::StartTour {
-                COL_CRIMSON.with_alpha(0.92)
-            } else {
-                COL_NAVY_SOLID
-            };
-            border.0 = COL_CREAM.with_alpha(0.32);
-        }
+    for (action, mut background) in &mut buttons {
+        paint_focus(&mut background, *action as usize == nav.main_index);
     }
 }
 
@@ -522,7 +481,6 @@ type PauseButton = (
     &'static Children,
     &'static PauseAction,
     &'static mut BackgroundColor,
-    &'static mut BorderColor,
 );
 
 #[derive(SystemParam)]
@@ -619,7 +577,7 @@ impl PauseMenu<'_, '_> {
         let triggered = button_action(
             &mut focus,
             input.menu_confirm,
-            self.buttons.iter().map(|(_, btn, _, _)| btn),
+            self.buttons.iter().map(|(_, btn, _)| btn),
             &self.mouse,
             |action| action as usize,
         );
@@ -643,14 +601,8 @@ impl PauseMenu<'_, '_> {
             };
             set_text(&mut label, &message);
         }
-        for (children, action, mut bg, mut border) in &mut self.buttons {
-            let focused = *action as usize == self.nav.pause_index;
-            bg.0 = if focused { COL_CRIMSON } else { COL_NAVY };
-            border.0 = if focused {
-                COL_GOLD
-            } else {
-                COL_CREAM.with_alpha(0.32)
-            };
+        for (children, action, mut background) in &mut self.buttons {
+            paint_focus(&mut background, *action as usize == self.nav.pause_index);
             let Some(text) = action.volume_label(session) else {
                 continue;
             };

@@ -13,7 +13,7 @@ required-features = ["desktop"]
 default = ["desktop"]
 desktop = [
     "bevy/bevy_gilrs", "bevy/bevy_gltf", "bevy/bevy_ui", "bevy/bevy_winit",
-    "bevy/default_font", "bevy/png", "bevy/smaa_luts", "bevy/sysinfo_plugin",
+    "bevy/png", "bevy/smaa_luts", "bevy/sysinfo_plugin",
     "bevy/tonemapping_luts", "bevy/x11",
     "dep:crossbeam-channel", "dep:hound", "dep:noise", "dep:rodio", "dep:wgpu",
 ]

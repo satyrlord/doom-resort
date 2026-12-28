@@ -5,13 +5,14 @@ use bevy::prelude::*;
 
 use super::format::{fmt_commas, fmt_lei, fmt_time, mode_label, stamp_label};
 use super::{
-    ButtonStyle, COL_CREAM, COL_CRIMSON, COL_GOLD, COL_INK, COL_NAVY_SOLID, MouseChanges,
-    button_action, move_focus,
+    COL_GREY, COL_INK, COL_PAPER, COL_RED, COL_SCRIM, MouseChanges, button_action, move_focus,
+    set_display,
+    type_face::{BODY, SMALL, slab, slogan, text},
+    widgets::{band, notice, paint_focus, spawn_row_button},
 };
-use super::{set_display, widgets::spawn_report_button};
 use crate::audio::AudioAction;
 use crate::input::MenuInput;
-use doom_resort::scores::HighScoreStore;
+use doom_resort::scores::{HighScoreEntry, HighScoreStore};
 use doom_resort::state::{AppState, RunCommand, RunStats};
 
 #[derive(Component)]
@@ -51,53 +52,40 @@ pub fn spawn_report_ui(mut commands: Commands) {
                 padding: UiRect::all(Val::Px(20.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.05, 0.08, 0.16, 0.72)),
+            BackgroundColor(COL_SCRIM),
             GlobalZIndex(20),
             ReportRoot,
         ))
         .with_children(|overlay| {
             overlay
-                .spawn((
-                    Node {
-                        width: Val::Px(680.0),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(12.0),
-                        padding: UiRect::all(Val::Px(26.0)),
-                        border: UiRect::all(Val::Px(4.0)),
-                        ..default()
-                    },
-                    BorderColor(COL_CRIMSON),
-                    BorderRadius::all(Val::Px(4.0)),
-                    BackgroundColor(COL_CREAM),
-                ))
+                .spawn(notice(Node {
+                    width: Val::Px(940.0),
+                    ..default()
+                }))
                 .with_children(|paper| {
                     paper
-                        .spawn((
+                        .spawn(band(
+                            COL_RED,
                             Node {
-                                width: Val::Percent(100.0),
-                                padding: UiRect::axes(Val::Px(16.0), Val::Px(10.0)),
-                                justify_content: JustifyContent::Center,
+                                justify_content: JustifyContent::SpaceBetween,
+                                padding: UiRect::axes(Val::Px(24.0), Val::Px(8.0)),
                                 ..default()
                             },
-                            BackgroundColor(COL_CRIMSON),
                         ))
-                        .with_children(|h| {
-                            h.spawn((
-                                Text::new("COMITETUL DE STAT PENTRU TURISM -- DAUNE #1984"),
-                                TextFont {
-                                    font_size: 20.0,
-                                    ..default()
-                                },
-                                TextColor(COL_CREAM),
+                        .with_children(|head| {
+                            head.spawn((
+                                Text::new("PROCES-VERBAL DE DAUNE"),
+                                slab(34.0),
+                                TextColor(COL_PAPER),
                             ));
+                            head.spawn((Text::new("NR. 1984"), slogan(30.0), TextColor(COL_PAPER)));
                         });
 
                     paper.spawn((
                         Node {
-                            width: Val::Percent(100.0),
                             flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(4.0),
+                            padding: UiRect::axes(Val::Px(24.0), Val::Px(14.0)),
+                            row_gap: Val::Px(12.0),
                             ..default()
                         },
                         ReportContentBox,
@@ -105,16 +93,25 @@ pub fn spawn_report_ui(mut commands: Commands) {
 
                     paper
                         .spawn(Node {
-                            flex_direction: FlexDirection::Row,
                             column_gap: Val::Px(12.0),
-                            margin: UiRect::top(Val::Px(8.0)),
+                            padding: UiRect::axes(Val::Px(24.0), Val::Px(0.0)),
                             ..default()
                         })
                         .with_children(|row| {
-                            spawn_report_button(row, "ROLL AGAIN", ReportAction::RollAgain);
-                            spawn_report_button(row, "SWITCH MODE", ReportAction::SwitchMode);
-                            spawn_report_button(row, "MAIN MENU", ReportAction::MainMenu);
+                            spawn_row_button(row, "ROLL AGAIN", 24.0, ReportAction::RollAgain);
+                            spawn_row_button(row, "SWITCH MODE", 24.0, ReportAction::SwitchMode);
+                            spawn_row_button(row, "MAIN MENU", 24.0, ReportAction::MainMenu);
                         });
+                    // The issuer line at the foot of each official print.
+                    paper.spawn((
+                        Text::new("Comitetul de Stat pentru Turism, Stațiunea Piscu Roșu"),
+                        text(SMALL),
+                        TextColor(COL_GREY),
+                        Node {
+                            margin: UiRect::axes(Val::Px(24.0), Val::Px(12.0)),
+                            ..default()
+                        },
+                    ));
                 });
         });
 }
@@ -130,107 +127,119 @@ pub fn populate_report_on_enter(
     };
     commands.entity(container).despawn_descendants();
 
-    let items = report_items(&stats);
-
     commands.entity(container).with_children(|p| {
-        p.spawn((
-            Node {
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
-                border: UiRect::all(Val::Px(3.0)),
-                margin: UiRect::vertical(Val::Px(4.0)),
-                align_self: AlignSelf::Center,
-                ..default()
-            },
-            BorderColor(COL_CRIMSON),
-            BorderRadius::all(Val::Px(4.0)),
-        ))
-        .with_children(|s| {
-            s.spawn((
-                Text::new(stamp_label(stats.total_lei)),
-                TextFont {
-                    font_size: 24.0,
-                    ..default()
-                },
-                TextColor(COL_CRIMSON),
-            ));
+        p.spawn(Node {
+            column_gap: Val::Px(36.0),
+            ..default()
+        })
+        .with_children(|body| {
+            body.spawn(column(Val::Px(330.0)))
+                .with_children(|left| spawn_run_figures(left, &stats));
+            body.spawn(column(Val::Auto))
+                .with_children(|right| spawn_damage(right, &stats));
         });
-
-        for line in [
-            format!(
-                "SCORE: {}   |   GUESTS: {}   |   HATS: {}",
-                fmt_commas(stats.score),
-                stats.bystanders_tumbled,
-                stats.hats_knocked_off,
-            ),
-            format!(
-                "MAX DIAM: {:.1}m   |   BEST COMBO: {} HITS   |   TIME: {}",
-                stats.max_diameter_m,
-                stats.max_combo,
-                fmt_time(stats.elapsed_secs),
-            ),
-        ] {
-            p.spawn((
-                Text::new(line),
-                TextFont {
-                    font_size: 13.0,
-                    ..default()
-                },
-                TextColor(COL_INK),
-            ));
-        }
-
-        spawn_divider(p, 4.0, COL_INK.with_alpha(0.35));
-
-        for &(name, count, lei) in &items {
-            p.spawn(Node {
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::SpaceBetween,
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn((
-                    Text::new(format!("{count}x  {name}")),
-                    TextFont {
-                        font_size: 16.0,
-                        ..default()
-                    },
-                    TextColor(COL_INK),
-                ));
-                row.spawn((
-                    Text::new(fmt_lei(lei)),
-                    TextFont {
-                        font_size: 16.0,
-                        ..default()
-                    },
-                    TextColor(COL_CRIMSON),
-                ));
-            });
-        }
-
-        if items.is_empty() {
-            p.spawn((
-                Text::new("No municipal property harmed... somehow."),
-                TextFont {
-                    font_size: 16.0,
-                    ..default()
-                },
-                TextColor(COL_INK),
-            ));
-        }
-
-        spawn_divider(p, 5.0, COL_INK);
-
-        p.spawn((
-            Text::new(format!("GRAND TOTAL: {}", fmt_lei(stats.total_lei))),
-            TextFont {
-                font_size: 26.0,
-                ..default()
-            },
-            TextColor(COL_CRIMSON),
-        ));
-
         spawn_local_records(p, &store);
     });
+}
+
+fn column(width: Val) -> Node {
+    Node {
+        width,
+        flex_grow: if width == Val::Auto { 1.0 } else { 0.0 },
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(4.0),
+        ..default()
+    }
+}
+
+/// A label at the left edge and its value at the right edge.
+fn spawn_entry(
+    parent: &mut ChildBuilder,
+    label: impl Into<String>,
+    value: String,
+    font: TextFont,
+    ink: Color,
+) {
+    parent
+        .spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((Text::new(label), text(BODY), TextColor(COL_INK)));
+            row.spawn((Text::new(value), font, TextColor(ink)));
+        });
+}
+
+fn spawn_run_figures(p: &mut ChildBuilder, stats: &RunStats) {
+    let hits = if stats.max_combo == 1 { "hit" } else { "hits" };
+    for (label, value) in [
+        ("Score", fmt_commas(stats.score)),
+        ("Guests tumbled", stats.bystanders_tumbled.to_string()),
+        ("Hats knocked off", stats.hats_knocked_off.to_string()),
+        ("Best combo", format!("{} {hits}", stats.max_combo)),
+        ("Largest diameter", format!("{:.1} m", stats.max_diameter_m)),
+        ("Time", fmt_time(stats.elapsed_secs)),
+    ] {
+        spawn_entry(p, label, value, slogan(24.0), COL_INK);
+    }
+    p.spawn((
+        Node {
+            align_self: AlignSelf::Center,
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(4.0)),
+            border: UiRect::all(Val::Px(3.0)),
+            margin: UiRect::top(Val::Px(14.0)),
+            ..default()
+        },
+        BorderColor(COL_RED),
+        // A clerk applies the stamp by hand.
+        Transform::from_rotation(Quat::from_rotation_z(0.05)),
+    ))
+    .with_child((
+        Text::new(stamp_label(stats.total_lei)),
+        slab(22.0),
+        TextColor(COL_RED),
+    ));
+}
+
+fn spawn_damage(p: &mut ChildBuilder, stats: &RunStats) {
+    let items = report_items(stats);
+    for &(name, count, lei) in &items {
+        spawn_entry(
+            p,
+            format!("{count} × {name}"),
+            fmt_lei(lei),
+            text(BODY),
+            COL_INK,
+        );
+    }
+    if items.is_empty() {
+        p.spawn((
+            Text::new("No property damaged."),
+            text(BODY),
+            TextColor(COL_INK),
+        ));
+    }
+    spawn_rule(p);
+    spawn_entry(
+        p,
+        "Total damage",
+        fmt_lei(stats.total_lei),
+        slogan(42.0),
+        COL_RED,
+    );
+}
+
+fn spawn_rule(parent: &mut ChildBuilder) {
+    parent.spawn((
+        Node {
+            height: Val::Px(2.0),
+            margin: UiRect::top(Val::Px(4.0)),
+            ..default()
+        },
+        BackgroundColor(COL_INK),
+    ));
 }
 
 /// Keep the report to eight lines without dropping damage from the breakdown.
@@ -250,62 +259,67 @@ fn report_items(stats: &RunStats) -> Vec<(&'static str, u32, u64)> {
     items
 }
 
-fn spawn_divider(parent: &mut ChildBuilder, margin: f32, color: Color) {
-    parent.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Px(2.0),
-            margin: UiRect::vertical(Val::Px(margin)),
-            ..default()
-        },
-        BackgroundColor(color),
-    ));
+fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
+    if store.entries.is_empty() {
+        return;
+    }
+    p.spawn(column(Val::Percent(100.0))).with_children(|table| {
+        spawn_rule(table);
+        table.spawn((
+            Text::new(if store.save_failed {
+                "Cannot save the score file. These records end with the game."
+            } else {
+                "Records"
+            }),
+            slogan(22.0),
+            TextColor(COL_INK),
+        ));
+        for (i, entry) in store.entries.iter().take(5).enumerate() {
+            let current = store.last_inserted_index == Some(i);
+            spawn_record_row(table, i + 1, entry, current);
+        }
+    });
 }
 
-fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
-    if !store.entries.is_empty() {
-        p.spawn((
-            Text::new(if store.save_failed {
-                "SCORES IN MEMORY ONLY. CANNOT SAVE THE SCORE FILE."
-            } else {
-                "TOP 5 LOCAL RECORDS:"
-            }),
-            TextFont {
-                font_size: 13.0,
-                ..default()
-            },
-            TextColor(COL_INK.with_alpha(0.75)),
+fn spawn_record_row(table: &mut ChildBuilder, place: usize, entry: &HighScoreEntry, current: bool) {
+    let (ink, fill, note) = if current {
+        (COL_PAPER, COL_RED, "This run")
+    } else {
+        (COL_INK, COL_PAPER, "")
+    };
+    table
+        .spawn((
             Node {
-                margin: UiRect::top(Val::Px(6.0)),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(1.0)),
                 ..default()
             },
-        ));
-        for (i, e) in store.entries.iter().take(5).enumerate() {
-            let current = store.last_inserted_index == Some(i);
-            let mark = if current { " <-- THIS RUN" } else { "" };
-            p.spawn((
-                Text::new(format!(
-                    "#{}  {} pts  |  {}  |  {}{}",
-                    i + 1,
-                    fmt_commas(e.score),
-                    fmt_lei(e.total_lei),
-                    mode_label(e.mode),
-                    mark,
-                )),
-                TextFont {
-                    font_size: 13.0,
-                    ..default()
-                },
-                TextColor(if current { COL_CRIMSON } else { COL_INK }),
-            ));
-        }
-    }
+            BackgroundColor(fill),
+        ))
+        .with_children(|row| {
+            for (value, width) in [
+                (format!("{place}."), 5.0),
+                (format!("{} pts", fmt_commas(entry.score)), 25.0),
+                (fmt_lei(entry.total_lei), 30.0),
+                (mode_label(entry.mode).into(), 25.0),
+                (note.into(), 15.0),
+            ] {
+                row.spawn((
+                    Text::new(value),
+                    text(SMALL),
+                    TextColor(ink),
+                    Node {
+                        width: Val::Percent(width),
+                        ..default()
+                    },
+                ));
+            }
+        });
 }
 
 #[derive(SystemParam)]
 pub struct ReportUi<'w, 's> {
     root: Query<'w, 's, &'static mut Node, With<ReportRoot>>,
-    buttons: Query<'w, 's, ButtonStyle<ReportAction>>,
+    buttons: Query<'w, 's, (&'static ReportAction, &'static mut BackgroundColor)>,
     mouse: MouseChanges<'w, 's, ReportAction>,
     nav: ResMut<'w, ReportNav>,
     audio: EventWriter<'w, AudioAction>,
@@ -351,18 +365,12 @@ impl ReportUi<'_, '_> {
         let triggered = button_action(
             &mut self.nav.index,
             confirm,
-            self.buttons.iter().map(|(btn, _, _)| btn),
+            self.buttons.iter().map(|(btn, _)| btn),
             &self.mouse,
             |action| action as usize,
         );
-        for (b, mut bg, mut border) in &mut self.buttons {
-            if *b as usize == self.nav.index {
-                bg.0 = COL_CRIMSON;
-                border.0 = COL_GOLD;
-            } else {
-                bg.0 = COL_NAVY_SOLID;
-                border.0 = COL_INK.with_alpha(0.35);
-            }
+        for (action, mut background) in &mut self.buttons {
+            paint_focus(&mut background, *action as usize == self.nav.index);
         }
         triggered
     }

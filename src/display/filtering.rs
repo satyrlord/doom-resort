@@ -75,6 +75,7 @@ fn refresh_maps(
 ) -> bool {
     let maps = [
         &material.base_color_texture,
+        &material.emissive_texture,
         &material.normal_map_texture,
         &material.metallic_roughness_texture,
     ];
@@ -224,6 +225,7 @@ mod tests {
         let _plain = materials.add(StandardMaterial::default());
         let mapped = materials.add(StandardMaterial {
             base_color_texture: Some(default()),
+            emissive_texture: Some(default()),
             normal_map_texture: Some(default()),
             metallic_roughness_texture: Some(default()),
             ..default()
@@ -238,7 +240,7 @@ mod tests {
                     .resource_mut::<Events<AssetEvent<Image>>>()
                     .drain()
                     .count(),
-                3
+                4
             );
             let bindings = |app: &mut App| {
                 app.world_mut()

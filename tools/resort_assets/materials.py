@@ -16,6 +16,7 @@ def make_mat(
     normal_img=None,
     rough_img=None,
     normal_strength=1.0,
+    emission_from_albedo=False,
 ):
     if name in bpy.data.materials:
         return bpy.data.materials[name]
@@ -44,7 +45,11 @@ def make_mat(
         return node.outputs["Color"]
 
     if albedo_img is not None:
-        nt.links.new(texture_color(albedo_img), bsdf.inputs["Base Color"])
+        color_output = texture_color(albedo_img)
+        nt.links.new(color_output, bsdf.inputs["Base Color"])
+        if emission_from_albedo and emission_strength > 0.0:
+            nt.links.new(color_output, bsdf.inputs["Emission Color"])
+            bsdf.inputs["Emission Strength"].default_value = emission_strength
     if normal_img is not None:
         normal_color = texture_color(normal_img)
         nmap = nt.nodes.new("ShaderNodeNormalMap")
@@ -179,8 +184,16 @@ def build_materials(tex):
     m["parka_olive"] = make_mat("ParkaOlive", (0.24, 0.33, 0.17), roughness=0.76)
     m["pants_navy"] = make_mat("PantsNavy", (0.11, 0.14, 0.21), roughness=0.78)
     m["scarf_white"] = make_mat("ScarfWhite", (0.90, 0.87, 0.78), roughness=0.88)
-    m["sign_welcome"] = make_mat("SignWelcome", (1, 1, 1), roughness=0.55, albedo_img=tex["sign_welcome"], emission=(1, 1, 1), emission_strength=0.18)
-    m["sign_mici"] = make_mat("SignMici", (1, 1, 1), roughness=0.55, albedo_img=tex["sign_mici"], emission=(1, 0.9, 0.7), emission_strength=0.35)
-    m["sign_hotel"] = make_mat("SignHotel", (1, 1, 1), roughness=0.45, albedo_img=tex["sign_hotel"], emission=(1, 0.85, 0.45), emission_strength=0.55)
-    m["sign_congres"] = make_mat("SignCongres", (1, 1, 1), roughness=0.45, albedo_img=tex["sign_congres"], emission=(1, 0.82, 0.42), emission_strength=0.45)
+    # The red of tools/build_signs.py, for the frames and the banners.
+    m["sign_red"] = make_mat("SignRed", (0.27, 0.003, 0.006), roughness=0.6)
+    # The strength of the light behind each sign. Buildings have brighter signs than boards.
+    for name, glow in (("arch", 0.0), ("welcome", 0.0), ("congres", 0.0), ("palat", 0.12), ("mici", 0.12), ("hotel", 0.2)):
+        m[f"sign_{name}"] = make_mat(
+            f"Sign{name.title()}",
+            (1, 1, 1),
+            roughness=0.6,
+            albedo_img=tex[f"sign_{name}"],
+            emission_strength=glow,
+            emission_from_albedo=True,
+        )
     return m

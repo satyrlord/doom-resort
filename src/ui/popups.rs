@@ -1,6 +1,10 @@
 //! Format simulation notices and limit the number of visible popups.
 
-use super::{COL_CREAM, COL_CRIMSON, COL_GOLD, COL_NAVY, COL_SNOW, format::fmt_lei};
+use super::{
+    COL_INK, COL_PAPER, COL_RED, COL_YELLOW,
+    format::{fmt_commas, fmt_lei},
+    type_face::{BODY, slab, slogan, text},
+};
 use bevy::prelude::*;
 use doom_resort::{
     config::CRUSH_TIERS,
@@ -38,25 +42,22 @@ impl From<&RunNotice> for Popup {
                     name
                 }
                 .to_string(),
-                detail: format!("+{} (+{} pts)", fmt_lei(lei), points),
+                detail: format!("+{} (+{} pts)", fmt_lei(lei), fmt_commas(points)),
                 big: kind != DamageKind::Normal,
                 gold: matches!(kind, DamageKind::Palace | DamageKind::Landmark),
             },
             RunNotice::Bounce { name, tier } => Self {
                 label: format!("{name} (Tier {tier})"),
-                detail: "Grow bigger or hold RT / W to Ram!".into(),
+                detail: "Too solid. Grow, or ram with W / RT.".into(),
                 big: false,
                 gold: false,
             },
-            RunNotice::Lap(lap) => Self::special(
-                format!("ENDLESS LAP {lap}!"),
-                "Keep rolling downhill!".into(),
-            ),
+            RunNotice::Lap(lap) => Self::special(format!("LAP {lap}"), String::new()),
             RunNotice::SchoolBonus(lei) => Self::special(
-                "SCOALA DE SCHI ANULATA!".into(),
+                "ȘCOALA DE SCHI ANULATĂ!".into(),
                 format!("+{}", fmt_lei(lei)),
             ),
-            RunNotice::Slam => Self::special("SEISMIC SLAM!".into(), "SHOCKWAVE!".into()),
+            RunNotice::Slam => Self::special("SEISMIC SLAM!".into(), String::new()),
         }
     }
 }
@@ -125,22 +126,24 @@ fn spawn_popup(p: &mut ChildBuilder, popup: Popup) {
         big,
         gold,
     } = popup;
+    // An event prints on a color band. An ordinary object prints on paper.
+    let (ground, label_ink, detail_ink) = if gold {
+        (COL_YELLOW, COL_INK, COL_INK)
+    } else if big {
+        (COL_RED, COL_PAPER, COL_PAPER)
+    } else {
+        (COL_PAPER, COL_INK, COL_RED)
+    };
     p.spawn((
         Node {
-            padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
-            border: UiRect::all(Val::Px(if big { 2.0 } else { 1.0 })),
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(10.0),
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(4.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            column_gap: Val::Px(12.0),
             align_items: AlignItems::Center,
             ..default()
         },
-        BorderColor(if gold {
-            COL_GOLD
-        } else {
-            COL_CRIMSON.with_alpha(0.7)
-        }),
-        BorderRadius::all(Val::Px(4.0)),
-        BackgroundColor(COL_NAVY),
+        BorderColor(COL_INK),
+        BackgroundColor(ground),
         FloatingPopup {
             age: 0.0,
             max_age: if big { 2.4 } else { 1.5 },
@@ -149,20 +152,14 @@ fn spawn_popup(p: &mut ChildBuilder, popup: Popup) {
     .with_children(|row| {
         row.spawn((
             Text::new(label),
-            TextFont {
-                font_size: if big { 21.0 } else { 15.0 },
-                ..default()
-            },
-            TextColor(if gold { COL_GOLD } else { COL_SNOW }),
+            if big { slab(24.0) } else { text(BODY) },
+            TextColor(label_ink),
         ));
         if !detail.is_empty() {
             row.spawn((
                 Text::new(detail),
-                TextFont {
-                    font_size: if big { 17.0 } else { 14.0 },
-                    ..default()
-                },
-                TextColor(COL_CREAM),
+                if big { slogan(24.0) } else { text(BODY) },
+                TextColor(detail_ink),
             ));
         }
     });

@@ -59,7 +59,7 @@ fn report_shows_a_write_failure_and_keeps_the_run_in_memory() {
             world
                 .query::<&Text>()
                 .iter(world)
-                .any(|label| label.0.contains("CANNOT SAVE"))
+                .any(|label| label.0.contains("Cannot save the score file."))
         );
     });
 }

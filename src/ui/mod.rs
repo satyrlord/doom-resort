@@ -1,9 +1,11 @@
 mod format;
 pub mod hud;
+mod key_hints;
 pub mod menu;
 pub(crate) mod options;
 pub mod popups;
 pub mod report;
+pub(crate) mod type_face;
 pub(crate) mod widgets;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
@@ -15,16 +17,17 @@ use doom_resort::{
     state::{AppState, WorldReset},
 };
 
-pub const COL_NAVY: Color = Color::srgba(0.07, 0.11, 0.20, 0.84);
-pub const COL_NAVY_SOLID: Color = Color::srgb(0.09, 0.13, 0.22);
-pub const COL_CRIMSON: Color = Color::srgb(0.77, 0.14, 0.15);
-pub const COL_CRIMSON_HOVER: Color = Color::srgb(0.89, 0.20, 0.20);
-pub const COL_GOLD: Color = Color::srgb(0.94, 0.75, 0.22);
-pub const COL_CREAM: Color = Color::srgb(0.95, 0.90, 0.80);
-pub const COL_INK: Color = Color::srgb(0.11, 0.12, 0.16);
-pub const COL_SNOW: Color = Color::srgb(0.96, 0.98, 1.0);
-pub const COL_MUTED: Color = Color::srgb(0.76, 0.80, 0.88);
-pub const COL_TEAL: Color = Color::srgb(0.14, 0.62, 0.64);
+/// Flat printing inks. All surfaces are opaque, so the scene cannot change the contrast.
+pub const COL_PAPER: Color = Color::srgb(0.937, 0.902, 0.804);
+pub const COL_PAPER_SHADE: Color = Color::srgb(0.80, 0.75, 0.63);
+pub const COL_INK: Color = Color::srgb(0.10, 0.09, 0.08);
+/// Secondary text on paper, such as table headings and the issuer line.
+pub const COL_GREY: Color = Color::srgb(0.35, 0.33, 0.28);
+pub const COL_RED: Color = Color::srgb(0.75, 0.12, 0.15);
+pub const COL_YELLOW: Color = Color::srgb(0.96, 0.75, 0.13);
+pub const COL_BLUE: Color = Color::srgb(0.12, 0.31, 0.49);
+/// Dims the resort behind a form. No text uses this ground.
+pub const COL_SCRIM: Color = Color::srgba(0.10, 0.09, 0.08, 0.6);
 
 /// Keep the default size on large windows. Fit all menu and report actions on small windows.
 fn fit_interface(
@@ -47,6 +50,7 @@ pub struct InterfacePlugin;
 impl Plugin for InterfacePlugin {
     fn build(&self, app: &mut App) {
         use self::{hud::*, menu::*, popups::*, report::*};
+        type_face::install(app);
         options::install(app);
         app.init_resource::<UiScale>()
             .init_resource::<doom_resort::scores::HighScoreStore>()
@@ -91,7 +95,9 @@ impl Plugin for InterfacePlugin {
                     update_hud,
                 )
                     .in_set(GameSet::Present),
-            );
+            )
+            // After each system that can change the fill of a button.
+            .add_systems(PostUpdate, widgets::ink_button_labels);
     }
 }
 
@@ -109,12 +115,6 @@ fn move_focus(
         audio.send(AudioAction::Click);
     }
 }
-
-type ButtonStyle<T> = (
-    &'static T,
-    &'static mut BackgroundColor,
-    &'static mut BorderColor,
-);
 
 #[derive(Resource, Default)]
 struct PointerMotion(bool);
@@ -174,6 +174,25 @@ fn set_display(node: &mut Mut<Node>, display: Display) {
 fn set_text(text: &mut Mut<Text>, value: &str) {
     if text.0 != value {
         value.clone_into(&mut text.0);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn printed_text_stays_readable_on_every_ink() {
+    for (text, ground) in [
+        (COL_INK, COL_PAPER),
+        (COL_GREY, COL_PAPER),
+        (COL_RED, COL_PAPER),
+        (COL_PAPER, COL_RED),
+        (COL_PAPER, COL_BLUE),
+        (COL_PAPER, COL_INK),
+        (COL_YELLOW, COL_INK),
+        (COL_INK, COL_YELLOW),
+    ] {
+        let [a, b] = [text, ground].map(|color| color.to_linear().luminance() + 0.05);
+        let contrast = a.max(b) / a.min(b);
+        assert!(contrast >= 4.5, "{text:?} on {ground:?}: {contrast:.2}");
     }
 }
 

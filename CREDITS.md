@@ -10,7 +10,7 @@ The title links open the source recordings on Free Music Archive.
 | Scene | File | Recording | Artist | License on the download page |
 | --- | --- | --- | --- | --- |
 | Main menu and report | [main-menu.mp3](assets/soundtrack/main-menu.mp3) | [Hora Din Clejani / Cigansko Horo](https://freemusicarchive.org/music/The_Underscore_Orkestra/A_Little_Bit_of_Magic_in_Every_Batch/13_Hora_Din_Clejani_Cigansko/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
-| Vârful Cetății | [level-1.mp3](assets/soundtrack/level-1.mp3) | [Black Sea 7](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/07_-_Black_Sea_7/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
+| Vîrful Cetății | [level-1.mp3](assets/soundtrack/level-1.mp3) | [Black Sea 7](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/07_-_Black_Sea_7/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
 | Satul Cabanelor | [level-2.mp3](assets/soundtrack/level-2.mp3) | [Beranche (Beranche Hot Springs)](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/04_-_Beranche/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
 | Bulevardul Sanatoriului | [level-3.mp3](assets/soundtrack/level-3.mp3) | [Cocek](https://freemusicarchive.org/music/The_Underscore_Orkestra/No_Money_No_Honey_All_We_Got_Is_Us/Cocek/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
 | Piața Congresului | [level-4.mp3](assets/soundtrack/level-4.mp3) | [Balkan Gypsy Party](https://freemusicarchive.org/music/John_Bartmann/Public_Domain_Soundtrack_Music_Album_One/balkan-gypsy-party/) | John Bartmann | [CC0 1.0][cc0] |
@@ -37,10 +37,13 @@ During playback, the game changes the recordings in these ways:
 
 ## Font, graphics and controller data
 
-- **Fira Mono** by The Mozilla Foundation and Telefonica S.A. Bevy embeds a
-  subset for interface text.
-  The [SIL Open Font License 1.1](licenses/FiraMono-OFL.txt) applies to the
-  font.
+- **[Archivo](https://github.com/Omnibus-Type/Archivo)** by The Archivo Project
+  Authors and **[Bevan](https://github.com/googlefonts/BevanFont)** by The Bevan
+  Project Authors.
+  The interface and the resort signs use modified subsets with the name
+  DoomResort. [build_fonts.py](tools/build_fonts.py) makes the changes.
+  The SIL Open Font License 1.1 applies to the [Archivo](licenses/Archivo-OFL.txt)
+  and [Bevan](licenses/Bevan-OFL.txt) subsets.
 - **[Tony McMapface](https://github.com/h3r2tic/tony-mc-mapface)** by Tomasz
   Stachowiak.
   The game uses this display transform for the resort camera. See the
@@ -70,7 +73,8 @@ See the [Bevy MIT license](licenses/Bevy-MIT.txt).
 See the [MIT notice](licenses/wgpu-MIT.txt) and the
 [Windows software renderer fix](vendor/wgpu-hal/README.md).
 The [Blender script](tools/generate_assets.py) calls the
-[asset builders](tools/resort_assets/) to create models, textures and sign lettering.
+[asset builders](tools/resort_assets/) to create models and textures.
+[build_signs.py](tools/build_signs.py) draws the resort signs.
 The game generates sound effects and fanfares in [Rust](src/audio/).
 The [game license](LICENSE.md) covers the original assets. Third-party assets
 retain their own licenses.

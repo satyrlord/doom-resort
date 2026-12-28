@@ -1,6 +1,6 @@
 # Doom Resort license
 
-Doom Resort: Piscu Rosu '84, including its original source code, game assets,
+Doom Resort: Piscu Roșu ’84, including its original source code, game assets,
 and documentation, is licensed under the [Creative Commons
 Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 

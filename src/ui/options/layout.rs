@@ -1,17 +1,19 @@
 //! Video panel, drop-down lists and frame-rate readout.
 
-use super::{Editor, Feedback, Field, Fields, PAGE_SIZE, Target, fields::device_label};
+use super::{Editor, Feedback, Field, Fields, PAGE_SIZE, Popup, Target};
 use crate::display::{Adapters, VideoProfiles, VideoSettings};
 use crate::ui::{
-    COL_CREAM, COL_CRIMSON, COL_GOLD, COL_MUTED, COL_NAVY, COL_NAVY_SOLID, COL_SNOW, COL_TEAL,
-    menu::MenuNav, set_display, set_text, widgets::spawn_menu_button,
+    COL_INK, COL_PAPER, COL_RED, COL_SCRIM, COL_YELLOW,
+    menu::MenuNav,
+    set_display, set_text,
+    type_face::{self, BODY, SMALL, slogan},
+    widgets::{band, notice, spawn_row_button},
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-const INSET: Color = Color::srgb(0.055, 0.09, 0.16);
-const SHELF: Color = Color::srgb(0.15, 0.21, 0.32);
 const ROW_HEIGHT: f32 = 42.0;
 const ROW_GAP: f32 = 4.0;
+const VALUE_WIDTH: f32 = 520.0;
 
 #[derive(Component)]
 pub(super) enum Part {
@@ -24,7 +26,6 @@ pub(super) enum Part {
 pub(super) enum Caption {
     Value(usize),
     Choice(usize, usize),
-    Help,
     Status,
 }
 
@@ -34,10 +35,7 @@ pub(super) struct Fps;
 fn text(value: &str, size: f32, color: Color) -> impl Bundle {
     (
         Text::new(value),
-        TextFont {
-            font_size: size,
-            ..default()
-        },
+        type_face::text(size),
         TextColor(color),
         TextLayout::new_with_no_wrap(),
     )
@@ -68,27 +66,26 @@ pub(super) fn spawn_panel(mut commands: Commands, adapters: Res<Adapters>) {
                 ..default()
             },
             GlobalZIndex(35),
-            BackgroundColor(Color::srgba(0.025, 0.045, 0.10, 0.62)),
+            BackgroundColor(COL_SCRIM),
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    width: Val::Px(852.0),
-                    padding: UiRect::axes(Val::Px(28.0), Val::Px(20.0)),
-                    flex_direction: FlexDirection::Column,
-                    border: UiRect::all(Val::Px(2.0)),
-                    row_gap: Val::Px(ROW_GAP),
-                    ..default()
-                },
-                BorderRadius::all(Val::Px(6.0)),
-                BackgroundColor(COL_NAVY_SOLID),
-                BorderColor(COL_GOLD),
-            ))
+            root.spawn(notice(Node {
+                width: Val::Px(880.0),
+                ..default()
+            }))
             .with_children(|card| {
                 header(card, &adapters);
-                for i in 0..fields.0.len() {
-                    row(card, i, &fields);
-                }
+                card.spawn(Node {
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(12.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(ROW_GAP),
+                    ..default()
+                })
+                .with_children(|rows| {
+                    for i in 0..fields.0.len() {
+                        row(rows, i, &fields);
+                    }
+                });
                 footer(card);
             });
         });
@@ -104,60 +101,28 @@ pub(super) fn spawn_panel(mut commands: Commands, adapters: Res<Adapters>) {
             padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
             ..default()
         },
-        BackgroundColor(COL_NAVY),
-        BorderRadius::all(Val::Px(4.0)),
-        text("", 15.0, COL_CREAM),
+        BackgroundColor(COL_INK),
+        text("", SMALL, COL_PAPER),
     ));
 }
 
 fn header(card: &mut ChildBuilder, adapters: &Adapters) {
-    card.spawn((
+    card.spawn(band(
+        COL_RED,
         Node {
-            margin: UiRect::bottom(Val::Px(10.0)),
-            border: UiRect::bottom(Val::Px(2.0)),
-            padding: UiRect::bottom(Val::Px(12.0)),
-            ..line(64.0)
+            justify_content: JustifyContent::SpaceBetween,
+            ..default()
         },
-        BorderColor(COL_GOLD),
     ))
     .with_children(|header| {
-        header
-            .spawn(Node {
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(5.0),
-                ..default()
-            })
-            .with_children(|title| {
-                for color in [COL_CRIMSON, COL_GOLD, COL_TEAL] {
-                    title.spawn((
-                        Node {
-                            width: Val::Px(7.0),
-                            height: Val::Px(29.0),
-                            ..default()
-                        },
-                        Transform::from_rotation(Quat::from_rotation_z(0.26)),
-                        BackgroundColor(color),
-                    ));
-                }
-                title.spawn((
-                    text("OPTIONS", 36.0, COL_CREAM),
-                    Node {
-                        margin: UiRect::left(Val::Px(12.0)),
-                        ..default()
-                    },
-                ));
-            });
-        header
-            .spawn(Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::FlexEnd,
-                row_gap: Val::Px(2.0),
-                ..default()
-            })
-            .with_children(|info| {
-                info.spawn(text("ACTIVE ADAPTER", 13.0, COL_GOLD));
-                info.spawn(text(&device_label(&adapters.active, 58), 15.0, COL_SNOW));
-            });
+        header.spawn((
+            Text::new("OPTIONS"),
+            slogan(48.0),
+            TextColor(COL_PAPER),
+            TextLayout::new_with_no_wrap(),
+        ));
+        let name = type_face::fit_label(&adapters.active, 48);
+        header.spawn(text(&format!("In use: {name}"), SMALL, COL_PAPER));
     });
 }
 
@@ -168,26 +133,25 @@ fn row(card: &mut ChildBuilder, index: usize, fields: &Fields) {
         Target::Row(index),
         Node {
             padding: UiRect::axes(Val::Px(14.0), Val::Px(3.0)),
-            border: UiRect::left(Val::Px(4.0)),
             ..line(ROW_HEIGHT)
         },
         BorderColor(Color::NONE),
-        BackgroundColor(Color::NONE),
-        BorderRadius::all(Val::Px(3.0)),
+        BackgroundColor(COL_PAPER),
     ))
     .with_children(|row| {
-        row.spawn(text(field.label, 18.0, COL_CREAM));
+        row.spawn(text(field.label, BODY, COL_INK));
         row.spawn((
             Node {
-                width: Val::Px(506.0),
-                padding: UiRect::horizontal(Val::Px(14.0)),
-                ..line(38.0)
+                width: Val::Px(VALUE_WIDTH),
+                padding: UiRect::horizontal(Val::Px(12.0)),
+                border: UiRect::bottom(Val::Px(2.0)),
+                ..line(36.0)
             },
-            BackgroundColor(INSET),
-            BorderRadius::all(Val::Px(3.0)),
+            BorderColor(COL_INK),
+            BackgroundColor(COL_PAPER),
         ))
         .with_children(|value| {
-            value.spawn((Caption::Value(index), text("", 16.0, COL_SNOW)));
+            value.spawn((Caption::Value(index), text("", BODY, COL_INK)));
             if field.toggle {
                 switch(value, index);
             } else {
@@ -197,6 +161,7 @@ fn row(card: &mut ChildBuilder, index: usize, fields: &Fields) {
     });
 }
 
+/// A square check slide. The value text beside it also gives the state.
 fn switch(value: &mut ChildBuilder, index: usize) {
     value
         .spawn((
@@ -204,20 +169,20 @@ fn switch(value: &mut ChildBuilder, index: usize) {
             Node {
                 width: Val::Px(42.0),
                 height: Val::Px(22.0),
-                padding: UiRect::all(Val::Px(3.0)),
+                padding: UiRect::all(Val::Px(2.0)),
+                border: UiRect::all(Val::Px(2.0)),
                 ..default()
             },
-            BackgroundColor(SHELF),
-            BorderRadius::MAX,
+            BorderColor(COL_INK),
+            BackgroundColor(COL_PAPER),
         ))
         .with_child((
             Node {
                 width: Val::Px(16.0),
-                height: Val::Px(16.0),
+                height: Val::Percent(100.0),
                 ..default()
             },
-            BackgroundColor(COL_SNOW),
-            BorderRadius::MAX,
+            BackgroundColor(COL_INK),
         ));
 }
 
@@ -235,7 +200,7 @@ fn dropdown(value: &mut ChildBuilder, index: usize, fields: &Fields) {
             ..default()
         },
         Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_4)),
-        BorderColor(COL_GOLD),
+        BorderColor(COL_INK),
     ));
     let field = &fields.0[index];
     let below = index < fields.0.len() / 2;
@@ -263,46 +228,34 @@ fn dropdown(value: &mut ChildBuilder, index: usize, fields: &Fields) {
                 padding: UiRect::all(Val::Px(3.0)),
                 ..default()
             },
-            BackgroundColor(INSET),
-            BorderRadius::all(Val::Px(4.0)),
-            BorderColor(COL_GOLD),
+            BackgroundColor(COL_PAPER),
+            BorderColor(COL_INK),
         ))
         .with_children(|popup| {
             for (i, choice) in field.choices.iter().enumerate() {
-                let color = if choice.enabled {
-                    COL_SNOW
-                } else {
-                    COL_MUTED.with_alpha(0.65)
-                };
-                item(popup, Target::Item(index, i), &choice.label, color, height);
+                item(popup, Target::Item(index, i), &choice.label, height);
             }
             if field.choices.len() > PAGE_SIZE {
-                item(
-                    popup,
-                    Target::NextPage,
-                    "More adapters  >",
-                    COL_GOLD,
-                    height,
-                );
+                item(popup, Target::NextPage, "More adapters", height);
             }
         });
 }
 
-fn item(popup: &mut ChildBuilder, target: Target, label: &str, color: Color, height: f32) {
+fn item(popup: &mut ChildBuilder, target: Target, label: &str, height: f32) {
     popup
         .spawn((
             Button,
             target,
             Node {
-                border: UiRect::left(Val::Px(4.0)),
+                border: UiRect::left(Val::Px(8.0)),
                 padding: UiRect::left(Val::Px(10.0)),
                 ..line(height)
             },
             BorderColor(Color::NONE),
-            BackgroundColor(INSET),
+            BackgroundColor(COL_PAPER),
         ))
         .with_children(|entry| {
-            let mut label = entry.spawn(text(label, 16.0, color));
+            let mut label = entry.spawn(text(label, SMALL, COL_INK));
             if let Target::Item(row, index) = target {
                 label.insert(Caption::Choice(row, index));
             }
@@ -310,26 +263,25 @@ fn item(popup: &mut ChildBuilder, target: Target, label: &str, color: Color, hei
 }
 
 fn footer(card: &mut ChildBuilder) {
-    card.spawn((
-        Node {
-            height: Val::Px(70.0),
-            margin: UiRect::top(Val::Px(10.0)),
-            border: UiRect::top(Val::Px(1.0)),
-            flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
-            row_gap: Val::Px(5.0),
-            ..default()
-        },
-        BorderColor(COL_MUTED.with_alpha(0.3)),
-    ))
+    card.spawn(Node {
+        padding: UiRect::axes(Val::Px(28.0), Val::Px(14.0)),
+        border: UiRect::top(Val::Px(2.0)),
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(12.0),
+        ..default()
+    })
+    .insert(BorderColor(COL_INK))
     .with_children(|area| {
-        area.spawn((Caption::Help, text("", 16.0, COL_CREAM)));
-        area.spawn((Caption::Status, text("", 14.0, COL_GOLD)));
-    });
-    card.spawn(line(46.0)).with_children(|buttons| {
-        spawn_menu_button(buttons, "APPLY", 250.0, Target::Apply);
-        spawn_menu_button(buttons, "RESTORE DEFAULTS", 250.0, Target::Defaults);
-        spawn_menu_button(buttons, "BACK", 250.0, Target::Back);
+        area.spawn((Caption::Status, text("", SMALL, COL_INK)));
+        area.spawn(Node {
+            column_gap: Val::Px(10.0),
+            ..default()
+        })
+        .with_children(|buttons| {
+            spawn_row_button(buttons, "APPLY", 24.0, Target::Apply);
+            spawn_row_button(buttons, "RESTORE DEFAULTS", 24.0, Target::Defaults);
+            spawn_row_button(buttons, "BACK", 24.0, Target::Back);
+        });
     });
 }
 
@@ -353,7 +305,7 @@ pub(super) struct Panel<'w, 's> {
         Without<Target>,
     >,
     buttons: Query<'w, 's, ControlStyle>,
-    labels: Query<'w, 's, (&'static Caption, &'static mut Text, &'static mut TextColor)>,
+    labels: Query<'w, 's, (&'static Caption, &'static mut Text)>,
 }
 
 pub(super) fn refresh(
@@ -376,8 +328,8 @@ pub(super) fn refresh(
     let Some(editor) = editor else { return };
     for (&target, mut node, mut bg, mut border) in &mut panel.buttons {
         let (fill, stroke) = editor.style(target, &fields, &mut node);
-        bg.0 = fill;
-        border.0 = stroke;
+        bg.set_if_neq(BackgroundColor(fill));
+        border.set_if_neq(BorderColor(stroke));
     }
     panel.update_labels(&editor, &fields, &settings, &adapters);
 }
@@ -390,22 +342,13 @@ impl Panel<'_, '_> {
         settings: &VideoProfiles,
         adapters: &Adapters,
     ) {
-        for (caption, mut label, mut color) in &mut self.labels {
+        for (caption, mut label) in &mut self.labels {
             let value = match *caption {
                 Caption::Value(i) => {
                     let row = &fields.0[i];
                     &row.choices[row.selected(&editor.draft)].label
                 }
-                Caption::Choice(row, i) => {
-                    let item = &fields.0[row].choices[i];
-                    color.0 = if item.enabled {
-                        COL_SNOW
-                    } else {
-                        COL_MUTED.with_alpha(0.65)
-                    };
-                    &item.label
-                }
-                Caption::Help => editor.help(fields),
+                Caption::Choice(row, i) => &fields.0[row].choices[i].label,
                 Caption::Status => editor.status(settings, adapters),
             };
             set_text(&mut label, value);
@@ -421,15 +364,22 @@ impl Panel<'_, '_> {
                 }
                 Part::Switch(i) => {
                     let on = editor.is_some_and(|e| fields.0[i].selected(&e.draft) == 1);
-                    color.0 = if on { COL_TEAL } else { SHELF };
-                    node.justify_content = if on {
-                        JustifyContent::End
-                    } else {
-                        JustifyContent::Start
-                    };
+                    paint_switch(&mut node, &mut color, on);
                 }
             }
         }
+    }
+}
+
+fn paint_switch(node: &mut Mut<Node>, color: &mut Mut<BackgroundColor>, on: bool) {
+    color.set_if_neq(BackgroundColor(if on { COL_YELLOW } else { COL_PAPER }));
+    let justify = if on {
+        JustifyContent::End
+    } else {
+        JustifyContent::Start
+    };
+    if node.justify_content != justify {
+        node.justify_content = justify;
     }
 }
 
@@ -443,36 +393,28 @@ impl Editor {
     }
 
     fn style(&self, target: Target, fields: &Fields, node: &mut Mut<Node>) -> (Color, Color) {
-        let focus = self.focus == target;
         match target {
-            Target::Row(_) if focus => (SHELF, COL_GOLD),
-            Target::Row(_) => (Color::NONE, Color::NONE),
             Target::Item(i, index) => self.item_style(&fields.0[i], index, node),
-            Target::NextPage => (SHELF, Color::NONE),
-            _ => footer_style(target, focus),
+            Target::NextPage => (
+                focus_fill(matches!(self.popup, Some(Popup::NextPage(_)))),
+                Color::NONE,
+            ),
+            Target::Row(_) => (focus_fill(self.focus == target), Color::NONE),
+            _ => (focus_fill(self.focus == target), COL_INK),
         }
     }
 
     fn item_style(&self, field: &Field, index: usize, node: &mut Mut<Node>) -> (Color, Color) {
-        let cursor = self.popup.unwrap_or_default();
-        set_display(node, display(index / PAGE_SIZE == cursor / PAGE_SIZE));
+        let page = self.popup.map_or(0, Popup::page);
+        set_display(node, display(index / PAGE_SIZE == page));
         let selected = field.selected(&self.draft) == index;
-        let bg = if index == cursor { COL_CRIMSON } else { INSET };
-        (bg, if selected { COL_GOLD } else { Color::NONE })
-    }
-
-    fn help(&self, fields: &Fields) -> &'static str {
-        match self.focus {
-            Target::Row(i) => fields.0[i].help,
-            Target::Defaults => "Reset settings for the selected renderer. Select Apply to save.",
-            Target::Apply => "Save your choices and apply video settings to the game.",
-            _ => "Return to the previous menu and discard any unsaved changes.",
-        }
+        let mark = if selected { COL_INK } else { Color::NONE };
+        (focus_fill(self.popup == Some(Popup::Item(index))), mark)
     }
 
     fn status(&self, settings: &VideoProfiles, adapters: &Adapters) -> &'static str {
         if self.popup.is_some() {
-            return "Up / Down  Move       Enter / A  Select       Esc / B  Cancel";
+            return "Enter / A: Select     Esc / B: Cancel";
         }
         if self.feedback == Feedback::SaveFailed {
             return "Cannot save options. Only this session changed. Adapter unchanged.";
@@ -481,7 +423,7 @@ impl Editor {
             return "Adapter change pending. Select Apply, then restart the game.";
         }
         if self.draft != *settings {
-            return "Unsaved changes. Select Apply to save or Back to discard.";
+            return "Unsaved changes. Back discards them.";
         }
         if settings.adapter != adapters.startup {
             return "Options saved. Restart the game to use the selected adapter.";
@@ -491,23 +433,13 @@ impl Editor {
                 "Saved adapter unavailable. The game selected an adapter automatically."
             }
             Feedback::Saved => "Options saved.",
-            _ => "Up / Down  Move     Left / Right  Change     Enter / A  Select     Esc / B  Back",
+            _ => "Enter / A: Select     Esc / B: Back",
         }
     }
 }
 
-fn footer_style(target: Target, focused: bool) -> (Color, Color) {
-    let fill = if focused || target == Target::Apply {
-        COL_CRIMSON
-    } else {
-        COL_NAVY_SOLID
-    };
-    let border = if focused {
-        COL_GOLD
-    } else {
-        COL_CREAM.with_alpha(0.35)
-    };
-    (fill, border)
+fn focus_fill(focused: bool) -> Color {
+    if focused { COL_RED } else { COL_PAPER }
 }
 
 pub(super) fn update_fps(

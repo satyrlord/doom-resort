@@ -1,4 +1,4 @@
-# Doom Resort: Piscu Rosu '84
+# Doom Resort: Piscu Roșu ’84
 
 Roll a snowball through a 1980s Eastern Bloc ski resort. Crush fences, cars
 and hotels as the snowball grows. Keep the combo alive to increase your score.
@@ -15,10 +15,10 @@ the desktop plugins, and the tests for each.
 - **Resort Tour** takes about five minutes. Flatten the palace to start the
   finale. If you miss it, the tour ends at 5,400 m.
 - **Endless Carnival** repeats the four zones each lap. To end a run and
-  record your score, select **Finish & Print Report** in Pause.
+  record your score, select **Finish Run** in Pause.
 - An elevated chase camera follows the snowball downhill. The 34
   [Blender models](assets/models/) include *Mici & Vin Fiert* kiosks,
-  Dacia 1310s and the *Palatul Sporturilor de Iarnă '84*.
+  Dacia 1310s and the *Palatul Sporturilor de Iarnă ’84*.
 - The Underscore Orkestra and John Bartmann provide the Balkan folk
   soundtrack. The menu and report share one theme. Each zone has its own
   track. See the [credits and licenses](CREDITS.md).
@@ -59,8 +59,8 @@ The other rows show the settings for the selected renderer.
 | --- | --- | --- | --- |
 | Display mode | Windowed, borderless fullscreen | Windowed, 1280×720 | Windowed, 960×540 |
 | 3D resolution | Up to 480p, 50%, 75%, 100% | 100% | 100% |
-| Antialiasing (MSAA) | Off, 2x, 4x | 4x | Off |
-| Anisotropic filtering | Off, 2x, 4x, 8x, 16x | Off | Off |
+| Antialiasing (MSAA) | Off, 2×, 4× | 4× | Off |
+| Anisotropic filtering | Off, 2×, 4×, 8×, 16× | Off | Off |
 | Shadows | On, off | On | Off |
 | V-sync | On, off | On | On |
 | Frame rate cap | 30, 60, 120 FPS, uncapped | 120 FPS | 30 FPS |
@@ -91,7 +91,7 @@ The game uses the original file name for playback.
 In Pause, select **Music** or **Sound** to turn that channel on or off.
 **Music** controls the soundtrack, the fanfares, and the custom playlist.
 **Sound** controls the effects, the snow roll sound, and the menu clicks.
-Use **-** and **+** to adjust the volume. If you turn a channel off, it keeps its
+Use **–** and **+** to adjust the volume. If you turn a channel off, it keeps its
 volume.
 Audio settings apply until you close the game.
 
@@ -203,6 +203,21 @@ the [asset builders](tools/resort_assets/). Keep the same folder structure.
 
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python tools/generate_assets.py
+```
+
+The generator puts the images from [build_signs.py](tools/build_signs.py) on the models. To change a
+sign, install Pillow. Then run this command before the generator:
+
+```powershell
+python tools/build_signs.py
+```
+
+The repository contains the fonts for the interface and the signs. To build them again, install
+fontTools. Download the [Archivo](https://github.com/Omnibus-Type/Archivo) and
+[Bevan](https://github.com/googlefonts/BevanFont) sources. Then run this command:
+
+```powershell
+python -I tools/build_fonts.py "Archivo[wdth,wght].ttf" Bevan-Regular.ttf
 ```
 
 ## Design notes

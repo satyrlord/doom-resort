@@ -5,7 +5,10 @@
     mesh_view_bindings as scene,
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     pbr_bindings as surface,
-    pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT,
+    pbr_types::{
+        STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT,
+        STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT,
+    },
     shadows::sample_directional_cascade,
 }
 #ifdef VISIBILITY_RANGE_DITHER
@@ -21,9 +24,14 @@ fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     base *= input.color;
 #endif
+    let emission = surface::material.emissive;
+    var emissive = emission.rgb;
 #ifdef VERTEX_UVS_A
     if (surface::material.flags & STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
         base *= textureSample(surface::base_color_texture, surface::base_color_sampler, input.uv);
+    }
+    if (surface::material.flags & STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) != 0u {
+        emissive *= textureSample(surface::emissive_texture, surface::emissive_sampler, input.uv).rgb;
     }
 #endif
 
@@ -35,9 +43,8 @@ fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
         visibility = sample_directional_cascade(0u, 0u, input.world_position, normal);
     }
     let light = scene::lights.ambient_color.rgb + (*sun).color.rgb * (diffuse * visibility * 0.31831);
-    let emission = surface::material.emissive;
     let lit = base.rgb * light * scene::view.exposure
-        + emission.rgb * mix(1.0, scene::view.exposure, emission.a);
+        + emissive * mix(1.0, scene::view.exposure, emission.a);
 
     // A soft shoulder preserves the snow highlights. All zones use squared exponential fog.
     var color = lit / (0.78 + lit);

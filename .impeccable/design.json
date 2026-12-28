@@ -1,0 +1,327 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-28T19:46:18Z",
+  "title": "Design System: Doom Resort",
+  "extensions": {
+    "colorMeta": {
+      "poster-red": {
+        "role": "primary",
+        "displayName": "Poster Red",
+        "canonical": "#bf1f26",
+        "tonalRamp": [
+          "#1f0001",
+          "#4f0006",
+          "#860110",
+          "#bc1a23",
+          "#e74b47",
+          "#ff857c",
+          "#febfb8",
+          "#ffe9e6"
+        ]
+      },
+      "poster-yellow": {
+        "role": "secondary",
+        "displayName": "Poster Yellow",
+        "canonical": "#f5bf21",
+        "tonalRamp": [
+          "#110a00",
+          "#322400",
+          "#574101",
+          "#806102",
+          "#aa8306",
+          "#d4a72f",
+          "#eace8c",
+          "#faedd0"
+        ]
+      },
+      "notice-blue": {
+        "role": "tertiary",
+        "displayName": "Notice Blue",
+        "canonical": "#1f4f7d",
+        "tonalRamp": [
+          "#000c1c",
+          "#052847",
+          "#1a4772",
+          "#3a6999",
+          "#5c8dbf",
+          "#88b2df",
+          "#b9d4f2",
+          "#e3f0fe"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#efe6cd",
+        "tonalRamp": [
+          "#0e0b05",
+          "#2b2618",
+          "#4c4531",
+          "#6e6650",
+          "#918972",
+          "#b5ae99",
+          "#d6d1c3",
+          "#f1eee8"
+        ]
+      },
+      "paper-shade": {
+        "role": "neutral",
+        "displayName": "Shaded Paper",
+        "canonical": "#ccbfa1",
+        "tonalRamp": [
+          "#0f0b03",
+          "#2d2513",
+          "#4e442b",
+          "#71654a",
+          "#94886c",
+          "#b8ad94",
+          "#d8d0c0",
+          "#f1eee6"
+        ]
+      },
+      "printing-ink": {
+        "role": "neutral",
+        "displayName": "Printing Ink",
+        "canonical": "#1a1714",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#282624",
+          "#484441",
+          "#696562",
+          "#8c8884",
+          "#b1adaa",
+          "#d3d0ce",
+          "#efeeed"
+        ]
+      },
+      "worn-ink": {
+        "role": "neutral",
+        "displayName": "Worn Ink",
+        "canonical": "#595447",
+        "tonalRamp": [
+          "#0d0b07",
+          "#2a261e",
+          "#494539",
+          "#6b6658",
+          "#8e897b",
+          "#b2aea1",
+          "#d4d1c8",
+          "#f0eeea"
+        ]
+      },
+      "scrim": {
+        "role": "scrim",
+        "displayName": "Scrim",
+        "canonical": "rgba(26, 23, 20, 0.6)",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#282624",
+          "#484441",
+          "#696562",
+          "#8c8884",
+          "#b1adaa",
+          "#d3d0ce",
+          "#efeeed"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "DOOM and RESORT on the menu poster. Nothing else uses it."
+      },
+      "score": {
+        "displayName": "Score",
+        "purpose": "The live score, the largest type during a run."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "OPTIONS and PAUSED."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "The main menu actions. Pause uses 28px and rows of actions use 24px."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The zone, the lei total, and the combo."
+      },
+      "official": {
+        "displayName": "Official",
+        "purpose": "The one official line of a notice: the report title, a major popup, or the stamp."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Table rows, report entries, Options, and minor popups."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Tier rows, the key table, records, and the issuer line."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "popup-normal",
+        "value": "1500ms",
+        "purpose": "Time on screen for a normal popup. No fade."
+      },
+      {
+        "name": "popup-major",
+        "value": "2400ms",
+        "purpose": "Time on screen for a major popup. No fade."
+      },
+      {
+        "name": "report-input-guard",
+        "value": "600ms",
+        "purpose": "Time for which the damage report ignores confirm."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Menu Button",
+      "kind": "button",
+      "description": "A line of type on paper. Hover and focus are one state: a red band with paper type.",
+      "html": "<button class=\"ds-menu-button\">HIGH SCORES</button>",
+      "css": ".ds-menu-button{box-sizing:border-box;font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:34px;line-height:1.2;width:376px;height:58px;padding:0 16px;text-align:left;color:#1a1714;background:#efe6cd;border:2px solid #efe6cd;border-radius:0;cursor:pointer}.ds-menu-button:hover,.ds-menu-button:focus-visible,.ds-menu-button:active{background:#bf1f26;color:#efe6cd;outline:none}",
+      "refersTo": "menu-button"
+    },
+    {
+      "name": "Row Button",
+      "kind": "button",
+      "description": "An action in a row, with a black edge.",
+      "html": "<button class=\"ds-row-button\">ROLL AGAIN</button>",
+      "css": ".ds-row-button{box-sizing:border-box;font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:24px;line-height:1.2;height:41px;padding:0 16px;text-align:center;color:#1a1714;background:#efe6cd;border:2px solid #1a1714;border-radius:0;cursor:pointer}.ds-row-button:hover,.ds-row-button:focus-visible,.ds-row-button:active{background:#bf1f26;color:#efe6cd;outline:none}",
+      "refersTo": "row-button"
+    },
+    {
+      "name": "Title Block",
+      "kind": "custom",
+      "description": "The head of the menu poster. Both words fill the same width.",
+      "html": "<div class=\"ds-title\"><b class=\"ds-title-a\">DOOM</b><b class=\"ds-title-b\">RESORT</b><span class=\"ds-title-c\">STAȚIUNEA PISCU ROȘU</span></div>",
+      "css": ".ds-title{box-sizing:border-box;display:flex;flex-direction:column;width:400px;padding:22px 28px;background:#bf1f26;color:#f5bf21}.ds-title-a{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:152px;line-height:1.2;margin:-24px 0}.ds-title-b{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:116px;line-height:1.2;margin:-19px 0}.ds-title-c{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:30px;line-height:1.2;margin-top:24px;color:#efe6cd}",
+      "refersTo": "title-block"
+    },
+    {
+      "name": "Zone Plate",
+      "kind": "custom",
+      "description": "The zone name above a flat progress meter.",
+      "html": "<div class=\"ds-zone\"><div class=\"ds-zone-name\">ZONE 1: VÎRFUL CETĂȚII</div><div class=\"ds-zone-meter\"><i></i></div></div>",
+      "css": ".ds-zone{box-sizing:border-box;display:inline-block;min-width:300px;border:2px solid #1a1714}.ds-zone-name{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:26px;line-height:1.2;padding:4px 14px;text-align:center;background:#1f4f7d;color:#efe6cd}.ds-zone-meter{height:8px;background:#ccbfa1}.ds-zone-meter i{display:block;width:40%;height:100%;background:#bf1f26}",
+      "refersTo": "zone-plate"
+    },
+    {
+      "name": "Special Popup",
+      "kind": "chip",
+      "description": "One line of news for a special event. It appears and disappears with no transition.",
+      "html": "<div class=\"ds-popup\"><span class=\"ds-popup-label\">TIER 2 UNLOCKED!</span><span class=\"ds-popup-detail\">Dacias &amp; Kiosks</span></div>",
+      "css": ".ds-popup{box-sizing:border-box;display:inline-flex;align-items:center;gap:12px;padding:4px 14px;background:#f5bf21;color:#1a1714;border:2px solid #1a1714}.ds-popup-label{font-family:'DoomResort Slab',Bevan,serif;font-weight:400;font-size:24px;line-height:1.2;}.ds-popup-detail{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:24px;line-height:1.2;}",
+      "refersTo": "popup-special"
+    },
+    {
+      "name": "Key Caps",
+      "kind": "custom",
+      "description": "The shape separates the devices: an outlined key and a round, filled gamepad button.",
+      "html": "<div class=\"ds-keys\"><kbd class=\"ds-key\">Space</kbd><kbd class=\"ds-pad\">A</kbd></div>",
+      "css": ".ds-keys{display:inline-flex;gap:14px;padding:12px 18px;background:#efe6cd;border:2px solid #1a1714}.ds-key,.ds-pad{box-sizing:border-box;font-family:'DoomResort Text',Archivo,sans-serif;font-stretch:90%;font-weight:600;font-size:16px;line-height:1.2;display:flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 6px;color:#1a1714;border:2px solid #1a1714;border-radius:3px}.ds-pad{border:0;border-radius:13px;background:#1a1714;color:#efe6cd}",
+      "refersTo": "key-cap"
+    },
+    {
+      "name": "Damage Report",
+      "kind": "card",
+      "description": "The signature paper form. It has no shadow today, and it is the only surface that is permitted one.",
+      "html": "<div class=\"ds-report\"><div class=\"ds-report-head\"><span>PROCES-VERBAL DE DAUNE</span><b>NR. 1984</b></div><div class=\"ds-report-body\"><div class=\"ds-report-row\"><span>1 × Hotel</span><span>12,000 LEI</span></div><div class=\"ds-report-row\"><span>1 × Bench</span><span>400 LEI</span></div><div class=\"ds-report-total\"><span>Total damage</span><b>12,400 LEI</b></div><div class=\"ds-report-stamp\">AVIZ FAVORABIL!</div></div></div>",
+      "css": ".ds-report{box-sizing:border-box;font-family:'DoomResort Text',Archivo,sans-serif;font-stretch:90%;font-weight:600;font-size:18px;line-height:1.2;max-width:940px;background:#efe6cd;color:#1a1714;border:2px solid #1a1714}.ds-report-head{font-family:'DoomResort Slab',Bevan,serif;font-weight:400;font-size:34px;line-height:1.2;display:flex;justify-content:space-between;padding:8px 24px;background:#bf1f26;color:#efe6cd}.ds-report-head b{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:30px;line-height:1.2;}.ds-report-body{display:flex;flex-direction:column;gap:4px;padding:14px 24px}.ds-report-row,.ds-report-total{display:flex;justify-content:space-between;align-items:center}.ds-report-total{margin-top:4px;border-top:2px solid #1a1714}.ds-report-total b{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:42px;line-height:1.2;color:#bf1f26}.ds-report-stamp{font-family:'DoomResort Slab',Bevan,serif;font-weight:400;font-size:22px;line-height:1.2;align-self:center;margin-top:14px;padding:4px 14px;border:3px solid #bf1f26;color:#bf1f26;transform:rotate(-3deg)}",
+      "refersTo": "damage-report"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Resort Notice Board",
+    "overview": "The interface is the set of notices that the resort administration prints and pins at the foot of the slope. The model is Romanian print of the socialist period: propaganda posters, matchbox labels, shop signs, ration cards, and state forms. Each notice is flat ink on cheap paper.\n\nThe mood is deadpan and official. The screen behind the notices shows a snowball that destroys a resort. The notices report it in condensed capitals, with correct diacritics and totals in lei. That contrast is the joke, so the interface never laughs first.\n\nThe world supplies the spectacle. The interface uses few words, stays at the edges, and leaves the slope clear.",
+    "keyCharacteristics": [
+      "Flat, opaque paper notices with a 2px black edge and square corners",
+      "Solid color bands at the head or foot of a notice",
+      "Heavy condensed capitals for titles, buttons, and numbers",
+      "One slab-serif word for each official act",
+      "A red band with paper-colored type for the focus",
+      "No help text that repeats what a control already says"
+    ],
+    "rules": [
+      {
+        "name": "The Flat Ink Rule",
+        "body": "Each surface that holds text is opaque. The snow behind a notice cannot change its contrast.",
+        "section": "colors"
+      },
+      {
+        "name": "The No Yellow On Paper Rule",
+        "body": "Yellow on paper measures 1.4:1. Use yellow type only on ink, or for the two title words on red.",
+        "section": "colors"
+      },
+      {
+        "name": "The Second Signal Rule",
+        "body": "Color never carries a state alone. A tier box is empty, half full, or full. A switch moves and shows a written value. The current choice of a list has a black side bar.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sixteen Rule",
+        "body": "No text is smaller than 16px. A 960×540 window reduces the interface to 75%, and 16px then renders at 12px.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Slab Rule",
+        "body": "Each notice has at most one line in Bevan. It names the official act. The report is a form with a separate stamp, so it has two.",
+        "section": "typography"
+      },
+      {
+        "name": "The Real Diacritics Rule",
+        "body": "Write Romanian with comma-below ș and ț. Use the spelling of the period: \"î\" inside a word, as in \"VÎRFUL CETĂȚII\". Use `’84`, `×`, and `–`, not ASCII substitutes.",
+        "section": "typography"
+      },
+      {
+        "name": "The Clear Slope Rule",
+        "body": "The snowball and the path ahead stay visible. Keep the center and the bottom right of the screen free of notices during a run.",
+        "section": "layout"
+      },
+      {
+        "name": "The Edge To Edge Rule",
+        "body": "A color band touches the edges of its notice, as on a poster. Only the content has padding.",
+        "section": "layout"
+      },
+      {
+        "name": "The Bolted Flat Rule",
+        "body": "Notices have no shadow, gradient, bevel, glow, or blur.",
+        "section": "elevation"
+      },
+      {
+        "name": "The One Loose Sheet Rule",
+        "body": "The damage report is the only surface that is permitted a shadow, so that it reads as a sheet of paper. It has no shadow today.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do print each notice in flat, opaque ink with a 2px black edge.",
+      "Do show the focus with a Poster Red band and paper type on each control.",
+      "Do pair each color state with text, a shape, a fill level, or a position.",
+      "Do write titles and buttons in capitals, in a flat official tone.",
+      "Do write controls and statistics in English, and keep Romanian for names, titles, and stamps.",
+      "Do check each new notice at 960×540 before you accept it.",
+      "Do keep the center and the bottom right of the screen clear during a run."
+    ],
+    "donts": [
+      "Don't put yellow type on paper (1.4:1).",
+      "Don't add a shadow, gradient, bevel, glow, rounded corner, or blur to a notice.",
+      "Don't add a line of help that repeats a label.",
+      "Don't use text smaller than 16px at scale 1.",
+      "Don't use party or state emblems. The type, the inks, and the paper carry the period.",
+      "Don't set a sentence in Bevan or Slogan.",
+      "Don't explain the joke. Popups and stamps can shout, but labels, headings, and forms stay serious."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "4290b0152567272811c91095998acc3876a16bdf37d9ce1a6bb0dbf66a479d12"
+  }
+}

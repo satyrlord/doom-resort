@@ -316,10 +316,41 @@ fn the_adapter_list_pages_through_detected_cards_and_keeps_the_device_identity()
         app.world().get::<Node>(last).unwrap().display,
         Display::None
     );
-    click(&mut app, Target::NextPage);
+
+    // Hovering "More adapters" moves focus onto it and Enter advances the page.
+    let more = button(&mut app, Target::NextPage);
+    let first = button(&mut app, Target::Item(0, 0));
+    app.world_mut().send_event(CursorMoved {
+        window: Entity::PLACEHOLDER,
+        position: Vec2::ONE,
+        delta: None,
+    });
+    *app.world_mut().get_mut::<Interaction>(more).unwrap() = Interaction::Hovered;
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(more).unwrap().0,
+        ui::COL_RED
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(first).unwrap().0,
+        ui::COL_PAPER
+    );
+    let more_text = app.world().get::<Children>(more).unwrap()[0];
+    assert_eq!(
+        app.world().get::<TextColor>(more_text).unwrap().0,
+        ui::COL_PAPER
+    );
+    *app.world_mut().get_mut::<Interaction>(more).unwrap() = Interaction::None;
+    app.world_mut().resource_mut::<MenuInput>().menu_confirm = true;
+    app.update();
+    app.world_mut().resource_mut::<MenuInput>().menu_confirm = false;
     assert_eq!(
         app.world().get::<Node>(last).unwrap().display,
         Display::Flex
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(more).unwrap().0,
+        ui::COL_PAPER
     );
     click(&mut app, Target::Item(0, 9));
     click(&mut app, Target::Apply);
@@ -416,7 +447,7 @@ fn the_draft_uses_the_selected_devices_limits_and_apply_protects_the_current_cam
     click(&mut app, Target::Row(0));
     click(&mut app, Target::Item(0, 0));
     click(&mut app, Target::Defaults);
-    assert!(!has_text(&mut app, "4x (unavailable)"));
+    assert!(!has_text(&mut app, "4× (unavailable)"));
     click(&mut app, Target::Apply);
     assert_eq!(
         app.world()
@@ -431,7 +462,7 @@ fn the_draft_uses_the_selected_devices_limits_and_apply_protects_the_current_cam
     );
     click(&mut app, Target::Row(0));
     click(&mut app, Target::Item(0, 1));
-    assert!(has_text(&mut app, "4x (unavailable)"));
+    assert!(has_text(&mut app, "4× (unavailable)"));
 }
 
 #[test]

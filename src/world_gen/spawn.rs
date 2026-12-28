@@ -112,7 +112,7 @@ pub(super) fn random_retro_car(rng: &mut StdRng) -> (Model, Destructible) {
         0 => (Model::DaciaCream, "Dacia 1310", 75_000),
         1 => (Model::DaciaBlue, "Dacia 1310", 75_000),
         2 => (Model::DaciaRed, "Dacia 1310", 85_000),
-        3 => (Model::LadaNiva, "Lada Niva 4x4", 120_000),
+        3 => (Model::LadaNiva, "Lada Niva 4×4", 120_000),
         _ => (Model::TrabantCar, "Trabant 601", 45_000),
     };
     (

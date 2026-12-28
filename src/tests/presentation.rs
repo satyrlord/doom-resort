@@ -62,16 +62,67 @@ fn restarting_from_pause_moves_camera_with_the_opening_chunks() {
 }
 
 #[test]
-fn all_spawned_ui_text_fits_the_embedded_ascii_font() {
+fn all_spawned_ui_text_fits_the_embedded_fonts() {
     let mut app = headless_game(GameMode::ResortTour, 60.0);
+    // Stream the entire tour first so every zone's property and guest labels are checked.
+    while app.world().resource::<WorldDirector>().next_d < config::TOUR_DISTANCE {
+        let next = app.world().resource::<WorldDirector>().next_d;
+        ball(&mut app).d = next;
+        app.update();
+    }
+    {
+        let world = app.world_mut();
+        for prop in world.query::<&destructibles::Destructible>().iter(world) {
+            assert!(
+                prop.name.chars().all(ui::type_face::has_glyph),
+                "Missing glyph in property name: {:?}",
+                prop.name
+            );
+        }
+        for guest in world.query::<&bystanders::Bystander>().iter(world) {
+            assert!(
+                guest.label.chars().all(ui::type_face::has_glyph),
+                "Missing glyph in guest label: {:?}",
+                guest.label
+            );
+        }
+    }
+    assert!(
+        display::game_window(&default())
+            .title
+            .chars()
+            .all(ui::type_face::has_glyph)
+    );
+    for zone in config::ZONES {
+        assert!(zone.name.chars().all(ui::type_face::has_glyph));
+    }
+    for tier in config::CRUSH_TIERS {
+        assert!(tier.label.chars().all(ui::type_face::has_glyph));
+    }
+
     clear_the_piste(&mut app);
     {
         let mut stats = app.world_mut().resource_mut::<RunStats>();
+        stats.itemized.clear();
+        stats.total_lei = 0;
+        stats.score = 0;
         stats.record_property("Dacia 1310", 75_000, 340);
+        stats.record_property("Lada Niva 4×4", 120_000, 340);
         stats.max_diameter_m = 8.4;
         stats.distance_m = config::TOUR_DISTANCE;
     }
     ball(&mut app).d = config::TOUR_DISTANCE;
+    for notice in [
+        RunNotice::SchoolBonus(250_000),
+        RunNotice::Damage {
+            name: "Palatul Sporturilor ’84",
+            lei: 25_000_000,
+            points: 12_000,
+            kind: DamageKind::Palace,
+        },
+    ] {
+        app.world_mut().send_event(notice);
+    }
     app.update();
     app.update();
     assert_eq!(state(&app), AppState::Report);
@@ -79,7 +130,12 @@ fn all_spawned_ui_text_fits_the_embedded_ascii_font() {
     let world = app.world_mut();
     let mut texts = world.query::<&Text>();
     // Include the populated high scores and the itemized report in the glyph check.
-    for expected in ["DAMAGE (LEI)", "1x  Dacia 1310", "GRAND TOTAL: 75,000 LEI"] {
+    for expected in [
+        "Damage (lei)",
+        "1 × Dacia 1310",
+        "1 × Lada Niva 4×4",
+        "195,000 LEI",
+    ] {
         assert!(
             texts.iter(world).any(|text| text.0 == expected),
             "Missing {expected}"
@@ -87,8 +143,8 @@ fn all_spawned_ui_text_fits_the_embedded_ascii_font() {
     }
     for text in texts.iter(world) {
         assert!(
-            text.0.chars().all(|c| c.is_ascii_graphic() || c == ' '),
-            "Non-ASCII or control glyph in UI text: {:?}",
+            text.0.chars().all(ui::type_face::has_glyph),
+            "Missing glyph in UI text: {:?}",
             text.0
         );
     }

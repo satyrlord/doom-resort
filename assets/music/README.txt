@@ -1,5 +1,5 @@
-Doom Resort: Piscu Rosu '84 — Custom Music Folder
-================================================
+Doom Resort: Piscu Roșu ’84 — Custom Music Folder
+=================================================
 
 Put personal MP3, OGG, WAV or FLAC files in this folder.
 To switch between the resort soundtrack and your music, press M or Select.
