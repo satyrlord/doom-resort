@@ -1,6 +1,10 @@
-pub mod balkan_synth;
-pub mod foley;
+mod balkan_synth;
+mod foley;
 mod music;
+mod playlist;
+mod settings;
+
+pub use settings::{AudioAction, AudioSettings, MusicMode};
 
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -12,7 +16,11 @@ use std::time::Duration;
 
 use crate::audio::balkan_synth::{BalkanBrassSynth, SAMPLE_RATE, soft_limit};
 use crate::audio::foley::{FoleyMixer, SfxKind};
-use crate::state::{AppState, GameSession, MusicMode, RunStats};
+use doom_resort::{
+    GameSet,
+    snowball::Snowball,
+    state::{AppState, GameSession, RunStats, SmashSfxKind, SoundCue, WorldReset},
+};
 
 enum AudioCmd {
     Sfx(SfxKind),
@@ -25,6 +33,29 @@ struct TrackRequest {
     id: u32,
     path: Option<PathBuf>,
     looped: bool,
+    mode: MusicMode,
+}
+
+impl TrackRequest {
+    fn load(self, status: &Sender<TrackStatus>) -> Option<AudioCmd> {
+        let decoded = self
+            .path
+            .map(|path| music::open(&path, self.looped))
+            .transpose();
+        let stream = match decoded {
+            Ok(stream) => stream,
+            Err(error) => {
+                eprintln!("Cannot play the selected track. {error}");
+                if self.mode == MusicMode::CustomPlaylist {
+                    // Leave the outgoing track in the mixer while the playlist selects a replacement.
+                    let _ = status.send(TrackStatus::Failed(self.id));
+                    return None;
+                }
+                None
+            }
+        };
+        Some(AudioCmd::Track(self.id, stream))
+    }
 }
 
 enum TrackStatus {
@@ -82,7 +113,7 @@ struct SharedAudioParams {
 
 impl Default for SharedAudioParams {
     fn default() -> Self {
-        let session = GameSession::default();
+        let session = AudioSettings::default();
         Self {
             music_vol: AtomicU32::new(session.music_volume.to_bits()),
             sfx_vol: AtomicU32::new(session.sfx_volume.to_bits()),
@@ -110,6 +141,34 @@ struct CombinedSource {
 }
 
 impl CombinedSource {
+    fn receive_commands(&mut self) {
+        while let Ok(cmd) = self.rx.try_recv() {
+            match cmd {
+                AudioCmd::Sfx(kind) => self.foley.trigger(kind),
+                AudioCmd::Fanfare { grand } => self.synth.trigger_fanfare(grand),
+                AudioCmd::Track(id, stream) => {
+                    self.track_id = id;
+                    self.player.switch(stream);
+                }
+            }
+        }
+    }
+
+    fn music_frame(&mut self, paused: bool, synth_on: bool) -> (f32, f32) {
+        if paused {
+            (0.0, 0.0)
+        } else if synth_on {
+            self.synth.next_frame()
+        } else {
+            let (l, r) = self.player.next_frame();
+            if self.player.take_ended() {
+                let _ = self.status_tx.send(TrackStatus::Ended(self.track_id));
+            }
+            let cue = self.synth.next_fanfare_sample();
+            (l + cue, r + cue)
+        }
+    }
+
     fn new(
         rx: Receiver<AudioCmd>,
         status_tx: Sender<TrackStatus>,
@@ -138,17 +197,7 @@ impl Iterator for CombinedSource {
             return Some(self.cached_r);
         }
 
-        while let Ok(cmd) = self.rx.try_recv() {
-            match cmd {
-                AudioCmd::Sfx(kind) => self.foley.trigger(kind),
-                AudioCmd::Fanfare { grand } => self.synth.trigger_fanfare(grand),
-                AudioCmd::Track(id, stream) => {
-                    self.track_id = id;
-                    self.player.switch(stream);
-                }
-            }
-        }
-
+        self.receive_commands();
         let paused = self.params.paused.load(Ordering::Relaxed);
         let music_vol = f32::from_bits(self.params.music_vol.load(Ordering::Relaxed));
         let sfx_vol = f32::from_bits(self.params.sfx_vol.load(Ordering::Relaxed));
@@ -166,18 +215,7 @@ impl Iterator for CombinedSource {
         self.foley.grounded = !paused && self.params.grounded.load(Ordering::Relaxed);
         self.foley.braking = !paused && self.params.braking.load(Ordering::Relaxed);
 
-        let (ml, mr) = if paused {
-            (0.0, 0.0)
-        } else if synth_on {
-            self.synth.next_frame()
-        } else {
-            let (l, r) = self.player.next_frame();
-            if self.player.take_ended() {
-                let _ = self.status_tx.send(TrackStatus::Ended(self.track_id));
-            }
-            let cue = self.synth.next_fanfare_sample();
-            (l + cue, r + cue)
-        };
+        let (ml, mr) = self.music_frame(paused, synth_on);
         let (sl, sr) = self.foley.next_frame();
 
         let l = soft_limit(ml * music_vol * 0.72 + sl * 0.85);
@@ -207,7 +245,7 @@ impl Source for CombinedSource {
 }
 
 #[derive(Resource)]
-pub struct AudioEngine {
+struct AudioEngine {
     tx: Sender<AudioCmd>,
     load_tx: Sender<TrackRequest>,
     status_rx: Receiver<TrackStatus>,
@@ -215,8 +253,9 @@ pub struct AudioEngine {
     soundtrack: [Option<PathBuf>; 5],
     playing: Option<PathBuf>,
     params: Arc<SharedAudioParams>,
-    pub custom_tracks: Vec<PathBuf>,
-    pub current_track_index: usize,
+    custom_folder: Option<PathBuf>,
+    custom_tracks: Vec<PathBuf>,
+    current_track_index: usize,
 }
 
 impl AudioEngine {
@@ -232,6 +271,7 @@ impl AudioEngine {
             soundtrack: music::soundtrack(),
             playing: None,
             params: Arc::default(),
+            custom_folder: (!cfg!(test)).then(|| PathBuf::from("assets/music")),
             custom_tracks: Vec::new(),
             current_track_index: 0,
         };
@@ -243,44 +283,29 @@ impl AudioEngine {
         let thread_params = engine.params.clone();
         let mixer_tx = engine.tx.clone();
 
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("doom-resort-audio".into())
             .spawn(move || {
-                let Ok((_stream, handle)) = OutputStream::try_default() else {
-                    return;
-                };
-                let Ok(sink) = Sink::try_new(&handle) else {
-                    return;
-                };
-                sink.append(CombinedSource::new(rx, status_tx.clone(), thread_params));
-                while let Ok(TrackRequest { id, path, looped }) = load_rx.recv() {
-                    let stream = path.and_then(|path| match music::open(&path, looped) {
-                        Ok(stream) => Some(stream),
-                        Err(error) => {
-                            eprintln!("Cannot play {}. {error}", path.display());
-                            let _ = status_tx.send(TrackStatus::Failed(id));
-                            None
-                        }
-                    });
-                    if mixer_tx.send(AudioCmd::Track(id, stream)).is_err() {
-                        break;
-                    }
+                if let Err(error) = run_output(rx, mixer_tx, load_rx, status_tx, thread_params) {
+                    eprintln!("Cannot start audio playback. {error}");
                 }
-            })
-            .ok();
+            });
+        if let Err(error) = worker {
+            eprintln!("Cannot start the audio thread. {error}");
+        }
 
         engine
     }
 
-    pub fn play_sfx(&self, kind: SfxKind) {
+    fn play_sfx(&self, kind: SfxKind) {
         let _ = self.tx.send(AudioCmd::Sfx(kind));
     }
 
-    pub fn play_fanfare(&self, grand: bool) {
+    fn play_fanfare(&self, grand: bool) {
         let _ = self.tx.send(AudioCmd::Fanfare { grand });
     }
 
-    pub fn set_roll_state(&self, speed: f32, radius: f32, grounded: bool, braking: bool) {
+    fn set_roll_state(&self, speed: f32, radius: f32, grounded: bool, braking: bool) {
         self.params
             .roll_speed
             .store(speed.to_bits(), Ordering::Relaxed);
@@ -290,135 +315,28 @@ impl AudioEngine {
         self.params.grounded.store(grounded, Ordering::Relaxed);
         self.params.braking.store(braking, Ordering::Relaxed);
     }
-
-    pub fn current_music_label(&self, mode: MusicMode) -> &str {
-        if mode == MusicMode::CustomPlaylist
-            && let Some(path) = self.custom_tracks.get(self.current_track_index)
-        {
-            path.file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Custom Track")
-        } else {
-            "Resort Soundtrack"
-        }
-    }
-
-    pub fn toggle_music_mode(&mut self, session: &mut GameSession) {
-        self.custom_tracks = scan_tracks(CUSTOM_MUSIC_DIR);
-        match session.music_mode {
-            MusicMode::Soundtrack => {
-                if self.custom_tracks.is_empty() {
-                    session.status_toast = Some(("No files in assets/music/".to_string(), 2.8));
-                    return;
-                }
-                session.music_mode = MusicMode::CustomPlaylist;
-                self.current_track_index = 0;
-                session.status_toast = Some((
-                    format!(
-                        "Music: {}",
-                        self.current_music_label(MusicMode::CustomPlaylist)
-                    ),
-                    2.6,
-                ));
-            }
-            MusicMode::CustomPlaylist => {
-                session.music_mode = MusicMode::Soundtrack;
-                session.status_toast = Some(("Music: Resort Soundtrack".to_string(), 2.4));
-            }
-        }
-    }
-
-    /// Advance the playlist after each track and remove files that fail to load.
-    fn advance_playlist(&mut self, session: &mut GameSession) {
-        while let Ok(status) = self.status_rx.try_recv() {
-            // Ignore late reports about a track that was already replaced.
-            if status.id() != self.track_id || session.music_mode != MusicMode::CustomPlaylist {
-                continue;
-            }
-            self.apply_track_status(status, session);
-        }
-    }
-
-    fn apply_track_status(&mut self, status: TrackStatus, session: &mut GameSession) {
-        let failed = matches!(status, TrackStatus::Failed(_));
-        if failed {
-            if self.remove_current_track(session) {
-                return;
-            }
-        } else {
-            self.current_track_index += 1;
-        }
-        self.current_track_index %= self.custom_tracks.len().max(1);
-        self.playing = None;
-        if failed {
-            session.status_toast = Some((
-                format!(
-                    "Music: {}",
-                    self.current_music_label(MusicMode::CustomPlaylist)
-                ),
-                2.6,
-            ));
-        }
-    }
-
-    fn remove_current_track(&mut self, session: &mut GameSession) -> bool {
-        if self.current_track_index < self.custom_tracks.len() {
-            self.custom_tracks.remove(self.current_track_index);
-        }
-        if !self.custom_tracks.is_empty() {
-            return false;
-        }
-        session.music_mode = MusicMode::Soundtrack;
-        session.status_toast = Some(("No playable files in assets/music/".to_string(), 2.8));
-        self.playing = None;
-        true
-    }
-
-    fn sync_track(&mut self, state: AppState, session: &GameSession, distance: f32) {
-        let path = match session.music_mode {
-            MusicMode::Soundtrack => {
-                self.soundtrack[music::slot(state, session.mode, distance)].as_ref()
-            }
-            MusicMode::CustomPlaylist => self.custom_tracks.get(self.current_track_index),
-        };
-        // Retain the procedural band for installations without a soundtrack.
-        let synth = session.music_mode == MusicMode::Soundtrack
-            && self.soundtrack.iter().all(Option::is_none);
-        self.params
-            .synth_music_enabled
-            .store(synth, Ordering::Relaxed);
-        if path != self.playing.as_ref() {
-            self.playing = path.cloned();
-            self.track_id = self.track_id.wrapping_add(1);
-            let _ = self.load_tx.send(TrackRequest {
-                id: self.track_id,
-                path: self.playing.clone(),
-                looped: session.music_mode == MusicMode::Soundtrack
-                    || self.custom_tracks.len() == 1,
-            });
-        }
-    }
 }
 
-/// Personal music uses the working directory, like the score file.
-const CUSTOM_MUSIC_DIR: &str = "assets/music";
-
-fn scan_tracks(dir: impl AsRef<Path>) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-            let lower = ext.to_ascii_lowercase();
-            if p.is_file() && matches!(lower.as_str(), "mp3" | "ogg" | "wav" | "flac") {
-                out.push(p);
-            }
+fn run_output(
+    commands: Receiver<AudioCmd>,
+    mixer: Sender<AudioCmd>,
+    requests: Receiver<TrackRequest>,
+    status: Sender<TrackStatus>,
+    params: Arc<SharedAudioParams>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_stream, handle) = OutputStream::try_default()?;
+    let sink = Sink::try_new(&handle)?;
+    sink.append(CombinedSource::new(commands, status.clone(), params));
+    while let Ok(request) = requests.recv() {
+        let request = requests.try_iter().last().unwrap_or(request);
+        if let Some(command) = request.load(&status)
+            && requests.is_empty()
+            && mixer.send(command).is_err()
+        {
+            break;
         }
     }
-    out.sort();
-    out
+    Ok(())
 }
 
 /// Offline preview export for direct listening checks (`--export-audio-preview <path.wav>`).
@@ -460,10 +378,10 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
 
     let mut events = [
         (1.6, AudioCmd::Sfx(SfxKind::BystanderBonk)),
-        (3.2, AudioCmd::Sfx(SfxKind::CarCrush)),
-        (4.8, AudioCmd::Sfx(SfxKind::GlassShatter)),
-        (6.4, AudioCmd::Sfx(SfxKind::WoodShatter)),
-        (8.0, AudioCmd::Sfx(SfxKind::ConcreteCrumble)),
+        (3.2, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Car))),
+        (4.8, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Glass))),
+        (6.4, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Wood))),
+        (8.0, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Concrete))),
         (9.2, AudioCmd::Fanfare { grand: true }),
     ]
     .into_iter()
@@ -484,26 +402,62 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     Ok(())
 }
 
+fn update_audio_controls(
+    time: Res<Time>,
+    mut settings: ResMut<AudioSettings>,
+    mut engine: ResMut<AudioEngine>,
+    mut actions: EventReader<AudioAction>,
+    mut resets: EventReader<WorldReset>,
+) {
+    if resets.read().last().is_some() {
+        settings.status_toast = None;
+    } else if settings.status_toast.is_some() {
+        // Countdown ticks do not change the text or invalidate the HUD.
+        let current = settings.bypass_change_detection();
+        current.tick_toast(time.delta_secs());
+        if current.status_toast.is_none() {
+            settings.set_changed();
+        }
+    }
+    if !engine.status_rx.is_empty() {
+        engine.advance_playlist(&mut settings);
+    }
+    let mut switched = false;
+    for &action in actions.read() {
+        if action == AudioAction::SwitchSource {
+            if !switched {
+                engine.toggle_music_mode(&mut settings);
+                switched = true;
+            }
+        } else if action == AudioAction::Click {
+            engine.play_sfx(SfxKind::UiClick);
+        } else {
+            settings.adjust(action);
+        }
+    }
+}
+
 fn sync_audio_params(
     state: Res<State<AppState>>,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
+    settings: Res<AudioSettings>,
     stats: Res<RunStats>,
+    ball: Query<&Snowball>,
     mut engine: ResMut<AudioEngine>,
 ) {
-    let paused = matches!(*state.get(), AppState::Paused);
-    let in_menu = matches!(*state.get(), AppState::Menu | AppState::Report);
+    let current = *state.get();
+    let in_menu = matches!(current, AppState::Menu | AppState::Report);
     let intensity = if in_menu { 0.18 } else { stats.intensity() };
-    let music = if session.music_enabled {
-        session.music_volume
+    let music = if settings.music_enabled {
+        settings.music_volume
     } else {
         0.0
     };
-    let sound = if session.sound_enabled {
-        session.sfx_volume
+    let sound = if settings.sound_enabled {
+        settings.sfx_volume
     } else {
         0.0
     };
-
     engine
         .params
         .music_vol
@@ -516,12 +470,37 @@ fn sync_audio_params(
         .params
         .intensity
         .store(intensity.to_bits(), Ordering::Relaxed);
-    engine.params.paused.store(paused, Ordering::Relaxed);
-
-    if !engine.status_rx.is_empty() {
-        engine.advance_playlist(&mut session);
+    engine
+        .params
+        .paused
+        .store(current == AppState::Paused, Ordering::Relaxed);
+    if let Ok(ball) = ball.get_single() {
+        engine.set_roll_state(
+            ball.speed,
+            ball.radius,
+            current.in_run() && ball.grounded,
+            ball.braking,
+        );
     }
-    engine.sync_track(*state.get(), &session, stats.distance_m);
+    engine.sync_track(current, session.mode, &settings, stats.distance_m);
+}
+
+fn play_cues(mut cues: EventReader<SoundCue>, engine: Res<AudioEngine>) {
+    for &cue in cues.read() {
+        let effect = match cue {
+            SoundCue::Smash(kind) => SfxKind::Smash(kind),
+            SoundCue::BystanderBonk => SfxKind::BystanderBonk,
+            SoundCue::Hop => SfxKind::Hop,
+            SoundCue::GroundSlam => SfxKind::GroundSlam,
+            SoundCue::RamBurst => SfxKind::RamBurst,
+            SoundCue::OversizeBounce => SfxKind::OversizeBounce,
+            SoundCue::Fanfare { grand } => {
+                engine.play_fanfare(grand);
+                continue;
+            }
+        };
+        engine.play_sfx(effect);
+    }
 }
 
 pub struct GameAudioPlugin {
@@ -531,137 +510,20 @@ pub struct GameAudioPlugin {
 impl Plugin for GameAudioPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(AudioEngine::init(self.silent))
-            .add_systems(PostUpdate, sync_audio_params);
+            .init_resource::<AudioSettings>()
+            .add_event::<AudioAction>()
+            .add_systems(
+                Update,
+                update_audio_controls
+                    .after(GameSet::Reset)
+                    .before(GameSet::Present),
+            )
+            .add_systems(OnEnter(AppState::Report), |engine: Res<AudioEngine>| {
+                engine.play_sfx(SfxKind::ReceiptPrint)
+            })
+            .add_systems(PostUpdate, (sync_audio_params, play_cues).chain());
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::{ZONE_1_END, ZONE_3_END};
-
-    #[test]
-    fn pause_and_custom_music_do_not_restart_at_zone_boundaries() {
-        let mut engine = AudioEngine::init(true);
-        let (tx, rx) = unbounded();
-        engine.load_tx = tx;
-        engine.soundtrack = std::array::from_fn(|i| Some(PathBuf::from(format!("{i}.mp3"))));
-        engine.custom_tracks.push("custom.wav".into());
-        let mut session = GameSession::default();
-        engine.sync_track(AppState::Menu, &session, 0.0);
-        engine.sync_track(AppState::Playing, &session, 0.0);
-        engine.sync_track(AppState::Paused, &session, 0.0);
-        engine.sync_track(AppState::Playing, &session, 0.0);
-        session.music_mode = MusicMode::CustomPlaylist;
-        engine.sync_track(AppState::Playing, &session, ZONE_1_END);
-        engine.sync_track(AppState::Playing, &session, ZONE_3_END);
-        session.music_mode = MusicMode::Soundtrack;
-        engine.sync_track(AppState::Playing, &session, ZONE_3_END);
-        engine.sync_track(AppState::FinaleClimax, &session, ZONE_3_END);
-        engine.sync_track(AppState::Report, &session, ZONE_3_END);
-        assert_eq!(
-            rx.try_iter()
-                .map(|request| request.path)
-                .collect::<Vec<_>>(),
-            ["0.mp3", "1.mp3", "custom.wav", "4.mp3", "0.mp3"].map(|p| Some(PathBuf::from(p)))
-        );
-    }
-
-    #[test]
-    fn custom_playlist_plays_every_file_and_skips_unplayable_ones() {
-        let mut engine = AudioEngine::init(true);
-        let (load_tx, load_rx) = unbounded();
-        let (status_tx, status_rx) = unbounded();
-        engine.load_tx = load_tx;
-        engine.status_rx = status_rx;
-        engine.custom_tracks = ["a.wav", "b.wav", "c.wav"].map(PathBuf::from).to_vec();
-        let mut session = GameSession {
-            music_mode: MusicMode::CustomPlaylist,
-            ..default()
-        };
-        let step = |engine: &mut AudioEngine, session: &mut GameSession| {
-            engine.advance_playlist(session);
-            engine.sync_track(AppState::Playing, session, 0.0);
-            load_rx.try_iter().last()
-        };
-        let first = step(&mut engine, &mut session).unwrap();
-        assert_eq!(first.path, Some("a.wav".into()));
-        assert!(!first.looped);
-        status_tx.send(TrackStatus::Ended(first.id)).unwrap();
-        // A repeated report for the replaced track must not skip a file.
-        status_tx.send(TrackStatus::Ended(first.id - 1)).unwrap();
-        let second = step(&mut engine, &mut session).unwrap();
-        assert_eq!(second.path, Some("b.wav".into()));
-        status_tx.send(TrackStatus::Failed(second.id)).unwrap();
-        let third = step(&mut engine, &mut session).unwrap();
-        assert_eq!(third.path, Some("c.wav".into()));
-        assert_eq!(
-            session.status_toast.as_ref().map(|(msg, _)| msg.as_str()),
-            Some("Music: c")
-        );
-        status_tx.send(TrackStatus::Ended(third.id)).unwrap();
-        let wrapped = step(&mut engine, &mut session).unwrap();
-        assert_eq!(wrapped.path, Some("a.wav".into()));
-        status_tx.send(TrackStatus::Failed(wrapped.id)).unwrap();
-        let only = step(&mut engine, &mut session).unwrap();
-        assert_eq!(only.path, Some("c.wav".into()));
-        assert!(only.looped);
-        status_tx.send(TrackStatus::Failed(only.id)).unwrap();
-        engine.soundtrack = [const { None }; 5];
-        step(&mut engine, &mut session);
-        assert_eq!(session.music_mode, MusicMode::Soundtrack);
-        assert_eq!(engine.playing, None);
-    }
-
-    #[test]
-    fn mixer_reports_the_end_of_a_track_once() {
-        let (tx, rx) = unbounded();
-        let (status_tx, status_rx) = unbounded();
-        let mut output = CombinedSource::new(rx, status_tx, Arc::default());
-        let stream: music::Stream = Box::new(vec![0.1; 20].into_iter());
-        tx.send(AudioCmd::Track(7, Some(stream))).unwrap();
-        output.by_ref().take(200).for_each(drop);
-        let reports = status_rx.try_iter().collect::<Vec<_>>();
-        assert!(matches!(reports[..], [TrackStatus::Ended(7)]));
-    }
-
-    #[test]
-    fn packaged_tracks_decode_in_menu_and_level_order() {
-        let names = ["main-menu", "level-1", "level-2", "level-3", "level-4"];
-        for (name, track) in names.into_iter().zip(music::soundtrack()) {
-            let path = track.unwrap_or_else(|| panic!("Missing soundtrack file {name}.mp3"));
-            assert!(path.ends_with(format!("{name}.mp3")));
-            let mut stream = music::open(&path, true).unwrap();
-            let mut peaks = [0.0_f32; 2];
-            for i in 0..SAMPLE_RATE as usize * 4 {
-                let sample = stream.next().unwrap();
-                assert!(sample.is_finite());
-                peaks[i % 2] = peaks[i % 2].max(sample.abs());
-            }
-            assert!(peaks.iter().all(|peak| *peak > 0.01), "{name}: {peaks:?}");
-        }
-    }
-
-    #[test]
-    fn finale_decodes_pauses_and_mutes_independently_of_effects() {
-        let tracks = music::soundtrack();
-        let (tx, rx) = unbounded();
-        let params = Arc::<SharedAudioParams>::default();
-        let mut output = CombinedSource::new(rx, unbounded().0, params.clone());
-        let stream = music::open(tracks[4].as_ref().unwrap(), true).unwrap();
-        tx.send(AudioCmd::Track(1, Some(stream))).unwrap();
-        let samples = SAMPLE_RATE as usize * 4;
-        assert!(output.by_ref().take(samples).any(|s| s.abs() > 0.01));
-        // Consume a possible cached right sample before changing the controls.
-        if output.channel_idx == 1 {
-            output.next();
-        }
-        params.paused.store(true, Ordering::Relaxed);
-        assert!(output.by_ref().take(1000).all(|s| s == 0.0));
-        params.paused.store(false, Ordering::Relaxed);
-        params.music_vol.store(0, Ordering::Relaxed);
-        assert!(output.by_ref().take(1000).all(|s| s == 0.0));
-        tx.send(AudioCmd::Sfx(SfxKind::UiClick)).unwrap();
-        assert!(output.take(1000).any(|s| s.abs() > 0.01));
-    }
-}
+mod tests;

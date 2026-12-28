@@ -24,7 +24,7 @@ file format, a lifecycle, a Bevy behavior, or an audio limit.
 - local flags that duplicate the state in `src/state.rs`
 
 Before you remove a guard, verify the guarantee on each path to it. Check the result of
-a failure. In [score storage](../../../src/state.rs), a missing file and invalid JSON
+a failure. In [score storage](../../../src/scores.rs), a missing file and invalid JSON
 both give an empty score list. Only invalid JSON needs a backup before the next save.
 Keep that distinction.
 

@@ -3,16 +3,16 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use super::format::{fmt_commas, fmt_lei, fmt_time, mode_label, stamp_label};
 use super::{
-    ButtonStyle, COL_CREAM, COL_CRIMSON, COL_GOLD, COL_INK, COL_NAVY_SOLID, COL_SNOW, MouseChanges,
+    ButtonStyle, COL_CREAM, COL_CRIMSON, COL_GOLD, COL_INK, COL_NAVY_SOLID, MouseChanges,
     button_action, move_focus,
 };
-use crate::audio::{AudioEngine, foley::SfxKind};
-use crate::input::PlayerInput;
-use crate::state::{
-    AppState, GameMode, GameSession, HighScoreStore, RunStats, StartRunEvent, fmt_commas, fmt_lei,
-    fmt_time,
-};
+use super::{set_display, widgets::spawn_report_button};
+use crate::audio::AudioAction;
+use crate::input::MenuInput;
+use doom_resort::scores::HighScoreStore;
+use doom_resort::state::{AppState, RunCommand, RunStats};
 
 #[derive(Component)]
 pub struct ReportRoot;
@@ -36,36 +36,6 @@ pub struct ReportNav {
 
 /// Ignore a late hop or slam press, which shares its button with confirm.
 const CONFIRM_DELAY_SECS: f32 = 0.6;
-
-fn spawn_report_btn(parent: &mut ChildBuilder, label: &str, marker: ReportAction) {
-    parent
-        .spawn((
-            Button,
-            Node {
-                min_width: Val::Px(170.0),
-                height: Val::Px(44.0),
-                padding: UiRect::horizontal(Val::Px(18.0)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(2.0)),
-                ..default()
-            },
-            BorderColor(COL_GOLD),
-            BorderRadius::all(Val::Px(4.0)),
-            BackgroundColor(COL_NAVY_SOLID),
-            marker,
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label),
-                TextFont {
-                    font_size: 16.0,
-                    ..default()
-                },
-                TextColor(COL_SNOW),
-            ));
-        });
-}
 
 pub fn spawn_report_ui(mut commands: Commands) {
     commands.insert_resource(ReportNav::default());
@@ -141,9 +111,9 @@ pub fn spawn_report_ui(mut commands: Commands) {
                             ..default()
                         })
                         .with_children(|row| {
-                            spawn_report_btn(row, "ROLL AGAIN", ReportAction::RollAgain);
-                            spawn_report_btn(row, "SWITCH MODE", ReportAction::SwitchMode);
-                            spawn_report_btn(row, "MAIN MENU", ReportAction::MainMenu);
+                            spawn_report_button(row, "ROLL AGAIN", ReportAction::RollAgain);
+                            spawn_report_button(row, "SWITCH MODE", ReportAction::SwitchMode);
+                            spawn_report_button(row, "MAIN MENU", ReportAction::MainMenu);
                         });
                 });
         });
@@ -160,8 +130,7 @@ pub fn populate_report_on_enter(
     };
     commands.entity(container).despawn_descendants();
 
-    let mut items: Vec<(&String, &(u32, u64))> = stats.itemized.iter().collect();
-    items.sort_by_key(|item| std::cmp::Reverse(item.1.1));
+    let items = report_items(&stats);
 
     commands.entity(container).with_children(|p| {
         p.spawn((
@@ -177,7 +146,7 @@ pub fn populate_report_on_enter(
         ))
         .with_children(|s| {
             s.spawn((
-                Text::new(stats.stamp_label()),
+                Text::new(stamp_label(stats.total_lei)),
                 TextFont {
                     font_size: 24.0,
                     ..default()
@@ -194,7 +163,7 @@ pub fn populate_report_on_enter(
                 stats.hats_knocked_off,
             ),
             format!(
-                "MAX DIAM: {:.1}m   |   PEAK COMBO: x{}   |   TIME: {}",
+                "MAX DIAM: {:.1}m   |   BEST COMBO: {} HITS   |   TIME: {}",
                 stats.max_diameter_m,
                 stats.max_combo,
                 fmt_time(stats.elapsed_secs),
@@ -212,7 +181,7 @@ pub fn populate_report_on_enter(
 
         spawn_divider(p, 4.0, COL_INK.with_alpha(0.35));
 
-        for &(name, &(count, lei)) in items.iter().take(8) {
+        for &(name, count, lei) in &items {
             p.spawn(Node {
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::SpaceBetween,
@@ -264,6 +233,23 @@ pub fn populate_report_on_enter(
     });
 }
 
+/// Keep the report to eight lines without dropping damage from the breakdown.
+fn report_items(stats: &RunStats) -> Vec<(&'static str, u32, u64)> {
+    let mut items: Vec<_> = stats
+        .itemized
+        .iter()
+        .map(|(&name, &(count, lei))| (name, count, lei))
+        .collect();
+    items.sort_by_key(|item| std::cmp::Reverse(item.2));
+    if items.len() > 8 {
+        let (count, lei) = items
+            .drain(7..)
+            .fold((0, 0), |(count, lei), (_, c, l)| (count + c, lei + l));
+        items.push(("Other damage", count, lei));
+    }
+    items
+}
+
 fn spawn_divider(parent: &mut ChildBuilder, margin: f32, color: Color) {
     parent.spawn((
         Node {
@@ -279,7 +265,11 @@ fn spawn_divider(parent: &mut ChildBuilder, margin: f32, color: Color) {
 fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
     if !store.entries.is_empty() {
         p.spawn((
-            Text::new("TOP 5 LOCAL RECORDS:"),
+            Text::new(if store.save_failed {
+                "SCORES IN MEMORY ONLY. CANNOT SAVE THE SCORE FILE."
+            } else {
+                "TOP 5 LOCAL RECORDS:"
+            }),
             TextFont {
                 font_size: 13.0,
                 ..default()
@@ -299,7 +289,7 @@ fn spawn_local_records(p: &mut ChildBuilder, store: &HighScoreStore) {
                     i + 1,
                     fmt_commas(e.score),
                     fmt_lei(e.total_lei),
-                    e.mode.label(),
+                    mode_label(e.mode),
                     mark,
                 )),
                 TextFont {
@@ -318,44 +308,44 @@ pub struct ReportUi<'w, 's> {
     buttons: Query<'w, 's, ButtonStyle<ReportAction>>,
     mouse: MouseChanges<'w, 's, ReportAction>,
     nav: ResMut<'w, ReportNav>,
-    audio: Res<'w, AudioEngine>,
+    audio: EventWriter<'w, AudioAction>,
 }
 
 pub fn update_report_ui(
     time: Res<Time>,
     state: Res<State<AppState>>,
-    mut next_state: ResMut<NextState<AppState>>,
-    input: Res<PlayerInput>,
-    session: Res<GameSession>,
-    mut start_w: EventWriter<StartRunEvent>,
+    input: Res<MenuInput>,
+    mut commands: EventWriter<RunCommand>,
     mut ui: ReportUi,
 ) {
     let show = *state.get() == AppState::Report;
     if let Ok(mut n) = ui.root.get_single_mut() {
-        n.display = if show { Display::Flex } else { Display::None };
+        set_display(&mut n, if show { Display::Flex } else { Display::None });
     }
     if !show {
-        *ui.nav = ReportNav::default();
+        if state.is_changed() {
+            *ui.nav = ReportNav::default();
+        }
         return;
     }
     ui.nav.open_secs += time.delta_secs();
-    if matches!(*next_state, NextState::Pending(_)) {
-        return;
-    }
-
     if let Some(action) = ui.handle_input(&input) {
-        ui.audio.play_sfx(SfxKind::UiClick);
-        activate(action, session.mode, &mut next_state, &mut start_w);
+        ui.audio.send(AudioAction::Click);
+        commands.send(match action {
+            ReportAction::RollAgain => RunCommand::Restart,
+            ReportAction::SwitchMode => RunCommand::SwitchMode,
+            ReportAction::MainMenu => RunCommand::MainMenu,
+        });
     }
 }
 
 impl ReportUi<'_, '_> {
-    fn handle_input(&mut self, input: &PlayerInput) -> Option<ReportAction> {
+    fn handle_input(&mut self, input: &MenuInput) -> Option<ReportAction> {
         move_focus(
             input,
             &mut self.nav.index,
             ReportAction::MainMenu as usize + 1,
-            &self.audio,
+            &mut self.audio,
         );
         let confirm = input.menu_confirm && self.nav.open_secs > CONFIRM_DELAY_SECS;
         let triggered = button_action(
@@ -378,23 +368,19 @@ impl ReportUi<'_, '_> {
     }
 }
 
-fn activate(
-    action: ReportAction,
-    mode: GameMode,
-    next_state: &mut NextState<AppState>,
-    start_w: &mut EventWriter<StartRunEvent>,
-) {
-    match action {
-        ReportAction::RollAgain => {
-            start_w.send(StartRunEvent { mode });
-        }
-        ReportAction::SwitchMode => {
-            let mode = match mode {
-                GameMode::ResortTour => GameMode::EndlessCarnival,
-                GameMode::EndlessCarnival => GameMode::ResortTour,
-            };
-            start_w.send(StartRunEvent { mode });
-        }
-        ReportAction::MainMenu => next_state.set(AppState::Menu),
+#[cfg(test)]
+#[test]
+fn report_rows_reconcile_to_the_total_for_long_runs() {
+    let mut stats = RunStats::default();
+    for (i, label) in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+        .into_iter()
+        .enumerate()
+    {
+        stats.record_property(label, i as u64 + 1, 1);
     }
+    let items = report_items(&stats);
+    assert_eq!(items.len(), 8);
+    assert_eq!(items[0], ("j", 1, 10));
+    assert_eq!(items[7], ("Other damage", 3, 6));
+    assert_eq!(items.iter().map(|row| row.2).sum::<u64>(), stats.total_lei);
 }

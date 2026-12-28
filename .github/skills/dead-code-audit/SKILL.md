@@ -18,14 +18,15 @@ description: Audit unused Rust code, dependencies, and assets or remove items pr
    A warning or a missing direct call alone does not justify a removal.
 3. Trace each candidate from its possible roots.
 
-   - Check [main.rs](../../../src/main.rs), the plugin setup, and the system
-     registration.
+   - Check [desktop plugins](../../../src/main.rs) and
+     [simulation systems](../../../src/lib.rs).
    - Check the event readers, observers, derives, trait implementations, and
      test builds.
    - Check the preview arguments and each game mode.
    - Before you remove a field, compare its serialized name with the saved scores.
    - Trace asset names through [world creation](../../../src/world_gen.rs),
-     [terrain](../../../src/terrain.rs), and the
+     [model paths](../../../src/view/models.rs),
+     [terrain textures](../../../src/view/terrain.rs), and the
      [Blender generator](../../../tools/generate_assets.py).
    - Check formatted paths, scene labels, embedded textures, and generator inputs.
    - Check the documentation, the tools, and the local discovery links.

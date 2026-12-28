@@ -1,8 +1,9 @@
 # Doom Resort agent skills
 
-Read the [repository instructions](../../AGENTS.md) first. Then use the descriptions
-to select a workflow. Each row repeats the description from its `SKILL.md`. If you change
-one, change the other.
+Read the [repository instructions](../../AGENTS.md) first. Use the descriptions
+to select a workflow. For module owners and tests, see the
+[architecture guide](../../docs/architecture.md). Each row repeats the description from
+its `SKILL.md`. If you change one, change the other.
 
 | Skill | Action and use |
 | --- | --- |

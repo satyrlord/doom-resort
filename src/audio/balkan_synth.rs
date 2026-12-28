@@ -4,6 +4,9 @@ use std::f32::consts::TAU;
 
 use super::NoiseRng;
 
+mod arrangement;
+use arrangement::{SECTIONS, Section};
+
 pub const SAMPLE_RATE: f32 = 44_100.0;
 
 #[inline]
@@ -194,322 +197,6 @@ struct FanfareState {
     lp: OnePole,
 }
 
-// MIDI notes used by the backing band.
-const D3: u8 = 50;
-const EB3: u8 = 51;
-const FS3: u8 = 54;
-const G3: u8 = 55;
-const A3: u8 = 57;
-const BB3: u8 = 58;
-const C4: u8 = 60;
-const D4: u8 = 62;
-const EB4: u8 = 63;
-const F4: u8 = 65;
-const FS4: u8 = 66;
-const G4: u8 = 67;
-const A4: u8 = 69;
-const BB4: u8 = 70;
-const C5: u8 = 72;
-const D5: u8 = 74;
-const EB5: u8 = 75;
-const FS5: u8 = 78;
-const G5: u8 = 79;
-const A5: u8 = 81;
-
-// Tuba bass roots (16 bars per section, 2 steps per bar = 32 steps).
-// D Hijaz (D, Eb, F#, G, A, Bb, C) & G Harmonic Minor cadence.
-const BASS_A: [u8; 32] = [
-    D3, A3, D3, A3, D3, EB3, D3, A3, // 1-4: D Hijaz stomp
-    EB3, BB3, EB3, G3, D3, A3, D3, A3, // 5-8: Eb tension -> D home
-    G3, D3, G3, D3, C4, G3, C4, G3, // 9-12: Gm -> Cm push
-    EB3, BB3, D3, A3, A3, G3, FS3, A3, // 13-16: Balkan turnaround
-];
-const BASS_B: [u8; 32] = [
-    G3, D3, G3, D3, G3, FS3, G3, D3, // 1-4: G minor cocek bounce
-    EB3, BB3, EB3, BB3, D3, A3, D3, A3, // 5-8: Eb -> D7
-    C4, G3, C4, G3, G3, D3, G3, D3, // 9-12: Cm -> Gm
-    EB3, D3, A3, E_LOW, D3, EB3, FS3, A3, // 13-16: spicy cadence
-];
-const E_LOW: u8 = 52; // E3 passing tone in A7 turnaround
-
-const BASS_C: [u8; 32] = [
-    D3, A3, FS3, A3, G3, D3, G3, D3, // 1-4: triumphant brass climb
-    EB3, BB3, EB3, BB3, D3, A3, D3, A3, // 5-8
-    D3, FS3, A3, D3, G3, BB3, D3, G3, // 9-12
-    C4, G3, EB3, BB3, A3, A3, D3, A3, // 13-16
-];
-
-// Each bar supplies three MIDI notes for the offbeat horns.
-const CHORDS_A: [[u8; 3]; 16] = [
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [EB4, G4, BB4],
-    [EB4, G4, BB4],
-    [EB4, G4, BB4],
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [G4, BB4, D5],
-    [G4, BB4, D5],
-    [C4, EB4, G4],
-    [C4, EB4, G4],
-    [EB4, G4, BB4],
-    [D4, FS4, A4],
-    [A3, CS4, G4],
-    [D4, FS4, A4],
-];
-const CS4: u8 = 61;
-
-const CHORDS_B: [[u8; 3]; 16] = [
-    [G4, BB4, D5],
-    [G4, BB4, D5],
-    [G4, BB4, D5],
-    [G4, BB4, D5],
-    [EB4, G4, BB4],
-    [EB4, G4, BB4],
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [C4, EB4, G4],
-    [C4, EB4, G4],
-    [G4, BB4, D5],
-    [G4, BB4, D5],
-    [EB4, G4, BB4],
-    [A3, CS4, G4],
-    [D4, FS4, A4],
-    [A3, CS4, G4],
-];
-
-const CHORDS_C: [[u8; 3]; 16] = [
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [G4, BB4, D5],
-    [G4, BB4, D5],
-    [EB4, G4, BB4],
-    [EB4, G4, BB4],
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [D4, FS4, A4],
-    [G4, BB4, D5],
-    [G4, BB4, D5],
-    [C4, EB4, G4],
-    [EB4, G4, BB4],
-    [A3, CS4, G4],
-    [D4, FS4, A4],
-];
-
-// Each pair of 32-entry tables plays twice per 16-bar section.
-// Entries give the MIDI note (0 for a rest), harmony offset in semitones, and trill flag.
-const MELODY_A1: [(u8, i8, bool); 32] = [
-    // Festive Romanian fanfara resort promenade in D Hijaz
-    (A4, -4, false),
-    (BB4, -3, false),
-    (A4, -4, true),
-    (G4, -4, false),
-    (FS4, -4, false),
-    (G4, -4, false),
-    (A4, -4, false),
-    (0, 0, false),
-    (A4, -4, false),
-    (D5, -4, true),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (A4, -4, false),
-    (G4, -4, false),
-    (FS4, -4, false),
-    (0, 0, false),
-    (EB4, -3, false),
-    (G4, -4, false),
-    (BB4, -3, true),
-    (A4, -4, false),
-    (G4, -4, false),
-    (FS4, -4, false),
-    (EB4, -3, false),
-    (D4, -4, false),
-    (FS4, -4, false),
-    (A4, -4, false),
-    (G4, -4, true),
-    (FS4, -4, false),
-    (D4, -4, false),
-    (0, 0, false),
-    (FS4, -4, false),
-    (G4, -4, false),
-];
-const MELODY_A2: [(u8, i8, bool); 32] = [
-    (G4, -4, false),
-    (BB4, -3, false),
-    (D5, -3, true),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (A4, -4, false),
-    (G4, -4, false),
-    (0, 0, false),
-    (C5, -3, false),
-    (EB5, -3, true),
-    (D5, -3, false),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (A4, -4, false),
-    (G4, -4, false),
-    (0, 0, false),
-    (BB4, -3, false),
-    (G4, -4, false),
-    (EB4, -3, false),
-    (G4, -4, false),
-    (FS4, -4, true),
-    (A4, -4, false),
-    (D5, -4, false),
-    (0, 0, false),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (A4, -4, true),
-    (G4, -4, false),
-    (FS4, -4, false),
-    (EB4, -3, false),
-    (D4, -4, false),
-    (0, 0, false),
-];
-
-const MELODY_B1: [(u8, i8, bool); 32] = [
-    // Bouncy syncopated cocek romp
-    (D5, -3, true),
-    (0, 0, false),
-    (BB4, -3, false),
-    (D5, -3, false),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (A4, -4, false),
-    (G4, -4, false),
-    (G4, -4, false),
-    (BB4, -3, true),
-    (A4, -4, false),
-    (G4, -4, false),
-    (FS4, -4, false),
-    (G4, -4, false),
-    (A4, -4, false),
-    (0, 0, false),
-    (EB5, -3, true),
-    (D5, -3, false),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (G4, -4, false),
-    (BB4, -3, false),
-    (EB5, -3, false),
-    (0, 0, false),
-    (D5, -4, true),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (A4, -4, false),
-    (FS4, -4, false),
-    (A4, -4, false),
-    (D5, -4, false),
-    (0, 0, false),
-];
-const MELODY_B2: [(u8, i8, bool); 32] = [
-    (C5, -3, false),
-    (EB5, -3, true),
-    (D5, -3, false),
-    (C5, -4, false),
-    (G4, -4, false),
-    (C5, -3, false),
-    (EB5, -3, false),
-    (0, 0, false),
-    (D5, -3, true),
-    (BB4, -3, false),
-    (G4, -4, false),
-    (BB4, -3, false),
-    (D5, -3, false),
-    (0, 0, false),
-    (BB4, -3, false),
-    (A4, -4, false),
-    (G4, -4, false),
-    (EB4, -3, false),
-    (F4, -3, false),
-    (G4, -4, false),
-    (A4, -4, true),
-    (G4, -4, false),
-    (FS4, -4, false),
-    (EB4, -3, false),
-    (D4, -4, false),
-    (FS4, -4, false),
-    (A4, -4, true),
-    (CS4 + 12, -4, false),
-    (D5, -4, false),
-    (0, 0, false),
-    (A4, -4, false),
-    (0, 0, false),
-];
-
-const MELODY_C1: [(u8, i8, bool); 32] = [
-    // Soaring high-register fanfare climax!
-    (D5, -4, true),
-    (FS5, -4, false),
-    (A5, -4, true),
-    (G5, -4, false),
-    (FS5, -4, false),
-    (D5, -4, false),
-    (A4, -4, false),
-    (0, 0, false),
-    (G5, -3, true),
-    (D5, -3, false),
-    (BB4, -3, false),
-    (D5, -3, false),
-    (G5, -3, false),
-    (0, 0, false),
-    (FS5, -4, false),
-    (D5, -4, false),
-    (EB5, -3, true),
-    (G5, -3, false),
-    (EB5, -3, false),
-    (BB4, -3, false),
-    (D5, -4, true),
-    (FS5, -4, false),
-    (D5, -4, false),
-    (A4, -4, false),
-    (FS4, -4, false),
-    (A4, -4, false),
-    (D5, -4, false),
-    (FS5, -4, true),
-    (G5, -4, false),
-    (FS5, -4, false),
-    (D5, -4, false),
-    (0, 0, false),
-];
-const MELODY_C2: [(u8, i8, bool); 32] = [
-    (A5, -4, true),
-    (G5, -4, false),
-    (FS5, -4, false),
-    (EB5, -3, false),
-    (D5, -4, false),
-    (FS5, -4, false),
-    (A5, -4, false),
-    (0, 0, false),
-    (G5, -3, false),
-    (FS5, -4, false),
-    (EB5, -3, false),
-    (D5, -4, false),
-    (BB4, -3, true),
-    (D5, -3, false),
-    (G5, -3, false),
-    (0, 0, false),
-    (EB5, -3, true),
-    (D5, -3, false),
-    (C5, -4, false),
-    (BB4, -3, false),
-    (A4, -4, false),
-    (BB4, -3, false),
-    (C5, -4, false),
-    (EB5, -3, false),
-    (D5, -4, true),
-    (A4, -4, false),
-    (FS4, -4, false),
-    (A4, -4, false),
-    (D5, -4, true),
-    (0, 0, false),
-    (A5, -4, false),
-    (0, 0, false),
-];
-
 pub struct BalkanBrassSynth {
     sample_pos: u64,
     step_accum: f32,
@@ -569,6 +256,10 @@ impl BalkanBrassSynth {
     }
 
     pub fn trigger_fanfare(&mut self, grand: bool) {
+        // A palace hit can also unlock the next tier on the same frame.
+        if self.fanfare.active && self.fanfare.grand && !grand {
+            return;
+        }
         self.fanfare.active = true;
         self.fanfare.elapsed = 0.0;
         self.fanfare.grand = grand;
@@ -596,106 +287,98 @@ impl BalkanBrassSynth {
     }
 
     fn on_sixteenth(&mut self, step_dur: f32) {
-        let step = self.sixteenth_index;
-        let section = ((step / 256) % 3) as usize;
-        let bar_in_sec = ((step / 16) % 16) as usize;
-        let pos = (step % 16) as usize;
-        let inten = self.smoothed_intensity;
-
-        let bass_arr = match section {
-            0 => &BASS_A,
-            1 => &BASS_B,
-            _ => &BASS_C,
-        };
-        let chord_arr = match section {
-            0 => &CHORDS_A,
-            1 => &CHORDS_B,
-            _ => &CHORDS_C,
-        };
-
-        // 1. Helicon / Tuba: oom-pah hora + syncopated Balkan pickup.
-        if pos == 0 || pos == 8 {
-            let root_idx = bar_in_sec * 2 + if pos == 8 { 1 } else { 0 };
-            let note = bass_arr[root_idx] as f32 - 12.0; // Deep punchy tuba octave
-            self.tuba.trigger(note, step_dur * 3.8, 0.92, -0.35, 0.0);
-        } else if pos == 14 && inten > 0.35 {
-            // Syncopated Balkan turnaround bass pickup
-            let next_bar = (bar_in_sec + 1) % 16;
-            let note = bass_arr[next_bar * 2] as f32 - 13.0;
-            self.tuba.trigger(note, step_dur * 1.4, 0.65, 0.0, 0.0);
+        let step = (self.sixteenth_index % 768) as usize;
+        let section = &SECTIONS[step / 256];
+        let bar = (step / 16) % 16;
+        let pos = step % 16;
+        self.trigger_tuba(section, bar, pos, step_dur);
+        self.trigger_horns(section, bar, pos, step_dur);
+        if pos.is_multiple_of(2) {
+            self.trigger_trumpets(section, bar, pos, step_dur);
+        }
+        self.trigger_reed(section, bar, pos, step_dur);
+        self.trigger_percussion(bar, pos);
+        if pos == 0 && (bar == 0 || bar == 8) {
+            self.cym_age = 0.0;
         }
 
-        // 2. Baritone/Tenor horns: crisp offbeat stabs + cocek syncopation.
+        self.sixteenth_index = self.sixteenth_index.wrapping_add(1);
+    }
+
+    fn trigger_tuba(&mut self, section: &Section, bar: usize, pos: usize, step_dur: f32) {
+        let inten = self.smoothed_intensity;
+        if pos == 0 || pos == 8 {
+            let root_idx = bar * 2 + if pos == 8 { 1 } else { 0 };
+            let note = section.bass[root_idx] as f32 - 12.0; // Deep punchy tuba octave
+            self.tuba.trigger(note, step_dur * 3.8, 0.92, -0.35, 0.0);
+        } else if pos == 14 && inten > 0.35 {
+            let next_bar = (bar + 1) % 16;
+            let note = section.bass[next_bar * 2] as f32 - 13.0;
+            self.tuba.trigger(note, step_dur * 1.4, 0.65, 0.0, 0.0);
+        }
+    }
+
+    fn trigger_horns(&mut self, section: &Section, bar: usize, pos: usize, step_dur: f32) {
+        let inten = self.smoothed_intensity;
         let horn_hit = pos == 4 || pos == 12 || (inten > 0.45 && pos == 10);
         if horn_hit {
-            let chord = chord_arr[bar_in_sec];
+            let chord = section.chords[bar];
             let vel = if pos == 10 { 0.46 } else { 0.68 + 0.16 * inten };
             for i in 0..3 {
                 self.horn[i].trigger(chord[i] as f32 - 12.0, step_dur * 1.65, vel, -0.15, 0.0);
             }
         }
+    }
 
-        // 3. Lead & Harmonized 2nd Trumpet (eighth-note grid: pos % 2 == 0).
-        if pos.is_multiple_of(2) {
-            let eighth = (bar_in_sec * 8 + pos / 2) % 64;
-            let (lead_m, harm_off, trill) = match (section, eighth < 32) {
-                (0, true) => MELODY_A1[eighth],
-                (0, false) => MELODY_A2[eighth - 32],
-                (1, true) => MELODY_B1[eighth],
-                (1, false) => MELODY_B2[eighth - 32],
-                (_, true) => MELODY_C1[eighth],
-                (_, false) => MELODY_C2[eighth - 32],
+    fn trigger_trumpets(&mut self, section: &Section, bar: usize, pos: usize, step_dur: f32) {
+        let inten = self.smoothed_intensity;
+        let (lead_m, harm_off, trill) = section.trumpet(bar, pos);
+        if lead_m > 0 {
+            let (duration, scoop, trill_dir) = if trill {
+                (2.6, -0.95, 1.0)
+            } else {
+                (1.8, -0.52, 0.0)
             };
-            if lead_m > 0 {
-                let dur = if trill {
-                    step_dur * 2.6
-                } else {
-                    step_dur * 1.8
-                };
-                let scoop = if trill { -0.95 } else { -0.52 };
-                let trill_dir = if trill { 1.0 } else { 0.0 };
-                self.lead
-                    .trigger(lead_m as f32, dur, 0.94, scoop, trill_dir);
-                if inten > 0.22 {
-                    let h_vel = ((inten - 0.22) / 0.50).clamp(0.0, 1.0) * 0.80;
-                    self.harm.trigger(
-                        (lead_m as i8 + harm_off) as f32,
-                        dur,
-                        h_vel,
-                        scoop * 0.75,
-                        0.0,
-                    );
-                }
+            let dur = step_dur * duration;
+            self.lead
+                .trigger(lead_m as f32, dur, 0.94, scoop, trill_dir);
+            if inten > 0.22 {
+                let h_vel = ((inten - 0.22) / 0.50).clamp(0.0, 1.0) * 0.80;
+                self.harm.trigger(
+                    (lead_m as i8 + harm_off) as f32,
+                    dur,
+                    h_vel,
+                    scoop * 0.75,
+                    0.0,
+                );
             }
         }
+    }
 
-        // 4. Accordion / Clarinet rapid Balkan arpeggiated fills.
+    fn trigger_reed(&mut self, section: &Section, bar: usize, pos: usize, step_dur: f32) {
+        let inten = self.smoothed_intensity;
         if pos % 2 == 1 || inten > 0.55 {
-            let chord = chord_arr[bar_in_sec];
-            let arp_idx = (pos + bar_in_sec) % 3;
+            let chord = section.chords[bar];
+            let arp_idx = (pos + bar) % 3;
             let r_note = chord[arp_idx] as f32 + if pos >= 12 { 12.0 } else { 0.0 };
             let r_vel = (0.34 + 0.30 * inten) * if pos % 2 == 1 { 0.85 } else { 0.55 };
             self.reed.trigger(r_note, step_dur * 0.85, r_vel, 0.0, 0.0);
         }
+    }
 
-        // 5. Tapan (Davul) booming bass drum + crisp marching snare + cymbal splash.
-        // Balkan 2/4 hora / cocek groove: strong beat 1 & 2 + syncopated snare roll!
-        if pos == 0 || pos == 8 || (pos == 14 && bar_in_sec % 2 == 1) {
+    fn trigger_percussion(&mut self, bar: usize, pos: usize) {
+        let inten = self.smoothed_intensity;
+        if matches!(pos, 0 | 8) || (pos == 14 && bar % 2 == 1) {
             self.kick_age = 0.0;
         }
-        if pos == 4 || pos == 12 || pos == 6 || (pos == 15 && inten > 0.25) {
+        if matches!(pos, 4 | 6 | 12) || (pos == 15 && inten > 0.25) {
             self.snare_age = 0.0;
-            self.snare_accent = if pos == 4 || pos == 12 {
+            self.snare_accent = if matches!(pos, 4 | 12) {
                 0.85 + 0.15 * inten
             } else {
                 0.38 + 0.25 * inten
             };
         }
-        if pos == 0 && (bar_in_sec == 0 || bar_in_sec == 8) {
-            self.cym_age = 0.0;
-        }
-
-        self.sixteenth_index = self.sixteenth_index.wrapping_add(1);
     }
 
     fn low_brass(&mut self, dt: f32) -> (f32, f32) {
@@ -889,6 +572,17 @@ impl BalkanBrassSynth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tier_cue_does_not_replace_the_palace_fanfare() {
+        let mut synth = BalkanBrassSynth::new();
+        synth.trigger_fanfare(true);
+        synth.trigger_fanfare(false);
+        for _ in 0..SAMPLE_RATE as usize {
+            synth.next_fanfare_sample();
+        }
+        assert!(synth.fanfare.active);
+    }
 
     #[test]
     fn synth_renders_bounded_nonzero_audio_and_responds_to_intensity() {

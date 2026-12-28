@@ -1,6 +1,5 @@
 use super::balkan_synth::SAMPLE_RATE;
-use crate::config::{TOUR_DISTANCE, zone_for_distance};
-use crate::state::{AppState, GameMode};
+use doom_resort::state::{AppState, GameMode};
 use rodio::{Decoder, source::UniformSourceIterator};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -18,13 +17,7 @@ pub fn slot(state: AppState, mode: GameMode, distance: f32) -> usize {
     match state {
         AppState::Menu | AppState::Report => 0,
         AppState::FinaleClimax => 4,
-        AppState::Playing | AppState::Paused => {
-            if mode == GameMode::ResortTour && distance >= TOUR_DISTANCE {
-                4
-            } else {
-                zone_for_distance(distance).index as usize
-            }
-        }
+        AppState::Playing | AppState::Paused => mode.zone(distance).index as usize,
     }
 }
 
@@ -117,7 +110,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ZONE_1_END, ZONE_2_END, ZONE_3_END};
+    use doom_resort::config::{TOUR_DISTANCE, ZONE_1_END, ZONE_2_END, ZONE_3_END};
 
     #[test]
     fn soundtrack_follows_zone_boundaries_and_only_wraps_in_endless() {

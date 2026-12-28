@@ -8,7 +8,8 @@ description: Assess ownership and dependencies or refactor game systems without 
 1. Find out whether the user requested an analysis or authorized a change. For a
    refactor, identify the behavior that must stay the same.
 2. Trace one representative action through
-   [system registration](../../../src/main.rs),
+   [desktop registration](../../../src/main.rs),
+   [simulation order](../../../src/lib.rs),
    [shared state](../../../src/state.rs), and its consumers. Include the schedule,
    reads, writes, events, deferred commands, and tests.
 3. Identify a concrete cost. Look for these causes:

@@ -66,8 +66,8 @@ During playback, the game changes the recordings in these ways:
 [Bevy](https://github.com/bevyengine/bevy/tree/v0.15.3) supplies the game engine
 and rendering pipeline.
 See the [Bevy MIT license](licenses/Bevy-MIT.txt).
-The project's [Blender script](tools/generate_assets.py) creates the models,
-textures and sign lettering.
+The [Blender script](tools/generate_assets.py) calls the
+[asset builders](tools/resort_assets/) to create models, textures and sign lettering.
 The game generates sound effects and fanfares in [Rust](src/audio/).
 The [game license](LICENSE.md) covers the original assets. Third-party assets
 retain their own licenses.

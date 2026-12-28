@@ -26,6 +26,11 @@ class QualityGateTests(unittest.TestCase):
                 patch("builtins.print"):
             self.assertEqual(gate.run([["passed"]]), 0)
 
+    def test_simulation_build_runs_without_desktop_features(self):
+        commands = list(gate.checks("HEAD"))
+        self.assertIn(["cargo", "test", "--lib", "--no-default-features", "--locked"], commands)
+        self.assertIn(["cargo", "test", "--workspace", "--all-targets", "--locked"], commands)
+
     def test_base_revision_is_isolated_from_cli_options(self):
         commands = list(gate.checks("-bad-ref"))
         self.assertIn("--base=-bad-ref", next(cmd for cmd in commands if "tools/measure-change.py" in cmd))

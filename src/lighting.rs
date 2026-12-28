@@ -1,19 +1,22 @@
-//! 4-zone atmospheric lighting, sky ClearColor, DistanceFog, 4-cascade sun shadows,
+//! 4-zone atmospheric lighting, sky ClearColor, DistanceFog, three sun shadow cascades,
 //! and HDR + Bloom + TonyMcMapface camera configuration.
 
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff};
+use bevy::pbr::{CascadeShadowConfig, CascadeShadowConfigBuilder, DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
-use crate::config::{TOUR_DISTANCE, zone_for_distance};
-use crate::snowball::Snowball;
+use doom_resort::snowball::Snowball;
+use doom_resort::{
+    config::TOUR_DISTANCE,
+    state::{GameMode, GameSession},
+};
 
 #[derive(Component)]
 pub struct MainSun;
 
-#[derive(Clone, Copy)]
-struct LightPreset {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct LightPreset {
     sky: [f32; 3],
     fog: [f32; 3],
     fog_density: f32,
@@ -71,62 +74,68 @@ const PRESETS: [LightPreset; 4] = [
     },
 ];
 
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
-    Color::srgb(
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    )
+fn rgb([r, g, b]: [f32; 3]) -> Color {
+    Color::srgb(r, g, b)
 }
 
-fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-fn preset_for_distance(d: f32) -> (Color, Color, f32, Color, f32, Vec3, Color, f32) {
-    let zone = zone_for_distance(d);
+fn preset_for_distance(mode: GameMode, d: f32) -> LightPreset {
+    let zone = mode.zone(d);
     let next = zone.index as usize % PRESETS.len();
+    let a = PRESETS[zone.index as usize - 1];
+    if next == 0 && mode == GameMode::ResortTour {
+        return a;
+    }
     let fade = if next == 0 { 220.0 } else { 240.0 };
     let t = ((d.rem_euclid(TOUR_DISTANCE) - (zone.end_d - fade)) / fade).clamp(0.0, 1.0);
+    if t == 0.0 {
+        return a;
+    }
     let s = t * t * (3.0 - 2.0 * t);
-    let a = PRESETS[zone.index as usize - 1];
     let b = PRESETS[next];
-    (
-        lerp3(a.sky, b.sky, s),
-        lerp3(a.fog, b.fog, s),
-        lerp_f(a.fog_density, b.fog_density, s),
-        lerp3(a.sun_color, b.sun_color, s),
-        lerp_f(a.sun_lux, b.sun_lux, s),
-        a.sun_dir.lerp(b.sun_dir, s).normalize_or_zero(),
-        lerp3(a.ambient_color, b.ambient_color, s),
-        lerp_f(a.ambient_brightness, b.ambient_brightness, s),
-    )
+    let blend = |a: f32, b: f32| a + (b - a) * s;
+    let color = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| blend(a[i], b[i]));
+    LightPreset {
+        sky: color(a.sky, b.sky),
+        fog: color(a.fog, b.fog),
+        fog_density: blend(a.fog_density, b.fog_density),
+        sun_color: color(a.sun_color, b.sun_color),
+        sun_lux: blend(a.sun_lux, b.sun_lux),
+        sun_dir: a.sun_dir.lerp(b.sun_dir, s),
+        ambient_color: color(a.ambient_color, b.ambient_color),
+        ambient_brightness: blend(a.ambient_brightness, b.ambient_brightness),
+    }
+}
+
+fn sun_cascades() -> CascadeShadowConfig {
+    // A single near cascade covers the ball even when the chase camera pulls
+    // back. Keep the two farther splits near 127 and 260 m for the resort ahead.
+    CascadeShadowConfigBuilder {
+        num_cascades: 3,
+        minimum_distance: 0.5,
+        first_cascade_far_bound: 62.0,
+        maximum_distance: 260.0,
+        overlap_proportion: 0.18,
+    }
+    .build()
 }
 
 pub fn setup_lighting_and_camera(mut commands: Commands) {
     let p = PRESETS[0];
-    commands.insert_resource(ClearColor(Color::srgb(p.sky[0], p.sky[1], p.sky[2])));
+    commands.insert_resource(ClearColor(rgb(p.sky)));
     commands.insert_resource(AmbientLight {
-        color: Color::srgb(p.ambient_color[0], p.ambient_color[1], p.ambient_color[2]),
+        color: rgb(p.ambient_color),
         brightness: p.ambient_brightness,
     });
 
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(p.sun_color[0], p.sun_color[1], p.sun_color[2]),
+            color: rgb(p.sun_color),
             illuminance: p.sun_lux,
             shadows_enabled: true,
             shadow_depth_bias: 0.04,
             shadow_normal_bias: 1.4,
         },
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            minimum_distance: 0.5,
-            first_cascade_far_bound: 30.0,
-            maximum_distance: 260.0,
-            overlap_proportion: 0.18,
-        }
-        .build(),
+        sun_cascades(),
         Transform::default().looking_to(p.sun_dir, Vec3::Y),
         MainSun,
     ));
@@ -151,7 +160,7 @@ pub fn setup_lighting_and_camera(mut commands: Commands) {
             ..default()
         }),
         DistanceFog {
-            color: Color::srgb(p.fog[0], p.fog[1], p.fog[2]),
+            color: rgb(p.fog),
             falloff: FogFalloff::ExponentialSquared {
                 density: p.fog_density,
             },
@@ -162,35 +171,40 @@ pub fn setup_lighting_and_camera(mut commands: Commands) {
 }
 
 pub fn update_zone_lighting(
-    ball_q: Query<&Snowball>,
+    ball: Single<&Snowball>,
+    session: Res<GameSession>,
+    mut last: Local<Option<LightPreset>>,
     mut clear_color: ResMut<ClearColor>,
     mut ambient: ResMut<AmbientLight>,
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform), With<MainSun>>,
     mut fog_q: Query<&mut DistanceFog, With<Camera3d>>,
 ) {
-    let d = ball_q.get_single().map(|b| b.d).unwrap_or(0.0);
-    let (sky, fog_col, fog_dens, sun_col, sun_lux, sun_dir, amb_col, amb_br) =
-        preset_for_distance(d);
+    let preset = preset_for_distance(session.mode, ball.d);
+    if *last == Some(preset) {
+        return;
+    }
+    *last = Some(preset);
+    clear_color.0 = rgb(preset.sky);
+    ambient.color = rgb(preset.ambient_color);
+    ambient.brightness = preset.ambient_brightness;
 
-    clear_color.0 = sky;
-    ambient.color = amb_col;
-    ambient.brightness = amb_br;
-
-    if let Ok((mut sun, mut tf)) = sun_q.get_single_mut() {
-        sun.color = sun_col;
-        sun.illuminance = sun_lux;
-        tf.look_to(sun_dir, Vec3::Y);
+    if let Ok((mut sun, mut transform)) = sun_q.get_single_mut() {
+        sun.color = rgb(preset.sun_color);
+        sun.illuminance = preset.sun_lux;
+        transform.look_to(preset.sun_dir, Vec3::Y);
     }
     if let Ok(mut fog) = fog_q.get_single_mut() {
-        fog.color = fog_col;
-        fog.falloff = FogFalloff::ExponentialSquared { density: fog_dens };
+        fog.color = rgb(preset.fog);
+        fog.falloff = FogFalloff::ExponentialSquared {
+            density: preset.fog_density,
+        };
     }
 }
 
 #[cfg(test)]
 #[test]
 fn lighting_blends_into_the_next_zone_and_wraps_at_the_finish() {
-    use crate::config::{ZONE_1_END, ZONE_2_END, ZONE_3_END};
+    use doom_resort::config::{ZONE_1_END, ZONE_2_END, ZONE_3_END};
 
     for (end, fade, from, to) in [
         (ZONE_1_END, 240.0, 0, 1),
@@ -200,10 +214,33 @@ fn lighting_blends_into_the_next_zone_and_wraps_at_the_finish() {
     ] {
         let start = PRESETS[from].sun_lux;
         let finish = PRESETS[to].sun_lux;
-        let lux = |d| preset_for_distance(d).4;
+        let lux = |d| preset_for_distance(GameMode::EndlessCarnival, d).sun_lux;
         assert_eq!(lux(end - fade), start);
         assert_eq!(lux(end - fade * 0.5), (start + finish) * 0.5);
         assert_eq!(lux(end), finish);
         assert_eq!(lux(end + TOUR_DISTANCE), finish);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tour_lighting_stays_at_twilight_during_the_finale_and_finish() {
+    for d in [5180.0, 5290.0, 5399.9, 5400.0, 5401.0] {
+        let preset = preset_for_distance(GameMode::ResortTour, d);
+        assert_eq!(preset.sun_lux, PRESETS[3].sun_lux);
+        assert_eq!(preset.sky, PRESETS[3].sky);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shadows_cover_the_largest_ball_and_keep_the_distant_splits() {
+    let c = sun_cascades();
+    let radius = doom_resort::config::MAX_ENDLESS_RADIUS;
+    let camera_distance = (17.0 + radius * 3.8).hypot(11.5 + radius * 2.4);
+    assert_eq!(c.bounds.len(), 3);
+    assert!(c.bounds[0] >= camera_distance + radius);
+    assert!((c.bounds[1] - 127.0).abs() < 0.1);
+    assert!((c.bounds[2] - 260.0).abs() < 0.001);
+    assert!(c.bounds.windows(2).all(|pair| pair[0] < pair[1]));
 }

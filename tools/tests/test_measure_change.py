@@ -117,6 +117,20 @@ class ChangeDiffTests(unittest.TestCase):
                     self.assertEqual(measure.main(['--base', base]), 1)
                     self.assertIn(base, output.getvalue())
 
+    def test_full_scan_covers_unchanged_files_and_new_modules_but_excludes_tests(self):
+        (self.root / "src/views").mkdir()
+        (self.root / "src/views/new.rs").write_text("fn draw() {}\n", encoding="utf-8")
+        (self.root / "src/tests.rs").write_text("fn test() {}\n", encoding="utf-8")
+        (self.root / ".gitignore").write_text("/src/private.rs\n", encoding="utf-8")
+        (self.root / "src/private.rs").write_text("fn private() {}\n", encoding="utf-8")
+        units = {"src/a.rs": space("module", 1, 1, 10, [space("a", 1, 1, 10)], "unit")}
+        with mock.patch.object(measure, 'ROOT', self.root), \
+                mock.patch.object(measure, 'complexity_units', return_value=units) as check, \
+                mock.patch.object(measure, 'duplication_report', return_value={'duplicates': []}), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(measure.main(["--all"]), 1)
+        self.assertEqual(check.call_args.args[0], {"src/a.rs": {1}, "src/views/new.rs": {1}})
+
     def test_coverage_older_than_a_changed_file_gives_a_warning(self):
         lcov = self.root / 'lcov.info'
         lcov.write_text('', encoding='utf-8')
@@ -133,6 +147,12 @@ class CoverageTests(unittest.TestCase):
     def test_lcov_lines_are_keyed_by_the_repository_path(self):
         text = f"SF:{ROOT / 'src' / 'a.rs'}\nDA:4,0\nDA:5,3\nend_of_record\nSF:{ROOT / 'src' / 'c.rs'}\nDA:1,1\nend_of_record\n"
         self.assertEqual(measure.parse_lcov(text, ROOT), {'src/a.rs': {4: 0, 5: 3}, 'src/c.rs': {1: 1}})
+
+    def test_repeated_lcov_records_combined_by_line(self):
+        line_counts = measure.parse_lcov(
+            "SF:src/core.rs\nDA:2,3\nDA:5,1\nend_of_record\n"
+            "SF:src/core.rs\nDA:2,0\nDA:5,2\nend_of_record\n", ROOT)
+        self.assertEqual(line_counts, {"src/core.rs": {2: 3, 5: 3}})
 
 
 class FunctionTests(unittest.TestCase):
@@ -274,6 +294,7 @@ class DuplicationTests(unittest.TestCase):
             clone(('d.rs', 1, 8), ('a.rs', 30, 37)),
             clone(('d.rs', 1, 8), ('e.rs', 1, 8)),
             clone(('tests\\f.rs', 1, 8), ('a.rs', 2, 9)),
+            clone(('ignored.rs', 1, 8), ('a.rs', 2, 9)),
         ]}
         sources = {'src/a.rs': '', 'src/d.rs': '', 'src/e.rs': ''}
         clones = measure.clones_touching(report, 'src', {'src/a.rs': {5}}, sources.get)

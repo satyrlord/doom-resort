@@ -19,6 +19,7 @@ def checks(base):
     yield [python, "tools/measure-change.py", f"--base={base}"]
     yield ["git", "diff", "--check", "--end-of-options", base, "--"]
     yield ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
+    yield ["cargo", "test", "--lib", "--no-default-features", "--locked"]
     yield ["cargo", "test", "--workspace", "--all-targets", "--locked"]
     yield ["cargo", "build", "--release", "--locked"]
 

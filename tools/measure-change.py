@@ -2,10 +2,11 @@
 
 Usage, from the repository root:
 
-    python tools/measure-change.py [--base REV] [--lcov FILE]
+    python tools/measure-change.py [--base REV | --all] [--lcov FILE]
 
 The script compares the worktree, untracked Rust files included, with REV
-(default HEAD). It reports two results for the changed lines:
+(default HEAD). Use --all to check all production code. It reports two
+results for the selected lines:
 
 - The cyclomatic complexity of each changed production function. With
   --lcov, report the CRAP score instead. CRAP is
@@ -126,7 +127,8 @@ def parse_lcov(text, root):
             current = coverage.setdefault(repository_path(line[3:], root), {})
         elif line.startswith('DA:') and current is not None:
             number, count = line[3:].split(',')[:2]
-            current[int(number)] = int(count)
+            line_number = int(number)
+            current[line_number] = current.get(line_number, 0) + int(count)
         elif line == 'end_of_record':
             current = None
     return coverage
@@ -278,14 +280,15 @@ def clones_touching(report, scan_root, changed, source_of, test_files=frozenset(
             path = PurePosixPath(scan_root, *re.split(r'[\\/]', side['name'])).as_posix()
             sides.append((path, side['start'], side['end']))
 
-        def is_test(side):
-            source = source_of(side[0]) or ''
-            return is_test_path(side[0], test_files) or in_ranges(side[1], side[2], test_ranges(source))
+        def is_excluded(side):
+            source = source_of(side[0])
+            return (source is None or is_test_path(side[0], test_files)
+                    or in_ranges(side[1], side[2], test_ranges(source)))
 
         def touches(side):
             return bool(changed.get(side[0], set()).intersection(range(side[1], side[2] + 1)))
 
-        if not any(map(is_test, sides)) and any(map(touches, sides)):
+        if not any(map(is_excluded, sides)) and any(map(touches, sides)):
             found.append(Clone(sides[0], sides[1], clone['lines'], clone['tokens']))
     return found
 
@@ -356,7 +359,7 @@ def duplication_report():
 def report_scores(rows, with_coverage):
     findings = 0
     header = 'CRAP scores' if with_coverage else 'Complexity scores (coverage skipped; pass --lcov for CRAP)'
-    print(f'\n{header} of {len(rows)} changed functions (limit {CRAP_LIMIT}):')
+    print(f'\n{header} of {len(rows)} selected functions (limit {CRAP_LIMIT}):')
     for row in sorted(rows, key=lambda r: -(r.crap if r.crap is not None else r.complexity)):
         if with_coverage:
             if row.crap is None:
@@ -377,21 +380,28 @@ def report_scores(rows, with_coverage):
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--base', default='HEAD', help='the revision to compare with')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--base', default='HEAD', help='the revision to compare with')
+    scope.add_argument('--all', action='store_true', help='check every production Rust file')
     parser.add_argument('--lcov', default=None, help='optional cargo-llvm-cov LCOV file for full CRAP scoring')
     options = parser.parse_args(arguments)
     try:
-        diff = change_diff(options.base)
-    except ValueError as error:
+        paths = git(ROOT, 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+                    '--', f'{SOURCE_ROOT}/*.rs')
+        everything = {name: (ROOT / name).read_bytes().decode('utf-8')
+                      for name in paths.split('\0') if name and (ROOT / name).is_file()}
+        if options.all:
+            selected = {name: set(range(1, len(source_lines(source)) + 1))
+                        for name, source in everything.items()}
+        else:
+            selected = changed_lines(change_diff(options.base))
+    except (OSError, ValueError) as error:
         print(error)
         return 1
-    everything = {path.relative_to(ROOT).as_posix(): path.read_bytes().decode('utf-8')
-                  for path in (ROOT / SOURCE_ROOT).rglob('*.rs')}
     test_files = test_module_files(everything)
-    changed = {path: lines for path, lines in changed_lines(diff).items()
-               if path.startswith(f'{SOURCE_ROOT}/')
-               and not is_test_path(path, test_files)}
-    print(f'Changed production Rust files: {len(changed)}.')
+    changed = {path: lines for path, lines in selected.items()
+               if path in everything and not is_test_path(path, test_files)}
+    print(f'Selected production Rust files: {len(changed)}.')
     if not changed:
         print('\nFindings: 0')
         return 0
@@ -410,7 +420,7 @@ def main(arguments=None):
             for row in crap_rows(path, unit, everything[path], coverage, changed[path])]
     findings = report_scores(rows, coverage is not None)
     clones = clones_touching(duplication_report(), '.', changed, everything.get, test_files)
-    print(f'\nClones that touch the change: {len(clones)}')
+    print(f'\nClones that touch the selection: {len(clones)}')
     for clone in clones:
         print(f'  FINDING {clone.lines} lines, {clone.tokens} tokens: '
               f'{clone.first[0]}:{clone.first[1]}-{clone.first[2]} = '

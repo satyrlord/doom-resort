@@ -3,17 +3,17 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::audio::AudioEngine;
-use crate::config::{
-    COMBO_TIMEOUT, CRUSH_TIERS, RAM_MAX_STAMINA, TOUR_DISTANCE, ZONES, base_crush_tier,
-    zone_for_distance,
+use super::{
+    format::{fmt_commas, fmt_lei},
+    popups::PopupContainer,
+    set_display, set_text,
+    widgets::spawn_music_toast,
 };
-use crate::snowball::Snowball;
-use crate::state::{
-    AppState, DestructionPopupEvent, GameMode, GameSession, RunStats, TierUpEvent, fmt_commas,
-    fmt_lei,
-};
-use crate::ui::{COL_CREAM, COL_CRIMSON, COL_GOLD, COL_MUTED, COL_NAVY, COL_SNOW, COL_TEAL};
+use crate::audio::AudioSettings;
+use crate::ui::{COL_CREAM, COL_CRIMSON, COL_GOLD, COL_MUTED, COL_NAVY, COL_SNOW};
+use doom_resort::config::{COMBO_TIMEOUT, CRUSH_TIERS, RAM_MAX_STAMINA, ZONES, base_crush_tier};
+use doom_resort::snowball::Snowball;
+use doom_resort::state::{AppState, GameMode, GameSession, RunStats};
 
 #[derive(Component)]
 pub struct HudRoot;
@@ -33,7 +33,6 @@ enum PlayStatus {
     Ram,
     Speed,
     Music,
-    Toast,
 }
 
 #[derive(Component)]
@@ -46,15 +45,6 @@ enum HudBar {
 
 #[derive(Component)]
 struct TierRowLabel(u8);
-
-#[derive(Component)]
-pub struct PopupContainer;
-
-#[derive(Component)]
-pub struct FloatingPopup {
-    pub age: f32,
-    pub max_age: f32,
-}
 
 pub fn spawn_hud_ui(mut commands: Commands) {
     commands
@@ -172,15 +162,7 @@ pub fn spawn_hud_ui(mut commands: Commands) {
                     spawn_bar(z, HudBar::Zone, 260.0, 6.0, COL_CRIMSON, 0.0);
                 });
 
-                tc.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: 15.0,
-                        ..default()
-                    },
-                    TextColor(COL_TEAL),
-                    HudLabel::Status(PlayStatus::Toast),
-                ));
+                spawn_music_toast(tc);
 
                 tc.spawn((
                     Node {
@@ -358,82 +340,114 @@ pub struct Hud<'w, 's> {
     tiers: Query<'w, 's, (&'static TierRowLabel, &'static mut TextColor)>,
 }
 
-pub fn update_hud(
-    time: Res<Time>,
-    state: Res<State<AppState>>,
-    mut session: ResMut<GameSession>,
-    stats: Res<RunStats>,
-    audio: Res<AudioEngine>,
-    ball_q: Query<&Snowball>,
-    mut hud: Hud,
-) {
-    let show = matches!(*state.get(), AppState::Playing | AppState::FinaleClimax);
-    if let Ok(mut n) = hud.root.get_single_mut() {
-        n.display = if show { Display::Flex } else { Display::None };
+/// Only the rounded numbers and badges can change the visible text.
+#[derive(PartialEq)]
+pub struct Readout {
+    score: u64,
+    combo: u32,
+    lei: u64,
+    guests: u32,
+    zone: u8,
+    lap: Option<u32>,
+    diameter_tenths: i32,
+    ram: &'static str,
+    speed: i32,
+}
+
+impl Readout {
+    fn zone_label(&self) -> String {
+        let name = ZONES[usize::from(self.zone - 1)].name;
+        match self.lap {
+            Some(lap) => format!("{name}  (LAP {lap})"),
+            None => name.to_string(),
+        }
     }
-    if !show {
-        return;
+
+    fn music_label(audio: &AudioSettings) -> String {
+        if audio.music_enabled {
+            format!("{} [M]", audio.source_label)
+        } else {
+            "Music off".into()
+        }
     }
-    let ball = ball_q.get_single().ok();
-    hud.display_stats(&stats, ball, &session, &audio);
-    hud.display_bars(&stats, ball);
-    if let Some(ball) = ball {
-        hud.display_tiers(ball);
-        super::tick_toast(&mut session, time.delta_secs());
+
+    fn new(stats: &RunStats, session: &GameSession, ball: &Snowball) -> Self {
+        Self {
+            score: stats.score,
+            combo: stats.combo,
+            lei: stats.total_lei,
+            guests: stats.bystanders_tumbled,
+            zone: session.mode.zone(ball.d).index,
+            lap: (session.mode == GameMode::EndlessCarnival).then_some(session.lap),
+            diameter_tenths: (ball.radius * 20.0).round_ties_even() as i32,
+            ram: ram_badge(ball),
+            speed: ball.speed.round_ties_even() as i32,
+        }
     }
 }
 
+pub fn update_hud(
+    state: Res<State<AppState>>,
+    session: Res<GameSession>,
+    stats: Res<RunStats>,
+    audio: Res<AudioSettings>,
+    ball: Single<&Snowball>,
+    mut hud: Hud,
+    mut last: Local<Option<Readout>>,
+) {
+    let show = state.get().in_run();
+    if let Ok(mut n) = hud.root.get_single_mut() {
+        set_display(&mut n, if show { Display::Flex } else { Display::None });
+    }
+    if !show {
+        *last = None;
+        return;
+    }
+    let current = Readout::new(&stats, &session, &ball);
+    if last.as_ref() != Some(&current) || audio.is_changed() {
+        hud.display_stats(&stats, &current, &audio);
+        *last = Some(current);
+    }
+    hud.display_bars(&stats, &ball, session.mode);
+    hud.display_tiers(&ball);
+}
+
 impl Hud<'_, '_> {
-    fn display_stats(
-        &mut self,
-        stats: &RunStats,
-        ball: Option<&Snowball>,
-        session: &GameSession,
-        audio: &AudioEngine,
-    ) {
+    fn display_stats(&mut self, stats: &RunStats, values: &Readout, audio: &AudioSettings) {
         for (label, mut text) in &mut self.labels {
-            text.0 = match label {
-                HudLabel::Score => fmt_commas(stats.score),
+            let value = match label {
+                HudLabel::Score => fmt_commas(values.score),
                 HudLabel::Combo => format!("x{:.1}", stats.multiplier()),
-                HudLabel::Lei => fmt_lei(stats.total_lei),
+                HudLabel::Lei => fmt_lei(values.lei),
                 HudLabel::Guests => {
-                    let noun = if stats.bystanders_tumbled == 1 {
+                    let noun = if values.guests == 1 {
                         "guest"
                     } else {
                         "guests"
                     };
-                    format!("{} {noun} tumbled", stats.bystanders_tumbled)
+                    format!("{} {noun} tumbled", values.guests)
                 }
-                HudLabel::Status(status) => {
-                    let Some(ball) = ball else { continue };
-                    status.text(ball, session, audio)
-                }
+                HudLabel::Status(status) => status.text(values, audio),
             };
+            set_text(&mut text, &value);
         }
     }
 
-    fn display_bars(&mut self, stats: &RunStats, ball: Option<&Snowball>) {
+    fn display_bars(&mut self, stats: &RunStats, ball: &Snowball, mode: GameMode) {
         for (bar, mut node) in &mut self.bars {
-            match (bar, ball) {
-                (HudBar::Combo, _) => {
-                    node.width =
-                        Val::Percent((stats.combo_timer / COMBO_TIMEOUT * 100.0).clamp(0.0, 100.0))
+            let percent = match bar {
+                HudBar::Combo => stats.combo_timer / COMBO_TIMEOUT,
+                HudBar::Zone => mode.lap_progress(ball.d),
+                HudBar::Diameter => ((ball.radius - 0.9) / (5.6 - 0.9)).max(0.05),
+                HudBar::Ram => ball.ram_stamina / RAM_MAX_STAMINA,
+            };
+            let fill = Val::Percent((percent * 100.0).clamp(0.0, 100.0));
+            if matches!(bar, HudBar::Diameter) {
+                if node.height != fill {
+                    node.height = fill;
                 }
-                (HudBar::Zone, Some(ball)) => {
-                    node.width = Val::Percent(
-                        (ball.d.rem_euclid(TOUR_DISTANCE) / TOUR_DISTANCE * 100.0)
-                            .clamp(0.0, 100.0),
-                    )
-                }
-                (HudBar::Diameter, Some(ball)) => {
-                    node.height =
-                        Val::Percent(((ball.radius - 0.9) / (5.6 - 0.9) * 100.0).clamp(5.0, 100.0))
-                }
-                (HudBar::Ram, Some(ball)) => {
-                    node.width =
-                        Val::Percent((ball.ram_stamina / RAM_MAX_STAMINA * 100.0).clamp(0.0, 100.0))
-                }
-                (_, None) => {}
+            } else if node.width != fill {
+                node.width = fill;
             }
         }
     }
@@ -442,30 +456,28 @@ impl Hud<'_, '_> {
         let base_tier = base_crush_tier(ball.radius);
         let eff_tier = ball.effective_tier();
         for (row, mut col) in &mut self.tiers {
-            col.0 = if row.0 <= base_tier {
+            let color = if row.0 <= base_tier {
                 COL_CREAM
             } else if row.0 == eff_tier && ball.ramming {
                 COL_GOLD
             } else {
                 COL_MUTED.with_alpha(0.45)
             };
+            if col.0 != color {
+                col.0 = color;
+            }
         }
     }
 }
 
 impl PlayStatus {
-    fn text(&self, ball: &Snowball, session: &GameSession, audio: &AudioEngine) -> String {
+    fn text(&self, values: &Readout, audio: &AudioSettings) -> String {
         match self {
-            Self::Zone => zone_title(ball.d, session),
-            Self::Diameter => format!("{:.1}m", ball.radius * 2.0),
-            Self::Ram => ram_badge(ball).to_string(),
-            Self::Speed => format!("{:.0} m/s", ball.speed),
-            Self::Music => music_status(session, audio),
-            Self::Toast => session
-                .status_toast
-                .as_ref()
-                .map(|(msg, _)| msg.clone())
-                .unwrap_or_default(),
+            Self::Zone => values.zone_label(),
+            Self::Diameter => format!("{:.1}m", values.diameter_tenths as f32 * 0.1),
+            Self::Ram => values.ram.to_string(),
+            Self::Speed => format!("{} m/s", values.speed),
+            Self::Music => Readout::music_label(audio),
         }
     }
 }
@@ -480,185 +492,11 @@ fn ram_badge(ball: &Snowball) -> &'static str {
     }
 }
 
-fn music_status(session: &GameSession, audio: &AudioEngine) -> String {
-    if session.music_enabled {
-        format!("{} [M]", audio.current_music_label(session.music_mode))
-    } else {
-        "Music off".to_string()
-    }
-}
-
-fn zone_title(distance: f32, session: &GameSession) -> String {
-    let name = zone_for_distance(distance).name;
-    if session.mode == GameMode::EndlessCarnival {
-        format!("{name}  (LAP {})", session.lap)
-    } else {
-        name.to_string()
-    }
-}
-
-pub fn spawn_popups(
-    mut commands: Commands,
-    mut pop_r: EventReader<DestructionPopupEvent>,
-    mut tier_r: EventReader<TierUpEvent>,
-    container_q: Query<Entity, With<PopupContainer>>,
-    existing_q: Query<(Entity, &FloatingPopup)>,
-) {
-    let Ok(container) = container_q.get_single() else {
-        return;
-    };
-
-    const MAX_POPUPS: usize = 4;
-    let mut queued = Vec::new();
-    for ev in tier_r.read() {
-        queued.push(DestructionPopupEvent {
-            label: format!("TIER {} UNLOCKED!", ev.new_tier),
-            detail: ev.unlocked_label.to_string(),
-            big: true,
-            gold: true,
-        });
-    }
-    queued.extend(pop_r.read().cloned());
-    if queued.is_empty() {
-        return;
-    }
-
-    queued.sort_by_key(|popup| std::cmp::Reverse((popup.gold, popup.big)));
-    let mut existing: Vec<_> = existing_q.iter().collect();
-    let excess = (existing.len() + queued.len()).saturating_sub(MAX_POPUPS);
-    existing.sort_by(|(_, a), (_, b)| b.age.total_cmp(&a.age));
-    for (entity, _) in existing.into_iter().take(excess) {
-        commands.entity(entity).despawn_recursive();
-    }
-
-    commands.entity(container).with_children(|parent| {
-        for popup in queued.into_iter().take(MAX_POPUPS) {
-            spawn_popup(parent, popup);
-        }
-    });
-}
-
-fn spawn_popup(p: &mut ChildBuilder, popup: DestructionPopupEvent) {
-    let DestructionPopupEvent {
-        label,
-        detail,
-        big,
-        gold,
-    } = popup;
-    p.spawn((
-        Node {
-            padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
-            border: UiRect::all(Val::Px(if big { 2.0 } else { 1.0 })),
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(10.0),
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        BorderColor(if gold {
-            COL_GOLD
-        } else {
-            COL_CRIMSON.with_alpha(0.7)
-        }),
-        BorderRadius::all(Val::Px(4.0)),
-        BackgroundColor(COL_NAVY),
-        FloatingPopup {
-            age: 0.0,
-            max_age: if big { 2.4 } else { 1.5 },
-        },
-    ))
-    .with_children(|row| {
-        row.spawn((
-            Text::new(label),
-            TextFont {
-                font_size: if big { 21.0 } else { 15.0 },
-                ..default()
-            },
-            TextColor(if gold { COL_GOLD } else { COL_SNOW }),
-        ));
-        if !detail.is_empty() {
-            row.spawn((
-                Text::new(detail),
-                TextFont {
-                    font_size: if big { 17.0 } else { 14.0 },
-                    ..default()
-                },
-                TextColor(COL_CREAM),
-            ));
-        }
-    });
-}
-
-pub fn tick_popups(
-    mut commands: Commands,
-    time: Res<Time>,
-    state: Res<State<AppState>>,
-    mut q: Query<(Entity, &mut FloatingPopup)>,
-) {
-    if *state.get() == AppState::Paused {
-        return;
-    }
-    let dt = time.delta_secs();
-    for (ent, mut p) in &mut q {
-        p.age += dt;
-        if p.age >= p.max_age {
-            commands.entity(ent).despawn_recursive();
-        }
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn popup_limit_preserves_priority_and_removes_the_oldest_first() {
-    let mut app = App::new();
-    app.add_event::<DestructionPopupEvent>()
-        .add_event::<TierUpEvent>()
-        .add_systems(Update, spawn_popups);
-    let world = app.world_mut();
-    let container = world.spawn(PopupContainer).id();
-    world.send_event(TierUpEvent {
-        new_tier: 2,
-        unlocked_label: "Dacias & Kiosks",
-    });
-    for (name, big, gold) in [
-        ("Bench", false, false),
-        ("Fence", false, false),
-        ("Hotel", true, false),
-        ("Palace", true, true),
-    ] {
-        world.send_event(DestructionPopupEvent {
-            label: name.into(),
-            detail: String::new(),
-            big,
-            gold,
-        });
-    }
-    app.update();
-    let world = app.world_mut();
-    let popups = world.get::<Children>(container).unwrap();
-    let labels: Vec<_> = popups
-        .iter()
-        .map(|&e| {
-            let label = world.get::<Children>(e).unwrap()[0];
-            world.get::<Text>(label).unwrap().as_str()
-        })
-        .collect();
-    assert_eq!(labels, ["TIER 2 UNLOCKED!", "Palace", "Hotel", "Bench"]);
-    let oldest = popups[1];
-    world.get_mut::<FloatingPopup>(oldest).unwrap().age = 1.0;
-    world.send_event(TierUpEvent {
-        new_tier: 3,
-        unlocked_label: "Buses & Cabanas",
-    });
-    app.update();
-    assert!(app.world().get_entity(oldest).is_err());
-    assert_eq!(app.world().get::<Children>(container).unwrap().len(), 4);
-}
-
 #[cfg(test)]
 #[test]
 fn hud_updates_the_score_zone_and_stamina_independently() {
     let mut app = App::new();
-    app.add_plugins(crate::audio::GameAudioPlugin { silent: true })
+    app.init_resource::<AudioSettings>()
         .insert_resource(State::new(AppState::Playing))
         .insert_resource(Time::<()>::default())
         .insert_resource(GameSession {
@@ -673,7 +511,7 @@ fn hud_updates_the_score_zone_and_stamina_independently() {
         .add_systems(Startup, spawn_hud_ui)
         .add_systems(Update, update_hud);
     let mut ball = Snowball::default();
-    ball.d = TOUR_DISTANCE * 1.5;
+    ball.d = doom_resort::config::TOUR_DISTANCE * 1.5;
     ball.ram_stamina = RAM_MAX_STAMINA * 0.25;
     app.world_mut().spawn(ball);
     app.update();
@@ -691,4 +529,38 @@ fn hud_updates_the_score_zone_and_stamina_independently() {
         bars.iter(world)
             .any(|(bar, node)| matches!(bar, HudBar::Ram) && node.width == Val::Percent(25.0))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn unchanged_numbers_do_not_invalidate_text_layout() {
+    #[derive(Resource, Default)]
+    struct Updates(usize);
+
+    let mut app = App::new();
+    app.init_resource::<Updates>()
+        .init_resource::<AudioSettings>()
+        .init_resource::<RunStats>()
+        .init_resource::<GameSession>()
+        .insert_resource(State::new(AppState::Playing))
+        .add_systems(Startup, spawn_hud_ui)
+        .add_systems(Update, update_hud)
+        .add_systems(
+            PostUpdate,
+            |labels: Query<&Text, (With<HudLabel>, Changed<Text>)>,
+             mut updates: ResMut<Updates>| {
+                updates.0 = labels.iter().count();
+            },
+        );
+    let entity = app.world_mut().spawn(Snowball::default()).id();
+    app.update();
+    assert!(app.world().resource::<Updates>().0 > 0);
+    for _ in 0..60 {
+        app.world_mut().get_mut::<Snowball>(entity).unwrap().d += 0.25;
+        app.update();
+        assert_eq!(app.world().resource::<Updates>().0, 0);
+    }
+    app.world_mut().resource_mut::<RunStats>().score = 200;
+    app.update();
+    assert_eq!(app.world().resource::<Updates>().0, 1);
 }

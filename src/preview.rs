@@ -7,11 +7,13 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::path::PathBuf;
 
-use crate::config::{PALACE_DISTANCE, base_crush_tier};
-use crate::snowball::{CameraRig, Snowball};
-use crate::state::{GameMode, GameSession, StartRunEvent};
-use crate::terrain::{MountainTerrain, TerrainVisuals};
-use crate::ui::hud::FloatingPopup;
+use crate::ui::popups::FloatingPopup;
+use crate::view::camera::CameraRig;
+use crate::view::terrain::TerrainVisuals;
+use doom_resort::config::{PALACE_DISTANCE, base_crush_tier};
+use doom_resort::snowball::Snowball;
+use doom_resort::state::{GameMode, GameSession, RunCommand};
+use doom_resort::terrain::MountainTerrain;
 
 #[derive(Resource, Default)]
 pub struct RequiredAssets(Vec<UntypedAssetId>);
@@ -128,7 +130,7 @@ struct ZoneShot {
 const ZONES: [ZoneShot; 4] = [
     ZoneShot {
         distance: 12.0,
-        radius: crate::config::START_RADIUS,
+        radius: doom_resort::config::START_RADIUS,
         capture_frame: 35,
         last_frame: 42,
         filename: "02_zone1_piste.png",
@@ -165,7 +167,7 @@ impl PreviewScene<'_, '_> {
             self.rig.initialized = false;
         }
         self.session.last_tier = base_crush_tier(zone.radius);
-        self.visuals.trench_rows.clear();
+        self.visuals.last_trench_d = None;
         for popup in &self.popups {
             commands.entity(popup).despawn_recursive();
         }
@@ -189,7 +191,7 @@ impl PreviewCapture {
         &mut self,
         commands: &mut Commands,
         assets: &PreviewAssets,
-        start: &mut EventWriter<StartRunEvent>,
+        start: &mut EventWriter<RunCommand>,
     ) -> Result<(), String> {
         if !assets.required.ready(&assets.server, self.waited_secs)?
             || self.waited_secs < 2.5
@@ -202,9 +204,7 @@ impl PreviewCapture {
             self.stage0_saved = true;
             self.frames_in_stage = 25;
         } else if self.frames_in_stage >= 32 {
-            start.send(StartRunEvent {
-                mode: GameMode::ResortTour,
-            });
+            start.send(RunCommand::Start(GameMode::ResortTour));
             self.next_stage();
         }
         Ok(())
@@ -229,7 +229,7 @@ pub fn run_preview_capture(
     mut assets: PreviewAssets,
     mut cap: ResMut<PreviewCapture>,
     mut scene: PreviewScene,
-    mut start: EventWriter<StartRunEvent>,
+    mut start: EventWriter<RunCommand>,
     mut exit: EventWriter<AppExit>,
 ) {
     if let Some(err) = cap.save_error.take() {
@@ -287,7 +287,7 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
             ..default()
         })
         .insert_resource(TerrainVisuals {
-            trench_rows: vec![(0.0, 10.0, 1.0, true)],
+            last_trench_d: Some(10.0),
             ..default()
         })
         .add_systems(Update, |mut commands: Commands, mut scene: PreviewScene| {
@@ -311,7 +311,7 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
     assert!(
         app.world()
             .resource::<TerrainVisuals>()
-            .trench_rows
-            .is_empty()
+            .last_trench_d
+            .is_none()
     );
 }

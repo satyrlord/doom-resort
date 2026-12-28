@@ -3,16 +3,15 @@
 use std::f32::consts::TAU;
 
 use super::NoiseRng;
+use doom_resort::state::SmashSfxKind;
+const DT: f32 = 1.0 / SAMPLE_RATE;
+
 use super::balkan_synth::{SAMPLE_RATE, soft_limit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SfxKind {
-    WoodShatter,
-    GlassShatter,
-    ConcreteCrumble,
-    CarCrush,
+    Smash(SmashSfxKind),
     BystanderBonk,
-    TreeCrash,
     Hop,
     GroundSlam,
     RamBurst,
@@ -34,6 +33,31 @@ struct Voice {
     lp2: f32,
     shimmer: [f32; 6],
     shimmer_f: [f32; 6],
+}
+
+impl SfxKind {
+    fn duration(self) -> f32 {
+        match self {
+            Self::Smash(material) => smash_duration(material),
+            Self::BystanderBonk => 0.42,
+            Self::Hop => 0.28,
+            Self::GroundSlam => 0.65,
+            Self::RamBurst => 0.52,
+            Self::OversizeBounce => 0.36,
+            Self::UiClick => 0.07,
+            Self::ReceiptPrint => 0.85,
+        }
+    }
+}
+
+fn smash_duration(material: SmashSfxKind) -> f32 {
+    match material {
+        SmashSfxKind::Wood => 0.38,
+        SmashSfxKind::Glass => 0.58,
+        SmashSfxKind::Concrete => 0.72,
+        SmashSfxKind::Car => 0.68,
+        SmashSfxKind::Tree => 0.50,
+    }
 }
 
 impl Default for Voice {
@@ -98,23 +122,16 @@ impl FoleyMixer {
         let slot = self.next_slot;
         self.next_slot = (self.next_slot + 1) % self.voices.len();
 
-        let (dur, variant) = match kind {
-            SfxKind::WoodShatter => (0.38, (self.rng.next_u32() % 3) as u8),
-            SfxKind::GlassShatter => (0.58, 0),
-            SfxKind::ConcreteCrumble => (0.72, 0),
-            SfxKind::CarCrush => (0.68, (self.rng.next_u32() % 2) as u8),
-            SfxKind::BystanderBonk => (0.42, (self.rng.next_u32() % 3) as u8),
-            SfxKind::TreeCrash => (0.50, 0),
-            SfxKind::Hop => (0.28, 0),
-            SfxKind::GroundSlam => (0.65, 0),
-            SfxKind::RamBurst => (0.52, 0),
-            SfxKind::OversizeBounce => (0.36, 0),
-            SfxKind::UiClick => (0.07, 0),
-            SfxKind::ReceiptPrint => (0.85, 0),
+        let variant = match kind {
+            SfxKind::Smash(SmashSfxKind::Wood) | SfxKind::BystanderBonk => {
+                (self.rng.next_u32() % 3) as u8
+            }
+            SfxKind::Smash(SmashSfxKind::Car) => (self.rng.next_u32() % 2) as u8,
+            _ => 0,
         };
 
         let mut shimmer_f = [0.0; 6];
-        if kind == SfxKind::GlassShatter {
+        if kind == SfxKind::Smash(SmashSfxKind::Glass) {
             for f in shimmer_f.iter_mut() {
                 *f = 2200.0 + self.rng.unipolar() * 5200.0;
             }
@@ -124,23 +141,16 @@ impl FoleyMixer {
             active: true,
             kind,
             variant,
-            age: 0.0,
-            dur,
-            phase: 0.0,
-            phase2: 0.0,
-            lp: 0.0,
-            lp2: 0.0,
-            shimmer: [0.0; 6],
+            dur: kind.duration(),
             shimmer_f,
+            ..Voice::default()
         };
     }
 
-    pub fn next_frame(&mut self) -> (f32, f32) {
-        let dt = 1.0 / SAMPLE_RATE;
+    fn roll(&mut self) -> (f32, f32) {
         let mut l = 0.0_f32;
         let mut r = 0.0_f32;
 
-        // 1. Continuous rolling snow bed + low seismic snowball rumble.
         if self.grounded && self.roll_speed > 0.5 {
             let spd_norm = (self.roll_speed / 28.0).clamp(0.0, 1.0);
             let rad_norm = ((self.roll_radius - 0.9) / 5.5).clamp(0.0, 1.0);
@@ -150,7 +160,7 @@ impl FoleyMixer {
             let snow_hiss = (self.roll_lp_hi - self.roll_lp) * spd_norm * 0.14;
 
             let rumble_hz = 38.0 + 22.0 * (1.0 - rad_norm) + 12.0 * spd_norm;
-            self.roll_rumble_phase = (self.roll_rumble_phase + rumble_hz * dt).fract();
+            self.roll_rumble_phase = (self.roll_rumble_phase + rumble_hz * DT).fract();
             let rumble = (self.roll_rumble_phase * TAU).sin() * rad_norm * spd_norm * 0.16;
 
             let bed = snow_hiss + rumble;
@@ -166,169 +176,21 @@ impl FoleyMixer {
             }
         }
 
-        // 2. Active one-shot SFX voices.
+        (l, r)
+    }
+
+    pub fn next_frame(&mut self) -> (f32, f32) {
+        let (mut l, mut r) = self.roll();
         let noise_sample = self.rng.bipolar();
         for v in self.voices.iter_mut() {
             if !v.active {
                 continue;
             }
-            let t = v.age;
-            let s;
-            let mut pan = 0.0_f32;
-
-            match v.kind {
-                SfxKind::WoodShatter | SfxKind::TreeCrash => {
-                    let env = (-t * 11.0).exp();
-                    v.lp += 0.28 * (noise_sample - v.lp);
-                    let crack = v.lp * env * 0.48;
-                    let base = if v.kind == SfxKind::TreeCrash {
-                        130.0
-                    } else {
-                        210.0
-                    };
-                    let f1 = base + v.variant as f32 * 45.0;
-                    v.phase = (v.phase + f1 * dt).fract();
-                    v.phase2 = (v.phase2 + (f1 * 1.48) * dt).fract();
-                    let clack = ((v.phase * TAU).sin() * (-t * 22.0).exp()
-                        + (v.phase2 * TAU).sin()
-                            * (-((t - 0.045).max(0.0)) * 24.0).exp()
-                            * if t > 0.045 { 0.8 } else { 0.0 })
-                        * 0.28;
-                    s = crack + clack;
-                    pan = (v.variant as f32 - 1.0) * 0.3;
-                }
-                SfxKind::GlassShatter => {
-                    let mut sum = 0.0;
-                    for i in 0..6 {
-                        let onset = i as f32 * 0.022;
-                        if t >= onset {
-                            let age = t - onset;
-                            v.shimmer[i] = (v.shimmer[i] + v.shimmer_f[i] * dt).fract();
-                            sum += (v.shimmer[i] * TAU).sin() * (-age * (10.0 + i as f32)).exp();
-                        }
-                    }
-                    let hp = noise_sample - {
-                        v.lp += 0.45 * (noise_sample - v.lp);
-                        v.lp
-                    };
-                    s = sum * 0.085 + hp * (-t * 18.0).exp() * 0.22;
-                    pan = 0.15;
-                }
-                SfxKind::ConcreteCrumble => {
-                    let pitch = 44.0 + 52.0 * (-t * 9.0).exp();
-                    v.phase = (v.phase + pitch * dt).fract();
-                    let thump = (v.phase * TAU).sin() * (-t * 4.8).exp() * 0.58;
-                    v.lp += 0.16 * (noise_sample - v.lp);
-                    let rumble = v.lp * (-t * 3.2).exp() * 0.45;
-                    s = thump + rumble;
-                }
-                SfxKind::CarCrush => {
-                    // Metallic crunch + comical doppler-dropping 1980s dual-tone car horn!
-                    v.lp += 0.38 * (noise_sample - v.lp);
-                    let crunch = v.lp * (-t * 12.0).exp() * 0.42;
-                    let drop = 1.0 - (t / v.dur).clamp(0.0, 1.0) * 0.34;
-                    let h1 = if v.variant == 0 { 388.0 } else { 415.0 } * drop;
-                    let h2 = if v.variant == 0 { 488.0 } else { 520.0 } * drop;
-                    v.phase = (v.phase + h1 * dt).fract();
-                    v.phase2 = (v.phase2 + h2 * dt).fract();
-                    let honk_env = (t / 0.015).min(1.0) * (-t * 3.6).exp();
-                    let honk = (((v.phase * TAU).sin() + (v.phase * TAU * 2.0).sin() * 0.45)
-                        + ((v.phase2 * TAU).sin() + (v.phase2 * TAU * 2.0).sin() * 0.45))
-                        * 0.14
-                        * honk_env;
-                    s = crunch + honk;
-                    pan = -0.2;
-                }
-                SfxKind::BystanderBonk => {
-                    // Whimsical zero-gore slapstick cues:
-                    // 0 = slide-whistle zwoop, 1 = springy cartoon boing, 2 = muted horn wah-wah
-                    let u = (t / v.dur).clamp(0.0, 1.0);
-                    let env = (t / 0.008).min(1.0) * (1.0 - u).powf(1.2);
-                    match v.variant {
-                        0 => {
-                            let hz = 420.0 + 780.0 * (u * std::f32::consts::PI).sin();
-                            v.phase = (v.phase + hz * dt).fract();
-                            s = (v.phase * TAU).sin() * env * 0.24;
-                            pan = 0.25;
-                        }
-                        1 => {
-                            let hz =
-                                190.0 + 260.0 * (-t * 6.0).exp() + (t * TAU * 22.0).sin() * 35.0;
-                            v.phase = (v.phase + hz * dt).fract();
-                            s = (v.phase * TAU).sin() * env * 0.30;
-                            pan = -0.25;
-                        }
-                        _ => {
-                            let hz = if u < 0.48 {
-                                392.0
-                            } else {
-                                349.0 - (u - 0.48) * 140.0
-                            };
-                            v.phase = (v.phase + hz * dt).fract();
-                            let raw =
-                                (v.phase * TAU).sin() * 0.7 + (v.phase * TAU * 3.0).sin() * 0.3;
-                            v.lp2 += 0.22 * (raw - v.lp2);
-                            s = v.lp2 * env * 0.28;
-                        }
-                    }
-                }
-                SfxKind::Hop => {
-                    // Bouncy tuba "bwoomp!"
-                    let hz = 95.0 + 130.0 * (t / v.dur).clamp(0.0, 1.0);
-                    v.phase = (v.phase + hz * dt).fract();
-                    let raw = (v.phase * TAU).sin() + (v.phase * TAU * 2.0).sin() * 0.35;
-                    s = raw * (-t * 8.5).exp() * 0.32;
-                }
-                SfxKind::GroundSlam => {
-                    let hz = 38.0 + 115.0 * (-t * 11.0).exp();
-                    v.phase = (v.phase + hz * dt).fract();
-                    v.lp += 0.20 * (noise_sample - v.lp);
-                    let boom = (v.phase * TAU).sin() * (-t * 5.0).exp() * 0.62;
-                    let blast = v.lp * (-t * 6.5).exp() * 0.35;
-                    s = boom + blast;
-                }
-                SfxKind::RamBurst => {
-                    let hp = noise_sample - {
-                        v.lp += 0.22 * (noise_sample - v.lp);
-                        v.lp
-                    };
-                    let hz = 160.0 + 220.0 * (t / v.dur).clamp(0.0, 1.0);
-                    v.phase = (v.phase + hz * dt).fract();
-                    s = (hp * 0.22 + (v.phase * TAU).sin() * 0.14) * (-t * 4.5).exp();
-                }
-                SfxKind::OversizeBounce => {
-                    let hz = 110.0 + 85.0 * (t * TAU * 14.0).sin() * (-t * 7.0).exp();
-                    v.phase = (v.phase + hz * dt).fract();
-                    s = (v.phase * TAU).sin() * (-t * 6.8).exp() * 0.38;
-                }
-                SfxKind::UiClick => {
-                    v.phase = (v.phase + 980.0 * dt).fract();
-                    s = (v.phase * TAU).sin() * (-t * 65.0).exp() * 0.22;
-                }
-                SfxKind::ReceiptPrint => {
-                    // Retro dot-matrix chatter + cash-register brass bell ding!
-                    if t < 0.42 {
-                        let pulse = if ((t * 36.0) as i32) % 2 == 0 {
-                            1.0
-                        } else {
-                            0.15
-                        };
-                        s = noise_sample * pulse * 0.12;
-                    } else {
-                        let age = t - 0.42;
-                        v.phase = (v.phase + 1568.0 * dt).fract();
-                        v.phase2 = (v.phase2 + 2349.0 * dt).fract();
-                        s = ((v.phase * TAU).sin() + (v.phase2 * TAU).sin() * 0.45)
-                            * (-age * 6.5).exp()
-                            * 0.25;
-                    }
-                }
-            }
-
+            let (s, pan) = v.sample(noise_sample);
             l += s * (0.5 - pan * 0.4);
             r += s * (0.5 + pan * 0.4);
 
-            v.age += dt;
+            v.age += DT;
             if v.age >= v.dur {
                 v.active = false;
             }
@@ -339,6 +201,201 @@ impl FoleyMixer {
     }
 }
 
+impl Voice {
+    fn sample(&mut self, noise: f32) -> (f32, f32) {
+        match self.kind {
+            SfxKind::Smash(material) => self.smash(material, noise),
+            SfxKind::BystanderBonk => self.bonk(),
+            SfxKind::Hop => self.hop(),
+            SfxKind::GroundSlam => self.slam(noise),
+            SfxKind::RamBurst => self.ram(noise),
+            SfxKind::OversizeBounce => self.bounce(),
+            SfxKind::UiClick => self.click(),
+            SfxKind::ReceiptPrint => self.receipt(noise),
+        }
+    }
+
+    fn smash(&mut self, material: SmashSfxKind, noise: f32) -> (f32, f32) {
+        match material {
+            SmashSfxKind::Wood | SmashSfxKind::Tree => self.wood(noise),
+            SmashSfxKind::Glass => self.glass(noise),
+            SmashSfxKind::Concrete => self.concrete(noise),
+            SmashSfxKind::Car => self.car(noise),
+        }
+    }
+
+    fn wood(&mut self, noise_sample: f32) -> (f32, f32) {
+        let t = self.age;
+        let env = (-t * 11.0).exp();
+        self.lp += 0.28 * (noise_sample - self.lp);
+        let crack = self.lp * env * 0.48;
+        let base = if self.kind == SfxKind::Smash(SmashSfxKind::Tree) {
+            130.0
+        } else {
+            210.0
+        };
+        let f1 = base + self.variant as f32 * 45.0;
+        self.phase = (self.phase + f1 * DT).fract();
+        self.phase2 = (self.phase2 + (f1 * 1.48) * DT).fract();
+        let clack = ((self.phase * TAU).sin() * (-t * 22.0).exp()
+            + (self.phase2 * TAU).sin()
+                * (-((t - 0.045).max(0.0)) * 24.0).exp()
+                * if t > 0.045 { 0.8 } else { 0.0 })
+            * 0.28;
+        let s = crack + clack;
+        (s, (self.variant as f32 - 1.0) * 0.3)
+    }
+
+    fn glass(&mut self, noise_sample: f32) -> (f32, f32) {
+        let t = self.age;
+        let mut sum = 0.0;
+        for i in 0..6 {
+            let onset = i as f32 * 0.022;
+            if t >= onset {
+                let age = t - onset;
+                self.shimmer[i] = (self.shimmer[i] + self.shimmer_f[i] * DT).fract();
+                sum += (self.shimmer[i] * TAU).sin() * (-age * (10.0 + i as f32)).exp();
+            }
+        }
+        let hp = noise_sample - {
+            self.lp += 0.45 * (noise_sample - self.lp);
+            self.lp
+        };
+        let s = sum * 0.085 + hp * (-t * 18.0).exp() * 0.22;
+        (s, 0.15)
+    }
+
+    fn concrete(&mut self, noise_sample: f32) -> (f32, f32) {
+        let t = self.age;
+        let pitch = 44.0 + 52.0 * (-t * 9.0).exp();
+        self.phase = (self.phase + pitch * DT).fract();
+        let thump = (self.phase * TAU).sin() * (-t * 4.8).exp() * 0.58;
+        self.lp += 0.16 * (noise_sample - self.lp);
+        let rumble = self.lp * (-t * 3.2).exp() * 0.45;
+        let s = thump + rumble;
+        (s, 0.0)
+    }
+
+    fn car(&mut self, noise_sample: f32) -> (f32, f32) {
+        let t = self.age;
+        self.lp += 0.38 * (noise_sample - self.lp);
+        let crunch = self.lp * (-t * 12.0).exp() * 0.42;
+        let drop = 1.0 - (t / self.dur).clamp(0.0, 1.0) * 0.34;
+        let h1 = if self.variant == 0 { 388.0 } else { 415.0 } * drop;
+        let h2 = if self.variant == 0 { 488.0 } else { 520.0 } * drop;
+        self.phase = (self.phase + h1 * DT).fract();
+        self.phase2 = (self.phase2 + h2 * DT).fract();
+        let honk_env = (t / 0.015).min(1.0) * (-t * 3.6).exp();
+        let honk = (((self.phase * TAU).sin() + (self.phase * TAU * 2.0).sin() * 0.45)
+            + ((self.phase2 * TAU).sin() + (self.phase2 * TAU * 2.0).sin() * 0.45))
+            * 0.14
+            * honk_env;
+        let s = crunch + honk;
+        (s, -0.2)
+    }
+
+    fn bonk(&mut self) -> (f32, f32) {
+        let t = self.age;
+        let s;
+        let mut pan = 0.0;
+        let u = (t / self.dur).clamp(0.0, 1.0);
+        let env = (t / 0.008).min(1.0) * (1.0 - u).powf(1.2);
+        match self.variant {
+            0 => {
+                let hz = 420.0 + 780.0 * (u * std::f32::consts::PI).sin();
+                self.phase = (self.phase + hz * DT).fract();
+                s = (self.phase * TAU).sin() * env * 0.24;
+                pan = 0.25;
+            }
+            1 => {
+                let hz = 190.0 + 260.0 * (-t * 6.0).exp() + (t * TAU * 22.0).sin() * 35.0;
+                self.phase = (self.phase + hz * DT).fract();
+                s = (self.phase * TAU).sin() * env * 0.30;
+                pan = -0.25;
+            }
+            _ => {
+                let hz = if u < 0.48 {
+                    392.0
+                } else {
+                    349.0 - (u - 0.48) * 140.0
+                };
+                self.phase = (self.phase + hz * DT).fract();
+                let raw = (self.phase * TAU).sin() * 0.7 + (self.phase * TAU * 3.0).sin() * 0.3;
+                self.lp2 += 0.22 * (raw - self.lp2);
+                s = self.lp2 * env * 0.28;
+            }
+        }
+        (s, pan)
+    }
+
+    fn hop(&mut self) -> (f32, f32) {
+        let t = self.age;
+        let hz = 95.0 + 130.0 * (t / self.dur).clamp(0.0, 1.0);
+        self.phase = (self.phase + hz * DT).fract();
+        let raw = (self.phase * TAU).sin() + (self.phase * TAU * 2.0).sin() * 0.35;
+        let s = raw * (-t * 8.5).exp() * 0.32;
+        (s, 0.0)
+    }
+
+    fn slam(&mut self, noise_sample: f32) -> (f32, f32) {
+        let t = self.age;
+        let hz = 38.0 + 115.0 * (-t * 11.0).exp();
+        self.phase = (self.phase + hz * DT).fract();
+        self.lp += 0.20 * (noise_sample - self.lp);
+        let boom = (self.phase * TAU).sin() * (-t * 5.0).exp() * 0.62;
+        let blast = self.lp * (-t * 6.5).exp() * 0.35;
+        let s = boom + blast;
+        (s, 0.0)
+    }
+
+    fn ram(&mut self, noise_sample: f32) -> (f32, f32) {
+        let t = self.age;
+        let hp = noise_sample - {
+            self.lp += 0.22 * (noise_sample - self.lp);
+            self.lp
+        };
+        let hz = 160.0 + 220.0 * (t / self.dur).clamp(0.0, 1.0);
+        self.phase = (self.phase + hz * DT).fract();
+        let s = (hp * 0.22 + (self.phase * TAU).sin() * 0.14) * (-t * 4.5).exp();
+        (s, 0.0)
+    }
+
+    fn bounce(&mut self) -> (f32, f32) {
+        let t = self.age;
+        let hz = 110.0 + 85.0 * (t * TAU * 14.0).sin() * (-t * 7.0).exp();
+        self.phase = (self.phase + hz * DT).fract();
+        let s = (self.phase * TAU).sin() * (-t * 6.8).exp() * 0.38;
+        (s, 0.0)
+    }
+
+    fn click(&mut self) -> (f32, f32) {
+        let t = self.age;
+        self.phase = (self.phase + 980.0 * DT).fract();
+        let s = (self.phase * TAU).sin() * (-t * 65.0).exp() * 0.22;
+        (s, 0.0)
+    }
+
+    fn receipt(&mut self, noise_sample: f32) -> (f32, f32) {
+        let t = self.age;
+        let s = if t < 0.42 {
+            let pulse = if ((t * 36.0) as i32) % 2 == 0 {
+                1.0
+            } else {
+                0.15
+            };
+            noise_sample * pulse * 0.12
+        } else {
+            let age = t - 0.42;
+            self.phase = (self.phase + 1568.0 * DT).fract();
+            self.phase2 = (self.phase2 + 2349.0 * DT).fract();
+            ((self.phase * TAU).sin() + (self.phase2 * TAU).sin() * 0.45)
+                * (-age * 6.5).exp()
+                * 0.25
+        };
+        (s, 0.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,13 +403,13 @@ mod tests {
     #[test]
     fn every_effect_produces_a_finite_bounded_signal() {
         let kinds = [
-            SfxKind::CarCrush,
-            SfxKind::GlassShatter,
-            SfxKind::WoodShatter,
-            SfxKind::ConcreteCrumble,
+            SfxKind::Smash(SmashSfxKind::Car),
+            SfxKind::Smash(SmashSfxKind::Glass),
+            SfxKind::Smash(SmashSfxKind::Wood),
+            SfxKind::Smash(SmashSfxKind::Concrete),
             SfxKind::BystanderBonk,
             SfxKind::GroundSlam,
-            SfxKind::TreeCrash,
+            SfxKind::Smash(SmashSfxKind::Tree),
             SfxKind::Hop,
             SfxKind::RamBurst,
             SfxKind::OversizeBounce,

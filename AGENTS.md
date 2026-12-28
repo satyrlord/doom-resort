@@ -19,8 +19,9 @@ demolition, the 1980s resort setting, and the comic, gore-free reactions unless
 the user changes the design. If you change shared behavior, check both Resort Tour and
 Endless Carnival.
 
-- Start at [main.rs](src/main.rs) for system registration, order, and run
-  transitions. Check [state.rs](src/state.rs) for events, resources, and scores.
+- Start at [main.rs](src/main.rs) for the desktop plugins. Check [lib.rs](src/lib.rs)
+  for system order and run transitions. [State](src/state.rs) defines events and
+  resources. [Scores](src/scores.rs) owns ranking and storage.
   A chain orders its own systems. Check dependencies between separate groups.
 - Trace actions from [input.rs](src/input.rs) to the active screen or simulation.
   A press and a held control are different inputs. Check the keyboard and gamepad paths.

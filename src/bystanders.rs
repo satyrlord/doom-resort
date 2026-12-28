@@ -4,12 +4,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::Rng;
 
-use crate::audio::foley::SfxKind;
-use crate::input::RumbleEvent;
 use crate::snowball::{ImpactFeedback, RunProgress, Snowball};
 use crate::state::{
-    AppState, BystanderReactionEvent, DestructionPopupEvent, GroundSlamWaveEvent, SnowBurstEvent,
-    TrophyAttachEvent, fmt_lei,
+    AppState, BystanderReactionEvent, DamageKind, GameClock, GroundSlamWaveEvent, RumbleEvent,
+    RunNotice, SnowBurstEvent, SoundCue, TrophyAttachEvent,
 };
 use crate::terrain::MountainTerrain;
 
@@ -37,36 +35,29 @@ pub struct Bystander {
 }
 
 pub fn update_bystanders_and_collisions(
-    time: Res<Time>,
+    clock: Res<GameClock>,
     state: Res<State<AppState>>,
     terrain: Res<MountainTerrain>,
-    ball_q: Query<&Snowball>,
+    ball: Single<&Snowball>,
     mut bq: Query<(Entity, &mut Transform, &mut Bystander)>,
     mut wave_r: EventReader<GroundSlamWaveEvent>,
     mut reaction_w: EventWriter<BystanderReactionEvent>,
 ) {
-    if !matches!(*state.get(), AppState::Playing | AppState::FinaleClimax) {
+    if !state.get().in_run() {
         return;
     }
-    let dt = time.delta_secs().min(0.05);
-    let t = time.elapsed_secs();
-    let Ok(ball) = ball_q.get_single() else {
-        return;
-    };
+    let dt = clock.delta_secs;
+    let t = clock.elapsed_secs;
+    let ball = *ball;
     let waves: Vec<_> = wave_r.read().collect();
+    let mut hits = Vec::new();
 
     for (ent, mut tf, mut b) in &mut bq {
         if b.tumbled {
             b.update_tumble(&mut tf, &terrain, dt);
             continue;
         }
-        match b.kind {
-            BystanderKind::Skier | BystanderKind::SkiSchool => {
-                b.ski(&mut tf, &terrain, ball.d, t, dt);
-            }
-            BystanderKind::Tourist => b.animate_tourist(&mut tf, &terrain, ball, t),
-        }
-
+        b.move_on_slope(&mut tf, &terrain, ball, t, dt);
         let pos = tf.translation;
         let direct = b.direct_hit(pos, ball);
         if direct
@@ -75,17 +66,41 @@ pub fn update_bystanders_and_collisions(
                 d2 < w.max_radius * w.max_radius
             })
         {
-            reaction_w.send(BystanderReactionEvent {
-                entity: ent,
-                impact_origin: ball.pos(),
-                impact_velocity: Vec3::new(ball.vx, 0.0, -ball.speed),
-                is_slam: !direct,
-            });
+            hits.push((
+                crate::Contact {
+                    position: pos,
+                    points: b.score_value,
+                    lei: b.lei_value,
+                    name: b.label,
+                },
+                BystanderReactionEvent {
+                    entity: ent,
+                    impact_origin: ball.pos(),
+                    impact_velocity: Vec3::new(ball.vx, 0.0, -ball.speed),
+                    is_slam: !direct,
+                },
+            ));
         }
     }
+    hits.sort_unstable_by(|a, b| a.0.compare(&b.0));
+    reaction_w.send_batch(hits.into_iter().map(|(_, hit)| hit));
 }
 
 impl Bystander {
+    fn move_on_slope(
+        &mut self,
+        tf: &mut Transform,
+        terrain: &MountainTerrain,
+        ball: &Snowball,
+        t: f32,
+        dt: f32,
+    ) {
+        match self.kind {
+            BystanderKind::Skier | BystanderKind::SkiSchool => self.ski(tf, terrain, ball.d, t, dt),
+            BystanderKind::Tourist => self.animate_tourist(tf, terrain, ball, t),
+        }
+    }
+
     fn direct_hit(&self, pos: Vec3, ball: &Snowball) -> bool {
         let dx = pos.x - ball.x;
         let dd = self.d - ball.d;
@@ -160,7 +175,8 @@ impl Bystander {
 }
 
 #[derive(SystemParam)]
-pub struct BystanderEffects<'w> {
+pub(crate) struct BystanderEffects<'w> {
+    rng: ResMut<'w, crate::ImpactRng>,
     feedback: ImpactFeedback<'w>,
     trophy: EventWriter<'w, TrophyAttachEvent>,
 }
@@ -170,27 +186,14 @@ impl BystanderEffects<'_> {
         let session = &mut progress.session;
         session.ski_school_hits += 1;
         if session.ski_school_hits == 7 {
-            progress.stats.total_lei += 250_000;
-            progress.stats.score += 1500;
-            self.feedback.popup.send(DestructionPopupEvent {
-                label: "SCOALA DE SCHI ANULATA!".to_string(),
-                detail: format!("+{}", fmt_lei(250_000)),
-                big: true,
-                gold: true,
-            });
-            self.feedback.audio.play_fanfare(false);
+            let bonus = progress.stats.school_bonus();
+            self.feedback.notice.send(RunNotice::SchoolBonus(bonus));
+            self.feedback.sound.send(SoundCue::Fanfare { grand: false });
         }
     }
 
-    fn bonk(
-        &mut self,
-        b: &Bystander,
-        pos: Vec3,
-        ev: &BystanderReactionEvent,
-        gained: u64,
-        rng: &mut impl Rng,
-    ) {
-        self.feedback.audio.play_sfx(SfxKind::BystanderBonk);
+    fn bonk(&mut self, b: &Bystander, pos: Vec3, ev: &BystanderReactionEvent, gained: u64) {
+        self.feedback.sound.send(SoundCue::BystanderBonk);
         self.feedback.rumble.send(RumbleEvent {
             strong: 0.16,
             weak: 0.24,
@@ -204,7 +207,7 @@ impl BystanderEffects<'_> {
             confetti: false,
         });
 
-        if rng.gen_bool(0.18) {
+        if self.rng.gen_bool(0.18) {
             self.trophy.send(TrophyAttachEvent {
                 kind_index: if b.kind == BystanderKind::Tourist {
                     1
@@ -214,25 +217,24 @@ impl BystanderEffects<'_> {
             });
         }
 
-        if b.kind != BystanderKind::SkiSchool || rng.gen_bool(0.4) {
-            self.feedback.popup.send(DestructionPopupEvent {
-                label: b.label.to_string(),
-                detail: format!("+{} (+{} pts)", fmt_lei(b.lei_value), gained),
-                big: false,
-                gold: false,
+        if b.kind != BystanderKind::SkiSchool || self.rng.gen_bool(0.4) {
+            self.feedback.notice.send(RunNotice::Damage {
+                name: b.label,
+                lei: b.lei_value,
+                points: gained,
+                kind: DamageKind::Normal,
             });
         }
     }
 }
 
-pub fn handle_bystander_reactions(
+pub(crate) fn handle_bystander_reactions(
     mut events: EventReader<BystanderReactionEvent>,
     mut bq: Query<(&Transform, &mut Bystander)>,
     mut ball_q: Query<&mut Snowball>,
     mut progress: RunProgress,
     mut effects: BystanderEffects,
 ) {
-    let mut rng = rand::thread_rng();
     let max_r = progress.max_radius();
     for ev in events.read() {
         let Ok((tf, mut b)) = bq.get_mut(ev.entity) else {
@@ -242,9 +244,9 @@ pub fn handle_bystander_reactions(
             continue;
         }
 
-        b.tumble(tf.translation.x, ev, &mut rng);
+        b.tumble(tf.translation.x, ev, &mut effects.rng.0);
         progress.stats.bystanders_tumbled += 1;
-        if rng.gen_bool(0.68) {
+        if effects.rng.gen_bool(0.68) {
             progress.stats.hats_knocked_off += 1;
         }
         let gained = progress
@@ -259,6 +261,6 @@ pub fn handle_bystander_reactions(
         if b.kind == BystanderKind::SkiSchool {
             effects.ski_school_hit(&mut progress);
         }
-        effects.bonk(&b, tf.translation, ev, gained, &mut rng);
+        effects.bonk(&b, tf.translation, ev, gained);
     }
 }

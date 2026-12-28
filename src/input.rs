@@ -4,15 +4,10 @@ use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
 use bevy::prelude::*;
 use std::time::Duration;
 
-use crate::state::AppState;
+use doom_resort::state::{AppState, DriveInput, RumbleEvent};
 
-#[derive(Resource, Default, Debug)]
-pub struct PlayerInput {
-    pub steer: f32,
-    pub brake: f32,
-    pub ram: f32,
-    pub hop_pressed: bool,
-    pub scoop_held: bool,
+#[derive(Resource, Default, Debug, PartialEq)]
+pub struct MenuInput {
     pub pause_pressed: bool,
     pub music_toggle_pressed: bool,
     // Menu actions fire once per press, even when the gameplay control is held.
@@ -25,27 +20,21 @@ pub struct PlayerInput {
     stick_nav: IVec2,
 }
 
-#[derive(Event, Clone, Copy, Debug)]
-pub struct RumbleEvent {
-    pub strong: f32,
-    pub weak: f32,
-    pub duration_secs: f32,
-}
-
 pub fn read_player_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
-    mut input: ResMut<PlayerInput>,
+    mut input: ResMut<MenuInput>,
+    mut drive: ResMut<DriveInput>,
 ) {
-    let mut next = PlayerInput::from_keyboard(&keys);
+    let (mut next, mut movement) = MenuInput::from_keyboard(&keys);
     let mut best_stick = Vec2::ZERO;
     for gp in &gamepads {
-        let stick = next.add_gamepad(gp);
+        let stick = next.add_gamepad(gp, &mut movement);
         if stick.abs().max_element() > best_stick.abs().max_element() {
             best_stick = stick;
         }
     }
-    next.steer = next.steer.clamp(-1.0, 1.0);
+    movement.steer = movement.steer.clamp(-1.0, 1.0);
     next.stick_nav = stick_direction(best_stick, input.stick_nav);
 
     if next.stick_nav.x != input.stick_nav.x {
@@ -56,7 +45,8 @@ pub fn read_player_input(
         next.menu_down |= next.stick_nav.y < 0;
         next.menu_up |= next.stick_nav.y > 0;
     }
-    *input = next;
+    drive.set_if_neq(movement);
+    input.set_if_neq(next);
 }
 
 fn stick_direction(stick: Vec2, prev: IVec2) -> IVec2 {
@@ -87,20 +77,22 @@ fn stick_direction(stick: Vec2, prev: IVec2) -> IVec2 {
     }
 }
 
-impl PlayerInput {
-    fn from_keyboard(keys: &ButtonInput<KeyCode>) -> Self {
+impl MenuInput {
+    fn from_keyboard(keys: &ButtonInput<KeyCode>) -> (Self, DriveInput) {
         use KeyCode::*;
         let left = [KeyA, ArrowLeft];
         let right = [KeyD, ArrowRight];
         let up = [KeyW, ArrowUp];
         let down = [KeyS, ArrowDown];
         let held = |pair| if keys.any_pressed(pair) { 1.0 } else { 0.0 };
-        Self {
+        let movement = DriveInput {
             steer: held(right) - held(left),
             brake: held(down),
             ram: held(up),
             hop_pressed: keys.just_pressed(Space),
             scoop_held: keys.any_pressed([ShiftLeft, ShiftRight]),
+        };
+        let buttons = Self {
             pause_pressed: keys.just_pressed(Escape),
             music_toggle_pressed: keys.just_pressed(KeyM),
             menu_up: keys.any_just_pressed(up),
@@ -110,30 +102,31 @@ impl PlayerInput {
             menu_confirm: keys.any_just_pressed([Enter, NumpadEnter, Space]),
             menu_back: keys.just_pressed(Escape),
             ..default()
-        }
+        };
+        (buttons, movement)
     }
 
-    fn add_gamepad(&mut self, gp: &Gamepad) -> Vec2 {
+    fn add_gamepad(&mut self, gp: &Gamepad, drive: &mut DriveInput) -> Vec2 {
         use GamepadButton::*;
         const DEAD_ZONE: f32 = 0.14;
         let x = gp.get(GamepadAxis::LeftStickX).unwrap_or(0.0);
         let y = gp.get(GamepadAxis::LeftStickY).unwrap_or(0.0);
         if x.abs() > DEAD_ZONE {
             let scaled = (x.abs() - DEAD_ZONE) / (1.0 - DEAD_ZONE);
-            self.steer += x.signum() * scaled.clamp(0.0, 1.0);
+            drive.steer += x.signum() * scaled.clamp(0.0, 1.0);
         }
         if gp.pressed(DPadLeft) {
-            self.steer -= 1.0;
+            drive.steer -= 1.0;
         }
         if gp.pressed(DPadRight) {
-            self.steer += 1.0;
+            drive.steer += 1.0;
         }
 
         let trigger = |button: GamepadButton| gp.get(button).unwrap_or(0.0).clamp(0.0, 1.0);
-        self.brake = self.brake.max(trigger(LeftTrigger2));
-        self.ram = self.ram.max(trigger(RightTrigger2));
-        self.hop_pressed |= gp.just_pressed(South);
-        self.scoop_held |= gp.pressed(East);
+        drive.brake = drive.brake.max(trigger(LeftTrigger2));
+        drive.ram = drive.ram.max(trigger(RightTrigger2));
+        drive.hop_pressed |= gp.just_pressed(South);
+        drive.scoop_held |= gp.pressed(East);
         self.pause_pressed |= gp.just_pressed(Start);
         self.music_toggle_pressed |= gp.just_pressed(Select);
         self.menu_confirm |= gp.just_pressed(South);
@@ -147,7 +140,7 @@ impl PlayerInput {
 }
 
 fn rumble_active(current: AppState, next: &NextState<AppState>) -> bool {
-    let playing = matches!(current, AppState::Playing | AppState::FinaleClimax);
+    let playing = current.in_run();
     let leaving = matches!(
         next,
         NextState::Pending(AppState::Paused | AppState::Menu | AppState::Report)
@@ -163,7 +156,8 @@ pub fn dispatch_rumble(
     mut writer: EventWriter<GamepadRumbleRequest>,
 ) {
     if !rumble_active(*state.get(), &next_state) {
-        let had_events = events.read().next().is_some();
+        let had_events = !events.is_empty();
+        events.clear();
         if had_events || state.is_changed() {
             for gamepad in &gamepads {
                 writer.send(GamepadRumbleRequest::Stop { gamepad });
@@ -182,5 +176,16 @@ pub fn dispatch_rumble(
                 },
             });
         }
+    }
+}
+
+pub struct ControlsPlugin;
+
+impl Plugin for ControlsPlugin {
+    fn build(&self, app: &mut App) {
+        use doom_resort::GameSet;
+        app.init_resource::<MenuInput>()
+            .add_systems(Update, read_player_input.in_set(GameSet::Input))
+            .add_systems(Update, dispatch_rumble.in_set(GameSet::Present));
     }
 }

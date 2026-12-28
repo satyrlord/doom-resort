@@ -1,10 +1,11 @@
 //! Snowfall, pooled powder and confetti, and ground-slam rings.
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use rand::Rng;
 
-use crate::config::MAX_PARTICLES;
-use crate::state::{AppState, GroundSlamWaveEvent, SnowBurstEvent};
+use doom_resort::config::MAX_PARTICLES;
+use doom_resort::state::{AppState, GameClock, GroundSlamWaveEvent, SnowBurstEvent};
 
 #[derive(Component)]
 pub struct Particle {
@@ -40,13 +41,17 @@ pub struct ParticleAssets {
     pub next_slot: usize,
 }
 
+fn slam_torus() -> Torus {
+    Torus::new(0.84, 1.0)
+}
+
 pub fn setup_particles(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let cube_mesh = meshes.add(Cuboid::new(0.45, 0.45, 0.45));
-    let ring_mesh = meshes.add(Torus::new(0.92, 0.08));
+    let ring_mesh = meshes.add(slam_torus());
     let snow_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.96, 0.98, 1.0),
         emissive: LinearRgba::rgb(0.18, 0.22, 0.28),
@@ -81,6 +86,7 @@ pub fn setup_particles(
     for _ in 0..MAX_PARTICLES {
         let e = commands
             .spawn((
+                NotShadowCaster,
                 Mesh3d(cube_mesh.clone()),
                 MeshMaterial3d(snow_mat.clone()),
                 Transform::from_xyz(0.0, -500.0, 0.0),
@@ -103,6 +109,7 @@ pub fn setup_particles(
     let flake_mesh = meshes.add(Cuboid::new(0.18, 0.18, 0.18));
     for _ in 0..140 {
         commands.spawn((
+            NotShadowCaster,
             Mesh3d(flake_mesh.clone()),
             MeshMaterial3d(snow_mat.clone()),
             Transform::from_xyz(0.0, -400.0, 0.0),
@@ -217,14 +224,14 @@ type SlamRings<'w, 's> = Query<
 
 pub fn update_particles(
     mut commands: Commands,
-    time: Res<Time>,
+    clock: Res<GameClock>,
     state: Res<State<AppState>>,
     cam_q: Query<&Transform, With<Camera3d>>,
     mut pq: Query<(&mut Transform, &mut Visibility, &mut Particle), Without<Camera3d>>,
     flakes: Flakes,
     mut rings: SlamRings,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = clock.delta_secs;
     if *state.get() == AppState::Paused {
         return;
     }
@@ -255,12 +262,12 @@ pub fn update_particles(
         }
         let t = ring.age / ring.duration;
         let ease = 1.0 - (1.0 - t).powf(2.4);
-        let r = 0.8 + ring.max_radius * ease;
+        let r = 0.6 + (ring.max_radius - 0.6) * ease;
         tf.scale = Vec3::new(r, 0.35 * (1.0 - t * 0.7), r);
     }
 
     if let Ok(cam_tf) = cam_q.get_single() {
-        update_flakes(flakes, cam_tf.translation, time.elapsed_secs(), dt);
+        update_flakes(flakes, cam_tf.translation, clock.elapsed_secs, dt);
     }
 }
 
@@ -273,4 +280,12 @@ fn update_flakes(mut flakes: Flakes, camera: Vec3, elapsed: f32, dt: f32) {
         let sway_x = (elapsed * 1.4 + f.sway).sin() * 1.8;
         tf.translation = camera + Vec3::new(f.offset.x + sway_x, f.offset.y, f.offset.z);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn slam_ring_has_a_valid_tube_and_unit_outer_radius() {
+    let ring = slam_torus();
+    assert!(ring.minor_radius > 0.0 && ring.inner_radius() > 0.0);
+    assert_eq!(ring.outer_radius(), 1.0);
 }

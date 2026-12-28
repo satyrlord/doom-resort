@@ -111,6 +111,82 @@ class MarkdownLinkTests(unittest.TestCase):
         })
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
+    def test_parser_handles_parentheses_multiline_links_and_commented_examples(self):
+        checked = self.run_checker({
+            "README.md": (
+                "# Guide\n\n[Details](docs/route(1).md)\n"
+                "[Multiline](\n<docs/a file.md>\n)\n"
+                "[repo](.)\n\n"
+                "<!-- [sample](missing.md) <img src='gone.png'> -->\n\n"
+                "    [example](ignored.md)\n"
+            ),
+            "docs/route(1).md": "# Route\n",
+            "docs/a file.md": "# Another route\n",
+        })
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+    def test_broken_multiline_and_reference_links_and_local_uris_fail(self):
+        checked = self.run_checker({
+            "README.md": (
+                "# Guide\n\n[missing](\nmissing.md\n)\n\n"
+                "[ref]: <bad.md>\n\n[file](file:///D:/private/notes.md)\n\n"
+                "<div>\n<img src='picture.png'>\n</div>\n"
+            )
+        })
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        for expected in ("README.md:3: missing.md", "README.md:7: bad.md",
+                         "README.md:9: file:///D:/private/notes.md: local file system path",
+                         "README.md:12: picture.png"):
+            self.assertIn(expected, checked.stdout)
+
+    def test_multiline_inlines_preserve_later_line_numbers_and_empty_targets_fail(self):
+        checked = self.run_checker({
+            "docs/ok.md": "# Ok\n",
+            "src/main.rs": "fn main() {}\n",
+            ".github/skills/demo/SKILL.md": "# Demo\n\n[empty hash](../../../docs/ok.md#)\n",
+            "README.md": (
+                "# Guide\n\n"
+                "`two\nline` [valid](\ndocs/ok.md\n) <!--\ncomment\n--> [after](gone.md)\n"
+                "[![alt\ntext](docs/ok.md)](second.md)\n\n"
+                "[empty]()\n![image]()\n[hash](#)\n[query](?a=1)\n\n[ref]: <>\n\n"
+                "<a id='keep'></a> <a href='   '>link</a>\n<img src=''>\n\n"
+                "[dup]: docs/ok.md\n[dup]: missing-dup.md\n\n"
+                "[dup2]: first-gone.md\n[dup2]: docs/ok.md\n\n"
+                "[trail](docs/ok.md#)\n[dir](docs/#ok)\n"
+                "[back-out](..\\outside.md)\n[back-in](src\\main.rs)\n"
+            ),
+        })
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        for expected in (
+            ".github/skills/demo/SKILL.md:3: ../../../docs/ok.md#: chat files",
+            "README.md:8: gone.md: target does not exist",
+            "README.md:9: second.md: target does not exist",
+            "README.md:12: : empty link target",
+            "README.md:13: : empty link target",
+            "README.md:14: #: empty link target",
+            "README.md:15: ?a=1: empty link target",
+            "README.md:17: : empty link target",
+            "README.md:19: : empty link target",
+            "README.md:20: : empty link target",
+            "README.md:23: missing-dup.md: target does not exist",
+            "README.md:25: first-gone.md: target does not exist",
+            "README.md:28: docs/ok.md#: no heading or anchor '' in docs/ok.md",
+            "README.md:29: docs/#ok: no heading or anchor 'ok' in docs",
+            "README.md:30: ..%5Coutside.md: local file system path",
+            "README.md:31: src%5Cmain.rs: local file system path",
+        ):
+            self.assertIn(expected, checked.stdout)
+        self.assertEqual(len(checked.stdout.splitlines()), 16, checked.stdout)
+
+    def test_windows_drive_links_are_not_url_schemes(self):
+        checked = self.run_checker({"README.md": (
+            "# Files\n\n[one](D:\\private\\notes.md)\n"
+            "[two](D:%5Cprivate%5Cnotes.md)\n"
+            "[three](D%3A/private/notes.md)\n"
+        )})
+        self.assertEqual(checked.returncode, 1)
+        self.assertEqual(checked.stdout.count("local file system path"), 3, checked.stdout)
+
     def test_broken_links_fail(self):
         checked = self.run_checker({
             "private/notes.md": "# Notes\n\n[gone](gone.md)\n",

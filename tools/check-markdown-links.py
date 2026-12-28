@@ -19,10 +19,6 @@ from urllib.parse import unquote
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-INLINE = re.compile(r"!?\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
-REFERENCE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
-HTML = re.compile(r"<(?:a|img)\b[^>]*?\s(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 CHAT_FILE = re.compile(
@@ -39,25 +35,6 @@ def public_files(root: Path) -> set[str]:
     )
     return {name for name in result.stdout.decode("utf-8").split("\0")
             if name and (root / name).exists()}
-
-
-def prose_lines(text: str):
-    """(line number, line) for each line outside fenced code.
-
-    Code spans are removed because they contain examples.
-    """
-    fence = None
-    for number, line in enumerate(text.split("\n"), 1):
-        match = FENCE.match(line)
-        if fence:
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
-                    and not line.strip().lstrip(fence[0]):
-                fence = None
-            continue
-        if match:
-            fence = match.group(1)
-            continue
-        yield number, re.sub(r"(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
 
 
 def slug(heading: str) -> str:
@@ -77,17 +54,22 @@ def without_front_matter(text: str) -> str:
     return text
 
 
-class CustomAnchors(HTMLParser):
+class HtmlLinks(HTMLParser):
     def __init__(self):
         super().__init__()
         self.names = set()
+        self.targets = []
 
     def handle_starttag(self, tag, attrs):
         if tag == "a":
             self.names.update(value for key, value in attrs if key in ("id", "name") and value)
+        if tag in ("a", "img"):
+            for key, value in attrs:
+                if key == ("href" if tag == "a" else "src"):
+                    self.targets.append((self.getpos()[0], value or ""))
 
 
-def anchors(headings: list[str], html: list[str]) -> set[str]:
+def document_links(headings, html, links):
     found, counts = set(), {}
     for heading in headings:
         base = slug(heading)
@@ -100,13 +82,16 @@ def anchors(headings: list[str], html: list[str]) -> set[str]:
             label = f"{base}-{count}"
         counts[base] = count + 1
         found.add(label)
-    custom = CustomAnchors()
-    custom.feed("\n".join(html))
-    custom.close()
-    return found | custom.names
+    for number, content in html:
+        custom = HtmlLinks()
+        custom.feed(content)
+        custom.close()
+        found.update(custom.names)
+        links.extend((number + offset - 1, target) for offset, target in custom.targets)
+    return found, sorted(links, key=lambda link: link[0])
 
 
-def anchor_index(documents: dict[str, str]) -> dict[str, set[str]]:
+def parse_documents(documents: dict[str, str]):
     """Parse the Markdown documents in one call to the pinned parser."""
     if not documents:
         return {}
@@ -121,61 +106,61 @@ def anchor_index(documents: dict[str, str]) -> dict[str, set[str]]:
     except subprocess.CalledProcessError as error:
         detail = error.stderr.decode("utf-8", errors="replace").strip()
         raise SystemExit(f"Cannot parse Markdown anchors. {detail}") from None
-    return {name: anchors(**data) for name, data in json.loads(result.stdout).items()}
-
-
-def link_targets(line: str):
-    for pattern in (INLINE, REFERENCE, HTML):
-        for match in pattern.finditer(line):
-            target = match.group(1)
-            if target.startswith("<") and target.endswith(">"):
-                target = target[1:-1]
-            yield target
+    return {name: document_links(**data) for name, data in json.loads(result.stdout).items()}
 
 
 def violations(root: Path) -> list[str]:
     public = public_files(root)
-    folders = {str(parent) for name in public for parent in PurePosixPath(name).parents} - {"."}
+    folders = {str(parent) for name in public for parent in PurePosixPath(name).parents}
     documents = {name: without_front_matter((root / name).read_text(encoding="utf-8", errors="replace"))
                  for name in sorted(public) if name.lower().endswith(".md") and (root / name).is_file()}
-    labels = anchor_index(documents)
+    parsed = parse_documents(documents)
     found = []
-    for name, text in documents.items():
-        for number, line in prose_lines(text):
-            for target in link_targets(line):
-                where = f"{name}:{number}: {target}"
-                if DRIVE.match(target) or target.startswith("\\\\"):
-                    found.append(f"{where}: local file system path")
-                    continue
-                if SCHEME.match(target) or target.startswith("//"):
-                    continue
-                path_part, _, fragment = target.partition("#")
-                path_part = unquote(path_part.split("?", 1)[0])
-                if path_part:
-                    if path_part.startswith("/"):
-                        joined = path_part.lstrip("/")
-                    else:
-                        joined = posixpath.join(posixpath.dirname(name), path_part)
-                    resolved = posixpath.normpath(joined)
-                    if resolved == ".." or resolved.startswith("../"):
-                        found.append(f"{where}: target is outside the repository")
-                        continue
-                    if resolved not in public and resolved not in folders:
-                        if (root / resolved).exists():
-                            found.append(f"{where}: target is ignored by Git")
-                        else:
-                            found.append(f"{where}: target does not exist")
-                        continue
+    for name, (_, links) in parsed.items():
+        for number, raw_target in links:
+            target = raw_target.strip()
+            where = f"{name}:{number}: {target}"
+            decoded = unquote(target)
+            if DRIVE.match(decoded) or decoded.startswith("\\\\") or decoded.lower().startswith("file:"):
+                found.append(f"{where}: local file system path")
+                continue
+            if SCHEME.match(target) or target.startswith("//"):
+                continue
+            path_part, sep, fragment = target.partition("#")
+            path_part = unquote(path_part.split("?", 1)[0])
+            if "\\" in path_part:
+                found.append(f"{where}: local file system path")
+                continue
+            if not path_part and not fragment:
+                found.append(f"{where}: empty link target")
+                continue
+            if path_part:
+                if path_part.startswith("/"):
+                    joined = path_part.lstrip("/")
                 else:
-                    resolved = name
-                if not fragment:
+                    joined = posixpath.join(posixpath.dirname(name), path_part)
+                resolved = posixpath.normpath(joined)
+                if resolved == ".." or resolved.startswith("../"):
+                    found.append(f"{where}: target is outside the repository")
                     continue
-                if CHAT_FILE.search(name):
-                    found.append(f"{where}: chat files cannot link to a #fragment."
-                                 " Link to the file and name the section.")
+                if resolved not in public and resolved not in folders:
+                    if (root / resolved).exists():
+                        found.append(f"{where}: target is ignored by Git")
+                    else:
+                        found.append(f"{where}: target does not exist")
                     continue
-                if resolved in labels and unquote(fragment) not in labels[resolved]:
-                    found.append(f"{where}: no heading or anchor '{fragment}' in {resolved}")
+            else:
+                resolved = name
+            if not sep:
+                continue
+            if CHAT_FILE.search(name):
+                found.append(f"{where}: chat files cannot link to a #fragment."
+                             " Link to the file and name the section.")
+                continue
+            if not fragment or resolved in folders or (
+                resolved in parsed and unquote(fragment) not in parsed[resolved][0]
+            ):
+                found.append(f"{where}: no heading or anchor '{fragment}' in {resolved}")
     return found
 
 

@@ -5,6 +5,9 @@ and hotels as the snowball grows. Keep the combo alive to increase your score.
 Skiers and tourists tumble away unharmed. There are no enemies or death traps.
 
 Doom Resort is a native 3D game built with Rust and Bevy.
+V-sync is on by default. The game renders at most 120 frames per second.
+The [architecture guide](docs/architecture.md) describes the simulation library,
+the desktop plugins, and the tests for each.
 `adirberkowitz.com/avalanche` is the inspiration for this game.
 
 ## Features
@@ -48,6 +51,8 @@ Put personal `.mp3`, `.ogg`, `.wav`, or `.flac` files in
 [`assets/music/`](assets/music/README.txt) under the working directory.
 To change the playlist, use **Switch Music Source** in Pause or the shortcut above.
 Sound effects stay active when you switch.
+If the font cannot display a file name, the game shows the track number.
+The game uses the original file name for playback.
 
 In Pause, select **Music** or **Sound** to turn that channel on or off.
 **Music** controls the soundtrack, the fanfares, and the custom playlist.
@@ -59,9 +64,14 @@ Your settings apply until you close the game.
 ### High scores
 
 The game saves the top ten scores in `doom_resort_scores.json` in the working
-directory. If the game cannot read that file, it keeps a backup before the
-next save. The first backup is `doom_resort_scores.json.unreadable-1`.
+directory. The score file keeps the same fields for both modes.
+If the file contains invalid data, the game keeps a backup before the next save.
+The first backup is `doom_resort_scores.json.unreadable-1`.
 Each subsequent backup uses the next free number.
+
+The game uses `doom_resort_scores.json.lock` to coordinate saves from separate windows.
+This file can remain after you close the game.
+If a save fails, the report shows a warning. The next report retries the save.
 
 ## Build and Run
 
@@ -104,7 +114,8 @@ python tools/quality-gate.py
 ```
 
 The gate checks Rust formatting, Markdown, local links, and the Python tools.
-It runs Clippy with warnings as errors, the Rust tests, and a release build.
+It tests the simulation without desktop features and then tests the complete game.
+It runs Clippy with warnings as errors and builds the release executable.
 Cargo uses the committed lockfile. Clippy also rejects excessive argument
 counts and complex types when you run it separately.
 
@@ -114,6 +125,7 @@ The [measurement tool](tools/measure-change.py) includes new Rust files.
 It flags changed production functions with cyclomatic complexity of 10 or more.
 It also reports each duplicate block that includes a changed line. The minimum size of a
 block is five lines and 50 tokens.
+To check all production Rust files, run `python tools/measure-change.py --all`.
 For an optional coverage analysis, run `python tools/measure-change.py --lcov FILE`.
 Use an existing LCOV file.
 
@@ -147,10 +159,11 @@ The load timeout is eight seconds.
 
 The [generator](tools/generate_assets.py) writes to `assets/models/` and
 `assets/textures/` relative to the project root. It replaces existing files
-with the same names. To compare outputs, run the script in a separate copy.
+with the same names. For a comparison, use a separate copy of the script and
+the [asset builders](tools/resort_assets/). Keep the same folder structure.
 
 ```powershell
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python tools/generate_assets.py
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python tools/generate_assets.py
 ```
 
 ## Design notes
