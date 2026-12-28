@@ -3,24 +3,28 @@
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
-use bevy::render::primitives::Aabb;
-use doom_resort::terrain::{MountainTerrain, TERRACE_MARGIN, TerraceAdded};
+use doom_resort::terrain::MountainTerrain;
 use std::collections::HashMap;
 
 use super::track::{SnowSurface, SnowTrack};
 use crate::preview::RequiredAssets;
 use doom_resort::config::{
-    CHUNK_COLS, CHUNK_LENGTH, CHUNK_ROWS, DESPAWN_BEHIND, PISTE_HALF_WIDTH, SPAWN_AHEAD,
-    TERRAIN_HALF_WIDTH,
+    CHUNK_LENGTH, CHUNK_ROWS, DESPAWN_BEHIND, PISTE_HALF_WIDTH, SPAWN_AHEAD, TERRAIN_HALF_WIDTH,
 };
+use doom_resort::content::{MapBook, Season, Zone};
+use doom_resort::routes::{District, GameMode};
 use doom_resort::snowball::Snowball;
 
 #[derive(Component)]
-pub struct AlpineRing;
+pub struct AlpineRing {
+    winter: Handle<StandardMaterial>,
+    valley: Handle<StandardMaterial>,
+}
 
 #[derive(Resource, Default)]
 pub struct TerrainVisuals {
     pub snow_material: Handle<SnowSurface>,
+    pub scenery: Handle<StandardMaterial>,
     pub chunks: HashMap<i32, Entity>,
     pub last_track_d: Option<f32>,
 }
@@ -74,24 +78,37 @@ pub fn setup_terrain_visuals(
         extension: SnowTrack::new(trench_alb, trench_nrm),
     });
 
-    let mountain_ring_material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.94,
-        metallic: 0.0,
-        cull_mode: None,
-        ..default()
-    });
-
-    let ring_mesh = meshes.add(build_alpine_ring_mesh());
+    let mut panorama = |path| {
+        let map = asset_server.load(path);
+        required.track(&map);
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.82, 0.86, 0.93),
+            base_color_texture: Some(map),
+            perceptual_roughness: 1.0,
+            reflectance: 0.0,
+            cull_mode: None,
+            ..default()
+        })
+    };
+    let views = AlpineRing {
+        winter: panorama("textures/lago_disola.png"),
+        valley: panorama("textures/alps_field.png"),
+    };
     commands.spawn((
-        Mesh3d(ring_mesh),
-        MeshMaterial3d(mountain_ring_material),
+        Mesh3d(meshes.add(build_alpine_ring_mesh())),
+        MeshMaterial3d(views.winter.clone()),
         Transform::default(),
-        AlpineRing,
+        bevy::pbr::NotShadowCaster,
+        bevy::pbr::NotShadowReceiver,
+        views,
     ));
 
     commands.insert_resource(TerrainVisuals {
         snow_material,
+        scenery: materials.add(StandardMaterial {
+            perceptual_roughness: 0.93,
+            ..default()
+        }),
         ..default()
     });
 }
@@ -103,9 +120,92 @@ fn surface_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, indices: Vec<u
         .with_inserted_indices(Indices::U32(indices))
 }
 
-fn build_chunk_mesh(terrain: &MountainTerrain, chunk_idx: i32) -> Mesh {
+// Narrow strips at the wheel ruts and kerbs. Both halves share the centre vertex.
+const OFFSETS: &[f32] = &[
+    0.0,
+    0.12,
+    0.26,
+    1.8,
+    2.1,
+    2.4,
+    3.54,
+    3.84,
+    4.14,
+    5.85,
+    6.1,
+    6.48,
+    7.0,
+    8.5,
+    9.0,
+    12.0,
+    16.0,
+    20.0,
+    24.0,
+    28.0,
+    32.0,
+    36.0,
+    40.0,
+    46.0,
+    52.0,
+    60.0,
+    70.0,
+    82.0,
+    TERRAIN_HALF_WIDTH,
+];
+
+fn surface_color(zone: &Zone, u: f32, d: f32, junction: f32, plaza: f32) -> [f32; 4] {
+    let edge =
+        ((u.abs() - PISTE_HALF_WIDTH) / (TERRAIN_HALF_WIDTH - PISTE_HALF_WIDTH)).clamp(0.0, 1.0);
+    let ripples = (u * 0.45 + d * 0.07).cos() * (d * 0.18 + u * 0.15).sin();
+    let snow = Vec3::new(0.82, 0.87, 0.95) + ripples * 0.032 - Vec3::new(0.26, 0.24, 0.16) * edge;
+    let base = ground_cover(zone.season, u, d, snow, ripples);
+    let color = match zone.district {
+        District::Summit => base,
+        _ if u.abs() > 8.6 => base,
+        District::Village => base.lerp(street(u.abs(), d), 0.65),
+        _ => base.lerp(street(u.abs(), d), 0.85),
+    };
+    let road = color.lerp(Vec3::new(0.52, 0.54, 0.57), junction * (1.0 - edge));
+    let stone = Vec3::new(0.61, 0.63, 0.68) + ripples * 0.07;
+    let color = road.lerp(stone, plaza * (1.0 - edge));
+    Color::srgb(color.x, color.y, color.z)
+        .to_linear()
+        .to_f32_array()
+}
+
+fn ground_cover(season: Season, u: f32, d: f32, snow: Vec3, ripples: f32) -> Vec3 {
+    let grass = match season {
+        Season::Winter => snow,
+        Season::Spring => Vec3::new(0.34, 0.46, 0.32),
+        Season::Summer => Vec3::new(0.42, 0.58, 0.26),
+        Season::Autumn => Vec3::new(0.49, 0.39, 0.26),
+    };
+    let fringe = ((u.abs() - 13.0 + 5.0 * (d * 0.06 + u * 0.05).sin()) / 16.0).clamp(0.0, 1.0);
+    let thaw = match season {
+        Season::Summer => 1.0,
+        _ => (0.62 + 0.29 * ripples + 0.22 * (u * 0.17 - d * 0.08).sin()).clamp(0.0, 1.0),
+    };
+    snow.lerp(grass, fringe * thaw)
+}
+
+fn street(u: f32, d: f32) -> Vec3 {
+    let shade = if u < 0.2 && d.rem_euclid(12.0) < 6.0 {
+        0.91
+    } else if (u - 2.1).abs() < 0.25 || (u - 3.84).abs() < 0.25 {
+        0.29
+    } else if u < 6.0 {
+        0.46
+    } else if (7.0..9.0).contains(&u) {
+        0.79
+    } else {
+        0.99
+    };
+    Vec3::new(shade * 0.93, shade * 0.97, shade)
+}
+
+fn build_chunk_mesh(terrain: &MountainTerrain, maps: &MapBook, chunk_idx: i32) -> Mesh {
     let d_start = chunk_idx as f32 * CHUNK_LENGTH;
-    let cols = CHUNK_COLS;
+    let cols = (OFFSETS.len() - 1) * 2;
     let rows = CHUNK_ROWS;
     let vert_count = (cols + 1) * (rows + 1);
 
@@ -119,19 +219,32 @@ fn build_chunk_mesh(terrain: &MountainTerrain, chunk_idx: i32) -> Mesh {
         let d = d_start + fr * CHUNK_LENGTH;
         let cx = terrain.center_x(d);
         let sample = terrain.surface_row(d);
+        let (zone, next, mix) = maps.transition(terrain.mode, d);
+        let junction = terrain
+            .mode
+            .route()
+            .crossings
+            .iter()
+            .map(|&at| (2.1 - (f32::from(at) - d).abs() / 3.0).clamp(0.0, 1.0))
+            .fold(0.0_f32, f32::max);
+        let plaza = ((d - terrain.mode.distance() + 92.0) / 15.0).clamp(0.0, 1.0);
         for c in 0..=cols {
-            let fc = c as f32 / cols as f32;
-            let u = (fc * 2.0 - 1.0) * TERRAIN_HALF_WIDTH;
+            let u = OFFSETS[c.abs_diff(cols / 2)] * if c < cols / 2 { -1.0 } else { 1.0 };
             let x = cx + u;
             let (y, normal) = sample(x);
             positions.push([x, y, -d]);
             normals.push(normal.to_array());
             uvs.push([u * 0.14, d * 0.14]);
 
-            let bank = ((u.abs() - PISTE_HALF_WIDTH) / (TERRAIN_HALF_WIDTH - PISTE_HALF_WIDTH))
-                .clamp(0.0, 1.0);
-            let edge_tint = Color::srgb(1.0 - bank * 0.14, 1.0 - bank * 0.09, 1.0 - bank * 0.01);
-            colors.push(edge_tint.to_linear().to_f32_array());
+            let color = surface_color(zone, u, d, junction, plaza);
+            colors.push(if mix > 0.0 {
+                let other = surface_color(next, u, d, junction, plaza);
+                Vec4::from_array(color)
+                    .lerp(Vec4::from_array(other), mix)
+                    .to_array()
+            } else {
+                color
+            });
         }
     }
 
@@ -146,52 +259,50 @@ fn build_chunk_mesh(terrain: &MountainTerrain, chunk_idx: i32) -> Mesh {
 }
 
 fn build_alpine_ring_mesh() -> Mesh {
-    let segs = 96usize;
-    let inner_r = 460.0_f32;
-    let mid_r = 720.0_f32;
-    let outer_r = 1040.0_f32;
-
-    let mut positions = Vec::with_capacity(segs * 3 + 3);
-    let mut normals = Vec::with_capacity(segs * 3 + 3);
-    let mut colors = Vec::with_capacity(segs * 3 + 3);
+    // At the valley floor the foreground hides the bottom strip. On steep
+    // slopes the extra skirt fills the space between the piste and the skyline.
+    const SAMPLES: usize = 64;
+    let mut positions = Vec::new();
+    let mut uvs = Vec::new();
     let mut indices = Vec::new();
-
-    for i in 0..=segs {
-        let ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
-        let ca = ang.cos();
-        let sa = ang.sin();
-        let ridge = (ang * 7.0).sin().abs() * 115.0
-            + (ang * 13.0 + 1.4).sin().abs() * 78.0
-            + (ang * 23.0 + 0.7).cos().abs() * 38.0
-            + 75.0;
-        let back_ridge = ridge * 1.42 + (ang * 11.0 + 2.1).sin().abs() * 68.0 + 55.0;
-
-        // Inner base skirt (sits comfortably below camera downhill horizon)
-        positions.push([ca * inner_r, -240.0, sa * inner_r]);
-        normals.push([-ca, 0.3, -sa]);
-        colors.push(Color::srgb(0.42, 0.50, 0.66).to_linear().to_f32_array());
-
-        // Mid snow-capped peaks
-        positions.push([ca * mid_r, ridge, sa * mid_r]);
-        normals.push([-ca * 0.65, 0.76, -sa * 0.65]);
-        colors.push(Color::srgb(0.95, 0.97, 1.0).to_linear().to_f32_array());
-
-        // Outer taller glacial Carpathian ridge
-        positions.push([ca * outer_r, back_ridge, sa * outer_r]);
-        normals.push([-ca * 0.7, 0.71, -sa * 0.7]);
-        colors.push(Color::srgb(0.76, 0.85, 0.96).to_linear().to_f32_array());
+    for (row, (height, v)) in [
+        (-560.0, 0.514),
+        (-125.0, 0.486),
+        (195.0, 0.325),
+        (620.0, 0.09),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for i in 0..=SAMPLES {
+            let u = i as f32 / SAMPLES as f32;
+            let (s, c) = (u * std::f32::consts::TAU).sin_cos();
+            positions.push([-580.0 * s, height, 580.0 * c]);
+            uvs.push([u, v]);
+        }
+        if row > 0 {
+            append_grid_row(&mut indices, row - 1, SAMPLES + 1);
+        }
     }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    surface_mesh(positions, normals, indices).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+}
 
-    for i in 0..segs {
-        let b = (i * 3) as u32;
-        let n = ((i + 1) * 3) as u32;
-        // Inner -> Mid (facing inward)
-        indices.extend_from_slice(&[b, n, b + 1, b + 1, n, n + 1]);
-        // Mid -> Outer (facing inward)
-        indices.extend_from_slice(&[b + 1, n + 1, b + 2, b + 2, n + 1, n + 2]);
+type Horizon<'a> = (
+    &'a AlpineRing,
+    &'a mut Transform,
+    &'a mut MeshMaterial3d<StandardMaterial>,
+);
+
+impl AlpineRing {
+    fn view(&self, mode: GameMode) -> (&Handle<StandardMaterial>, f32) {
+        match mode {
+            GameMode::Direct => (&self.winter, 0.777),
+            GameMode::Standard => (&self.valley, 0.459),
+            GameMode::Scenic => (&self.valley, 0.684),
+            GameMode::Extended => (&self.winter, 0.885),
+        }
     }
-
-    surface_mesh(positions, normals, indices).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
 fn append_grid_row(indices: &mut Vec<u32>, row: usize, stride: usize) {
@@ -217,38 +328,72 @@ pub fn reset_terrain_chunks(
     }
 }
 
-/// Create a chunk or rebuild it after a terrace changes the terrain.
-fn refresh_chunk_mesh(
+/// Paint two rows across the full width of the run. Follow the same ground as the ball.
+fn finish_line(terrain: &MountainTerrain) -> Mesh {
+    let finish = terrain.mode.distance();
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let mut indices = Vec::new();
+    for row in 0..2 {
+        for col in -23..23 {
+            let ink = if (row + col) % 2 == 0 {
+                Color::srgb(0.13, 0.12, 0.15)
+            } else {
+                Color::WHITE
+            };
+            let first = positions.len() as u32;
+            for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let d = finish + (row + dz - 1) as f32 * 2.0;
+                let x = terrain.center_x(d) + (col + dx) as f32 * 2.0;
+                positions.push([x, terrain.height_at(x, d) + 0.045, -d]);
+                colors.push(ink.to_linear().to_f32_array());
+            }
+            indices.extend([0, 1, 2, 1, 3, 2].map(|i| first + i));
+        }
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    surface_mesh(positions, normals, indices).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+fn spawn_chunk(
     commands: &mut Commands,
     terrain: &MountainTerrain,
+    maps: &MapBook,
     visuals: &mut TerrainVisuals,
     meshes: &mut Assets<Mesh>,
     chunk_idx: i32,
 ) {
-    let mesh = meshes.add(build_chunk_mesh(terrain, chunk_idx));
-    if let Some(&ent) = visuals.chunks.get(&chunk_idx) {
-        commands.entity(ent).insert(Mesh3d(mesh)).remove::<Aabb>();
-    } else {
-        let ent = commands
-            .spawn((
-                Mesh3d(mesh),
-                MeshMaterial3d(visuals.snow_material.clone()),
-                Transform::default(),
-            ))
-            .id();
-        visuals.chunks.insert(chunk_idx, ent);
+    let mesh = meshes.add(build_chunk_mesh(terrain, maps, chunk_idx));
+    let mut entity = commands.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(visuals.snow_material.clone()),
+        Transform::default(),
+    ));
+    let start = chunk_idx as f32 * CHUNK_LENGTH;
+    if let Some(woods) = super::spruce::tree_line(terrain, maps, start) {
+        entity.with_child((
+            Mesh3d(meshes.add(woods)),
+            MeshMaterial3d(visuals.scenery.clone()),
+            bevy::pbr::NotShadowCaster,
+        ));
     }
+    if (start..start + CHUNK_LENGTH).contains(&terrain.mode.distance()) {
+        entity.with_child((
+            Mesh3d(meshes.add(finish_line(terrain))),
+            MeshMaterial3d(visuals.scenery.clone()),
+            bevy::pbr::NotShadowCaster,
+        ));
+    }
+    visuals.chunks.insert(chunk_idx, entity.id());
 }
-
-type AlpineRingFilter = (With<AlpineRing>, Without<Camera3d>);
 
 pub fn stream_terrain_chunks(
     mut commands: Commands,
-    terrain: Res<MountainTerrain>,
+    (terrain, maps): (Res<MountainTerrain>, Res<MapBook>),
     mut visuals: ResMut<TerrainVisuals>,
     mut meshes: ResMut<Assets<Mesh>>,
     ball_q: Query<&Snowball>,
-    mut ring_q: Query<&mut Transform, AlpineRingFilter>,
+    mut ring_q: Query<Horizon, Without<Camera3d>>,
     cam_q: Query<&Transform, With<Camera3d>>,
 ) {
     let player_d = ball_q.get_single().map(|b| b.d).unwrap_or(0.0);
@@ -257,7 +402,14 @@ pub fn stream_terrain_chunks(
 
     for idx in min_chunk..=max_chunk {
         if !visuals.chunks.contains_key(&idx) {
-            refresh_chunk_mesh(&mut commands, &terrain, &mut visuals, &mut meshes, idx);
+            spawn_chunk(
+                &mut commands,
+                &terrain,
+                &maps,
+                &mut visuals,
+                &mut meshes,
+                idx,
+            );
         }
     }
 
@@ -270,28 +422,44 @@ pub fn stream_terrain_chunks(
         false
     });
 
-    if let (Ok(cam_tf), Ok(mut ring_tf)) = (cam_q.get_single(), ring_q.get_single_mut()) {
-        ring_tf.translation = cam_tf.translation - Vec3::Y * 30.0;
+    if let (Ok(cam_tf), Ok((views, mut ring, mut material))) =
+        (cam_q.get_single(), ring_q.get_single_mut())
+    {
+        let (texture, angle) = views.view(terrain.mode);
+        if &material.0 != texture {
+            material.0 = texture.clone();
+        }
+        let profile = terrain.mode.route();
+        let drop = profile.position(player_d).1 - profile.position(player_d + 220.0).1;
+        ring.translation = cam_tf.translation - Vec3::Y * drop * 1.86;
+        ring.rotation = Quat::from_rotation_y((angle - 0.5) * std::f32::consts::TAU);
     }
 }
 
-/// Only rebuild existing chunks whose vertices or normal samples touch a new terrace.
-/// Chunks created later read the complete terrain directly.
-pub fn refresh_terraces(
-    mut commands: Commands,
-    mut terraces: EventReader<TerraceAdded>,
-    terrain: Res<MountainTerrain>,
-    mut visuals: ResMut<TerrainVisuals>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    for TerraceAdded(pad) in terraces.read() {
-        let reach = pad.half_l + TERRACE_MARGIN + 1.0;
-        let first = ((pad.d - reach) / CHUNK_LENGTH).floor() as i32;
-        let last = ((pad.d + reach) / CHUNK_LENGTH).floor() as i32;
-        for index in first..=last {
-            if visuals.chunks.contains_key(&index) {
-                refresh_chunk_mesh(&mut commands, &terrain, &mut visuals, &mut meshes, index);
-            }
+#[cfg(test)]
+#[test]
+fn road_and_snow_tints_match_at_chunk_edges_during_zone_changes() {
+    use bevy::render::mesh::VertexAttributeValues;
+    let maps = MapBook::default();
+    for mode in GameMode::ALL {
+        let terrain = MountainTerrain::new(mode);
+        for &(_, end) in mode.route().zones.iter().take(mode.route().zones.len() - 1) {
+            let idx = (f32::from(end) / CHUNK_LENGTH).floor() as i32;
+            let a = build_chunk_mesh(&terrain, &maps, idx - 1);
+            let b = build_chunk_mesh(&terrain, &maps, idx);
+            let Some(VertexAttributeValues::Float32x4(a)) = a.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("missing color")
+            };
+            let Some(VertexAttributeValues::Float32x4(b)) = b.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("missing color")
+            };
+            let width = 2 * OFFSETS.len() - 1;
+            assert_eq!(a[a.len() - width..], b[..width]);
+            let (current, next, mix) = maps.transition(mode, f32::from(end) - 90.0);
+            assert_eq!(mix, 0.5);
+            assert_ne!(current.district, next.district);
         }
     }
 }

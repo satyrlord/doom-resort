@@ -6,7 +6,9 @@
 
 pub mod bystanders;
 pub mod config;
+pub mod content;
 pub mod destructibles;
+pub mod routes;
 pub mod scores;
 pub mod snowball;
 pub mod state;
@@ -20,7 +22,7 @@ use destructibles::{
 };
 use snowball::{Snowball, step_snowball_physics, update_ball_growth};
 use state::*;
-use terrain::{MountainTerrain, TerraceAdded};
+use terrain::MountainTerrain;
 use world_gen::{WorldDirector, clear_world_entities, stream_world_segments};
 
 /// Resolve contacts downhill, then left to right. Adding a visual component can
@@ -85,6 +87,7 @@ impl Plugin for SimulationPlugin {
         app.init_state::<AppState>()
             .init_resource::<GameSession>()
             .init_resource::<RunStats>()
+            .init_resource::<content::MapBook>()
             .init_resource::<MountainTerrain>()
             .init_resource::<WorldDirector>()
             .init_resource::<DriveInput>()
@@ -93,7 +96,6 @@ impl Plugin for SimulationPlugin {
             .insert_resource(ImpactRng::new(config::MENU_SEED))
             .add_event::<RunCommand>()
             .add_event::<WorldReset>()
-            .add_event::<TerraceAdded>()
             .add_event::<RunNotice>()
             .add_event::<SoundCue>()
             .add_event::<RumbleEvent>()
@@ -127,7 +129,15 @@ impl Plugin for SimulationPlugin {
                     .chain()
                     .in_set(Simulate),
             )
-            .add_systems(PostUpdate, finish_run);
+            .add_systems(PostUpdate, finish_run)
+            .add_systems(OnEnter(AppState::FinaleClimax), celebrate)
+            .add_systems(
+                Update,
+                celebration_bursts
+                    .in_set(GameSet::Simulate)
+                    .after(step_snowball_physics)
+                    .run_if(in_state(AppState::FinaleClimax)),
+            );
     }
 }
 
@@ -145,14 +155,15 @@ struct RunWorld<'w, 's> {
 }
 
 impl RunWorld<'_, '_> {
-    fn reset(&mut self, seed: u32) {
+    fn reset(&mut self, mode: GameMode, seed: u32) {
         clear_world_entities(&mut self.commands, &self.entities);
-        *self.terrain = MountainTerrain::new(seed);
+        *self.terrain = MountainTerrain::new(mode);
         *self.director = WorldDirector::new(seed);
         *self.impacts = ImpactRng::new(seed);
         *self.clock = GameClock::default();
         let x = self.terrain.center_x(0.0);
         self.ball.reset(x, self.terrain.height_at(x, 0.0));
+        self.ball.speed = mode.cruise(0.0);
         self.resets.send(WorldReset);
     }
 }
@@ -171,14 +182,27 @@ fn apply_commands(
         *session = GameSession { mode, ..default() };
         *stats = RunStats::default();
         let seed = world.seed.0.unwrap_or_else(rand::random);
-        world.reset(seed);
+        world.reset(mode, seed);
         next.set(AppState::Playing);
-    } else if state.is_changed() && current == AppState::Menu {
-        *session = GameSession::default();
+    } else if let Some(mode) = preview_mode(current, state.is_changed(), command, session.mode) {
+        *session = GameSession { mode, ..default() };
         *stats = RunStats::default();
-        world.reset(config::MENU_SEED);
+        world.reset(session.mode, config::MENU_SEED);
     } else if let Some(command) = command {
         navigate(current, command, &mut next);
+    }
+}
+
+fn preview_mode(
+    state: AppState,
+    entered: bool,
+    command: Option<RunCommand>,
+    current: GameMode,
+) -> Option<GameMode> {
+    match (state, command) {
+        (AppState::Menu, Some(RunCommand::PreviewMap(mode))) if mode != current => Some(mode),
+        (AppState::Menu, _) if entered => Some(current),
+        _ => None,
     }
 }
 
@@ -186,10 +210,9 @@ fn start_mode(command: RunCommand, state: AppState, mode: GameMode) -> Option<Ga
     match (command, state) {
         (RunCommand::Start(selected), AppState::Menu) => Some(selected),
         (RunCommand::Restart, AppState::Paused | AppState::Report) => Some(mode),
-        (RunCommand::SwitchMode, AppState::Report) => Some(match mode {
-            GameMode::ResortTour => GameMode::EndlessCarnival,
-            GameMode::EndlessCarnival => GameMode::ResortTour,
-        }),
+        (RunCommand::NextMap, AppState::Report) => {
+            Some(GameMode::ALL[(mode as usize + 1) % GameMode::ALL.len()])
+        }
         _ => None,
     }
 }
@@ -213,7 +236,7 @@ fn advance_clock(time: Res<Time>, state: Res<State<AppState>>, mut clock: ResMut
     clock.elapsed_secs += clock.delta_secs;
 }
 
-/// A palace hit or finish takes precedence over Pause on the last playable frame.
+/// Crossing the line takes priority over a pause on the same frame.
 fn finish_run(
     clock: Res<GameClock>,
     state: Res<State<AppState>>,
@@ -222,12 +245,13 @@ fn finish_run(
     mut next: ResMut<NextState<AppState>>,
 ) {
     match state.get() {
-        AppState::Playing if session.finale_timer > 0.0 => next.set(AppState::FinaleClimax),
-        AppState::Playing
-            if session.mode == GameMode::ResortTour
-                && stats.distance_m >= config::TOUR_DISTANCE =>
-        {
-            next.set(AppState::Report)
+        AppState::Playing if stats.distance_m >= session.mode.distance() => {
+            if stats.town_hall_crushed {
+                session.finale_timer = config::CELEBRATION_SECS;
+                next.set(AppState::FinaleClimax);
+            } else {
+                next.set(AppState::Report);
+            }
         }
         AppState::FinaleClimax => {
             session.finale_timer -= clock.delta_secs;
@@ -236,6 +260,38 @@ fn finish_run(
             }
         }
         _ => {}
+    }
+}
+
+fn celebrate(mut sound: EventWriter<SoundCue>) {
+    sound.send(SoundCue::Fanfare { grand: true });
+}
+
+fn celebration_bursts(
+    state: Res<State<AppState>>,
+    ball: Single<&Snowball>,
+    session: Res<GameSession>,
+    mut previous: Local<Option<u32>>,
+    mut bursts: EventWriter<SnowBurstEvent>,
+) {
+    if state.is_changed() {
+        *previous = None;
+    }
+    // Alternate fountains across the square. Keep the last flight visible up to Report.
+    let elapsed = config::CELEBRATION_SECS - session.finale_timer;
+    let beat = (elapsed / 0.53).floor() as u32;
+    if previous.replace(beat) == Some(beat) {
+        return;
+    }
+    for side in [-1.0, 1.0] {
+        let row = if beat.is_multiple_of(2) { -5.0 } else { 6.0 };
+        bursts.send(SnowBurstEvent {
+            origin: ball.pos() + Vec3::new(side * 13.0, -ball.radius * 0.65, row),
+            velocity: Vec3::new(-side * 4.0, 9.0, -row * 0.6),
+            count: 48,
+            spread: 7.0,
+            confetti: true,
+        });
     }
 }
 

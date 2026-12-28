@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use crate::ui::popups::FloatingPopup;
 use crate::view::camera::CameraRig;
 use crate::view::terrain::TerrainVisuals;
-use doom_resort::config::{PALACE_DISTANCE, base_crush_tier};
+use doom_resort::config::base_crush_tier;
 use doom_resort::snowball::Snowball;
-use doom_resort::state::{GameMode, GameSession, RunCommand};
+use doom_resort::state::{AppState, GameMode, GameSession, RunCommand};
 use doom_resort::terrain::MountainTerrain;
 
 #[derive(Resource, Default)]
@@ -111,6 +111,7 @@ fn spawn_capture(commands: &mut Commands, path: PathBuf) {
 
 #[derive(SystemParam)]
 pub struct PreviewScene<'w, 's> {
+    state: Res<'w, State<AppState>>,
     session: ResMut<'w, GameSession>,
     visuals: ResMut<'w, TerrainVisuals>,
     popups: Query<'w, 's, Entity, With<FloatingPopup>>,
@@ -120,50 +121,50 @@ pub struct PreviewScene<'w, 's> {
 }
 
 struct ZoneShot {
+    map: GameMode,
     distance: f32,
     radius: f32,
-    capture_frame: u32,
-    last_frame: u32,
     filename: &'static str,
 }
 
-const ZONES: [ZoneShot; 4] = [
+const fn shot(map: GameMode, distance: f32, radius: f32, filename: &'static str) -> ZoneShot {
     ZoneShot {
-        distance: 12.0,
-        radius: doom_resort::config::START_RADIUS,
-        capture_frame: 35,
-        last_frame: 42,
-        filename: "02_zone1_piste.png",
-    },
-    ZoneShot {
-        distance: 1520.0,
-        radius: 2.2,
-        capture_frame: 42,
-        last_frame: 48,
-        filename: "03_zone2_cabanas_dacias.png",
-    },
-    ZoneShot {
-        distance: 2920.0,
-        radius: 3.8,
-        capture_frame: 42,
-        last_frame: 48,
-        filename: "04_zone3_hotels_dusk.png",
-    },
-    ZoneShot {
-        distance: PALACE_DISTANCE - 95.0,
-        radius: 5.2,
-        capture_frame: 46,
-        last_frame: 54,
-        filename: "05_zone4_palace_finale.png",
-    },
+        map,
+        distance,
+        radius,
+        filename,
+    }
+}
+
+use GameMode::*;
+
+const ZONES: &[ZoneShot] = &[
+    shot(Direct, 8.0, 0.98, "02_direct_summit.png"),
+    shot(Direct, 301.0, 1.5, "03_direct_cliffs.png"),
+    shot(Direct, 1559.0, 4.1, "04_direct_town.png"),
+    shot(Standard, 172.0, 1.35, "05_standard_lift.png"),
+    shot(Standard, 1600.0, 2.8, "06_standard_village.png"),
+    shot(Standard, 2870.0, 4.6, "07_standard_town.png"),
+    shot(Scenic, 375.0, 1.6, "08_scenic_ridge.png"),
+    shot(Scenic, 1810.0, 2.8, "09_scenic_chalet.png"),
+    shot(Scenic, 3380.0, 3.9, "10_scenic_boulevard.png"),
+    shot(Scenic, 4782.0, 5.2, "11_scenic_town.png"),
+    shot(Extended, 211.0, 1.3, "12_extended_summit.png"),
+    shot(Extended, 2050.0, 2.4, "13_extended_village.png"),
+    shot(Extended, 3510.0, 3.6, "14_extended_boulevard.png"),
+    shot(Extended, 6180.0, 5.3, "15_extended_congress.png"),
+    shot(Extended, 6950.0, 5.6, "16_extended_town.png"),
+    shot(Extended, 7878.0, 6.1, "17_extended_hall.png"),
 ];
+
+const TOTAL: u32 = ZONES.len() as u32 + 1;
 
 impl PreviewScene<'_, '_> {
     fn stage_ball(&mut self, commands: &mut Commands, zone: &ZoneShot) {
         if let Ok(mut ball) = self.ball.get_single_mut() {
             let x = self.terrain.center_x(zone.distance);
             let ground_y = self.terrain.height_at(x, zone.distance);
-            ball.stage(x, ground_y, zone.distance, zone.radius);
+            ball.stage(zone.map, x, ground_y, zone.distance, zone.radius);
             self.rig.initialized = false;
         }
         self.session.last_tier = base_crush_tier(zone.radius);
@@ -204,20 +205,36 @@ impl PreviewCapture {
             self.stage0_saved = true;
             self.frames_in_stage = 25;
         } else if self.frames_in_stage >= 32 {
-            start.send(RunCommand::Start(GameMode::ResortTour));
+            start.send(RunCommand::Start(ZONES[0].map));
             self.next_stage();
         }
         Ok(())
     }
 
-    fn zone(&mut self, commands: &mut Commands, scene: &mut PreviewScene, zone: &ZoneShot) {
-        // Frame 1 streams the target zone's segments; frame 2 seats the ball on its terraces.
+    fn zone(
+        &mut self,
+        commands: &mut Commands,
+        scene: &mut PreviewScene,
+        zone: &ZoneShot,
+        start: &mut EventWriter<RunCommand>,
+    ) {
+        // Use the ordinary state transitions so each new map gets a clean world.
+        if scene.session.mode != zone.map || *scene.state.get() != AppState::Playing {
+            let command = match scene.state.get() {
+                AppState::Playing => RunCommand::Pause,
+                AppState::Menu => RunCommand::Start(zone.map),
+                _ => RunCommand::MainMenu,
+            };
+            start.send(command);
+            self.frames_in_stage = 0;
+            return;
+        }
         if self.frames_in_stage <= 2 {
             scene.stage_ball(commands, zone);
         }
-        if self.frames_in_stage == zone.capture_frame {
+        if self.frames_in_stage == 35 {
             spawn_capture(commands, self.dir.join(zone.filename));
-        } else if self.frames_in_stage >= zone.last_frame {
+        } else if self.frames_in_stage >= 42 {
             self.next_stage();
         }
     }
@@ -250,12 +267,12 @@ pub fn run_preview_capture(
             exit.send(AppExit::error());
         }
     } else if let Some(zone) = ZONES.get(cap.stage as usize - 1) {
-        cap.zone(&mut commands, &mut scene, zone);
-    } else if cap.saved_shots >= 5 {
+        cap.zone(&mut commands, &mut scene, zone, &mut start);
+    } else if cap.saved_shots >= TOTAL {
         exit.send(AppExit::Success);
     } else if cap.frames_in_stage > 180 {
         error!(
-            "Preview screenshot save timed out ({}/5 saved).",
+            "Preview screenshot save timed out ({}/{TOTAL} saved).",
             cap.saved_shots
         );
         exit.send(AppExit::error());
@@ -280,7 +297,8 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
     ball.bounce_cooldown = 0.4;
     let ball_ent = app.world_mut().spawn(ball).id();
 
-    app.insert_resource(GameSession::default())
+    app.insert_resource(State::new(AppState::Playing))
+        .insert_resource(GameSession::default())
         .insert_resource(terrain)
         .insert_resource(CameraRig {
             initialized: true,

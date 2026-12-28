@@ -43,7 +43,7 @@ pub fn update_bystanders_and_collisions(
     mut wave_r: EventReader<GroundSlamWaveEvent>,
     mut reaction_w: EventWriter<BystanderReactionEvent>,
 ) {
-    if !state.get().in_run() {
+    if *state.get() != AppState::Playing {
         return;
     }
     let dt = clock.delta_secs;
@@ -125,7 +125,9 @@ impl Bystander {
 
     fn ski(&mut self, tf: &mut Transform, terrain: &MountainTerrain, ball_d: f32, t: f32, dt: f32) {
         if self.d - ball_d < 160.0 && self.d > ball_d - 20.0 {
-            self.d += self.speed_downhill * dt;
+            let next = self.d + self.speed_downhill * dt;
+            self.base_x += terrain.center_x(next) - terrain.center_x(self.d);
+            self.d = next;
         }
         let phase = t * 1.15 + self.phase;
         let x = self.base_x + phase.sin() * self.weave_amp;
@@ -235,7 +237,7 @@ pub(crate) fn handle_bystander_reactions(
     mut progress: RunProgress,
     mut effects: BystanderEffects,
 ) {
-    let max_r = progress.max_radius();
+    let max_r = crate::config::MAX_RADIUS;
     for ev in events.read() {
         let Ok((tf, mut b)) = bq.get_mut(ev.entity) else {
             continue;

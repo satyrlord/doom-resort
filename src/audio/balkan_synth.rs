@@ -187,7 +187,7 @@ impl ToneVoice {
     }
 }
 
-/// One-shot fanfare for a new tier or the palace collapse.
+/// One-shot fanfare for a new tier or the town celebration.
 #[derive(Default)]
 struct FanfareState {
     active: bool,
@@ -256,7 +256,7 @@ impl BalkanBrassSynth {
     }
 
     pub fn trigger_fanfare(&mut self, grand: bool) {
-        // A palace hit can also unlock the next tier on the same frame.
+        // Keep the finish cue if the last impact also unlocks a tier.
         if self.fanfare.active && self.fanfare.grand && !grand {
             return;
         }
@@ -574,7 +574,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tier_cue_does_not_replace_the_palace_fanfare() {
+    fn a_tier_cue_does_not_replace_the_finish_fanfare() {
         let mut synth = BalkanBrassSynth::new();
         synth.trigger_fanfare(true);
         synth.trigger_fanfare(false);

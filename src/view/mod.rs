@@ -55,13 +55,17 @@ impl Plugin for ResortViewPlugin {
                 (
                     (reset_view, clear_run_effects).run_if(on_event::<WorldReset>),
                     (
-                        attach_resort_scenes,
+                        support_buildings,
+                        (
+                            attach_resort_scenes,
+                            clear_sightline.after(update_camera_rig),
+                        )
+                            .chain(),
                         update_snowfall,
                         roll_snowball,
                         update_zone_lighting,
                         (
                             update_camera_rig,
-                            refresh_terraces,
                             stream_terrain_chunks,
                             track::update_track,
                         )

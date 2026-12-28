@@ -172,9 +172,9 @@ fn click_away_and_escape_close_only_the_list_then_back_discards() {
 }
 
 #[test]
-fn controller_back_keeps_both_modes_paused_and_preserves_focus() {
+fn controller_back_keeps_all_maps_paused_and_preserves_focus() {
     use GamepadButton::*;
-    for mode in [GameMode::ResortTour, GameMode::EndlessCarnival] {
+    for mode in GameMode::ALL {
         let mut app = headless_game(mode, 60.0);
         let gamepad = app.world_mut().spawn(Gamepad::default()).id();
         let press = |app: &mut App, button| {

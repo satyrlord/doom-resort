@@ -2,10 +2,10 @@
 
 use crate::preview::RequiredAssets;
 use bevy::prelude::*;
-use doom_resort::world_gen::{LampLight, Model};
+use doom_resort::world_gen::{Cable, LampLight, Model};
 use std::collections::HashMap;
 
-const MODELS: [(Model, &str); 30] = [
+const MODELS: [(Model, &str); 43] = [
     (Model::DaciaCream, "dacia_cream.glb"),
     (Model::DaciaBlue, "dacia_blue.glb"),
     (Model::DaciaRed, "dacia_red.glb"),
@@ -24,6 +24,19 @@ const MODELS: [(Model, &str); 30] = [
     (Model::PalaceFinale, "palace_finale.glb"),
     (Model::SpruceSmall, "spruce_small.glb"),
     (Model::SpruceTall, "spruce_tall.glb"),
+    (Model::Cottage, "cottage.glb"),
+    (Model::Villa, "villa.glb"),
+    (Model::Garage, "garage.glb"),
+    (Model::Garden, "garden.glb"),
+    (Model::AppleTree, "apple_tree.glb"),
+    (Model::TownHall, "town_hall.glb"),
+    (Model::IronLamp, "iron_lamp.glb"),
+    (Model::Pine, "pine.glb"),
+    (Model::SnowFir, "snow_fir.glb"),
+    (Model::Outcrop, "outcrop.glb"),
+    (Model::Chalet, "chalet.glb"),
+    (Model::Shelter, "shelter.glb"),
+    (Model::SpaHotel, "spa_hotel.glb"),
     (Model::Bench, "prop_bench.glb"),
     (Model::Lamp, "prop_lamp.glb"),
     (Model::Skirack, "prop_skirack.glb"),
@@ -42,11 +55,17 @@ const MODELS: [(Model, &str); 30] = [
 pub struct ResortAssets {
     scenes: HashMap<Model, Handle<Scene>>,
     point_lights: bool,
+    cable: Handle<Mesh>,
+    steel: Handle<StandardMaterial>,
+    block: Handle<Mesh>,
+    stone: Handle<StandardMaterial>,
 }
 
 pub fn load_resort_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut required: ResMut<RequiredAssets>,
     software: Option<Res<crate::display::SoftwareRenderer>>,
     preview: Option<Res<crate::preview::PreviewCapture>>,
@@ -67,15 +86,63 @@ pub fn load_resort_assets(
     commands.insert_resource(ResortAssets {
         scenes,
         point_lights: software.is_none(),
+        block: meshes.add(Cuboid::default()),
+        stone: materials.add(Color::srgb(0.42, 0.40, 0.38)),
+        cable: meshes.add(Cuboid::new(56.0, 0.11, 0.11)),
+        steel: materials.add(Color::srgb(0.13, 0.14, 0.17)),
     });
+}
+
+/// Buildings stay upright on the slopes. A recessed masonry base supports their downhill edge.
+pub fn support_buildings(
+    mut commands: Commands,
+    assets: Res<ResortAssets>,
+    terrain: Res<doom_resort::terrain::MountainTerrain>,
+    objects: Query<
+        (
+            Entity,
+            &Transform,
+            &doom_resort::destructibles::Destructible,
+            &Model,
+        ),
+        Added<Model>,
+    >,
+) {
+    use doom_resort::state::ItemCategory::{Building, Landmark};
+    for (entity, tf, prop, model) in &objects {
+        if !matches!(prop.category, Building | Landmark) {
+            continue;
+        }
+        let size = prop.half_extents;
+        if matches!(model, Model::GrandArch | Model::Outcrop) {
+            continue;
+        }
+        let half_depth = (size.x + size.z) * terrain.grade(-tf.translation.z) * 0.75 + 0.18;
+        commands.entity(entity).with_child((
+            Mesh3d(assets.block.clone()),
+            MeshMaterial3d(assets.stone.clone()),
+            Transform::from_xyz(0.0, -half_depth, 0.0).with_scale(Vec3::new(
+                size.x * 1.76,
+                half_depth * 2.0,
+                size.z * 1.78,
+            )),
+        ));
+    }
 }
 
 pub fn attach_resort_scenes(
     mut commands: Commands,
     assets: Res<ResortAssets>,
+    cables: Query<Entity, Added<Cable>>,
     spruces: Option<Res<super::spruce::Spruces>>,
     models: Query<(Entity, &Model, Option<&LampLight>), Added<Model>>,
 ) {
+    for entity in &cables {
+        commands.entity(entity).insert((
+            Mesh3d(assets.cable.clone()),
+            MeshMaterial3d(assets.steel.clone()),
+        ));
+    }
     for (entity, model, light) in &models {
         let mut object = commands.entity(entity);
         if let Some(trees) = &spruces
@@ -86,7 +153,7 @@ pub fn attach_resort_scenes(
         object.insert(SceneRoot(assets.scenes[model].clone()));
         if let Some(light) = light.filter(|_| assets.point_lights) {
             let (color, intensity, range, y) = match light {
-                LampLight::Palace => (Color::srgb(1.0, 0.78, 0.42), 450_000.0, 36.0, 6.0),
+                LampLight::Iron => (Color::srgb(1.0, 0.64, 0.29), 190_000.0, 19.0, 4.0),
                 LampLight::Boulevard => (Color::srgb(1.0, 0.72, 0.32), 280_000.0, 26.0, 5.8),
             };
             object.with_child((

@@ -126,8 +126,16 @@ def hotel(out: Path) -> None:
     sign.save(out, "sign_hotel.png")
 
 
+def town_hall(out: Path) -> None:
+    """Blue enamel above the municipal portico, 8 m x 1.5 m."""
+    sign = Sign(1024, 192, BLUE)
+    sign.keyline(9, 6, CREAM)
+    sign.line("PRIMĂRIA", "slab", (50, 49, 974, 149), CREAM)
+    sign.save(out, "sign_primaria.png")
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "assets" / "textures"
     out.mkdir(parents=True, exist_ok=True)
-    for draw in (arch, welcome, congress_billboard, palace, kiosk, hotel):
+    for draw in (arch, welcome, congress_billboard, palace, kiosk, hotel, town_hall):
         draw(out)

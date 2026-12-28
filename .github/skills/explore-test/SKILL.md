@@ -10,15 +10,15 @@ description: Play-test a feature in the native game and report reproducible bugs
    List the actions, input methods, states, and limits in scope.
 2. Start an [isolated interactive session](../operate-app/SKILL.md). Record the
    build, the mode, the input device, the window size, and the initial state.
-   The slope is random. A new run can have a different layout.
+   The terrain is fixed per map. Nearby trees, visitors and parked cars can vary.
 3. Do the normal path first. Then check each relevant edge in the same build.
 
    - For motion, try a short press, a hold, a release, and a direction change.
      Test the first hop and the mid-air slam separately.
    - For menus, check focus, back, pause, resume, and repeated confirmation.
      Look for one press that affects two screens.
-   - For run transitions, check the finale or the next lap, the report, and the
-     restart.
+   - For run transitions, check a town hall hit and a miss. Check the report,
+     restart and **Next Map**.
    - For saved scores, close the game. Then open it again in the same isolated
      session directory.
    - For controllers, check input events and physical rumble separately.

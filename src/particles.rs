@@ -139,7 +139,7 @@ pub fn spawn_snow_bursts(
                 );
                 tf.translation = ev.origin + offset;
                 let s = if ev.confetti {
-                    rng.gen_range(0.55..1.05)
+                    rng.gen_range(0.73..1.36)
                 } else {
                     rng.gen_range(0.45..1.35)
                 };
@@ -274,12 +274,31 @@ pub fn update_snowfall(
     clock: Res<GameClock>,
     state: Res<State<AppState>>,
     mut flakes: Query<(&AmbientFlake, &mut Node)>,
+    book: Res<doom_resort::content::MapBook>,
+    terrain: Res<doom_resort::terrain::MountainTerrain>,
+    ball: Single<&doom_resort::snowball::Snowball>,
 ) {
     if *state.get() == AppState::Paused {
         return;
     }
     let time = clock.elapsed_secs;
+    let (here, next, mix) = book.transition(terrain.mode, ball.d);
+    let density = |season| {
+        use doom_resort::content::Season;
+        match season {
+            Season::Winter => 1.0,
+            Season::Spring => 0.38,
+            Season::Autumn => 0.2,
+            Season::Summer => 0.0,
+        }
+    };
+    let density = density(here.season) * (1.0 - mix) + density(next.season) * mix;
     for (flake, mut node) in &mut flakes {
+        node.display = if flake.phase < density * std::f32::consts::TAU {
+            Display::Flex
+        } else {
+            Display::None
+        };
         let drop = time * flake.speed;
         let drift = (time * 1.3 + flake.phase).sin() * flake.speed * 0.12;
         node.left = Val::Percent((flake.origin.x + drop * 0.11 + drift).rem_euclid(102.0) - 1.0);

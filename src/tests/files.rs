@@ -82,7 +82,7 @@ fn preview_ignores_start_and_quit_clicks_while_the_menu_loads() {
         .init_resource::<CameraRig>();
         install_preview(&mut app, PreviewCapture::create(dir.to_path_buf()).unwrap());
         app.update();
-        for target in [MenuAction::StartTour, MenuAction::Quit] {
+        for target in [MenuAction::Direct, MenuAction::Quit] {
             let world = app.world_mut();
             let button = world
                 .query::<(Entity, &MenuAction)>()

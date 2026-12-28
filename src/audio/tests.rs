@@ -1,5 +1,4 @@
 use super::*;
-use doom_resort::config::{ZONE_1_END, ZONE_3_END};
 use doom_resort::state::GameMode;
 
 #[test]
@@ -10,37 +9,26 @@ fn pause_and_custom_music_do_not_restart_at_zone_boundaries() {
     engine.soundtrack = std::array::from_fn(|i| Some(PathBuf::from(format!("{i}.mp3"))));
     engine.custom_tracks.push("custom.wav".into());
     let mut session = AudioSettings::default();
-    engine.sync_track(AppState::Menu, GameMode::ResortTour, &session, 0.0);
-    engine.sync_track(AppState::Playing, GameMode::ResortTour, &session, 0.0);
-    engine.sync_track(AppState::Paused, GameMode::ResortTour, &session, 0.0);
-    engine.sync_track(AppState::Playing, GameMode::ResortTour, &session, 0.0);
+    let mode = GameMode::Extended;
+    let zones = mode.route().zones;
+    engine.sync_track(AppState::Menu, mode, &session, 0.0);
+    engine.sync_track(AppState::Playing, mode, &session, 0.0);
+    engine.sync_track(AppState::Paused, mode, &session, 0.0);
+    engine.sync_track(AppState::Playing, mode, &session, 0.0);
     session.music_mode = MusicMode::CustomPlaylist;
-    engine.sync_track(
-        AppState::Playing,
-        GameMode::ResortTour,
-        &session,
-        ZONE_1_END,
-    );
-    engine.sync_track(
-        AppState::Playing,
-        GameMode::ResortTour,
-        &session,
-        ZONE_3_END,
-    );
+    for &(_, end) in &zones[..3] {
+        engine.sync_track(AppState::Playing, mode, &session, f32::from(end));
+    }
     session.music_mode = MusicMode::Soundtrack;
-    engine.sync_track(
+    engine.sync_track(AppState::Playing, mode, &session, f32::from(zones[2].1));
+    for state in [
         AppState::Playing,
-        GameMode::ResortTour,
-        &session,
-        ZONE_3_END,
-    );
-    engine.sync_track(
+        AppState::Paused,
         AppState::FinaleClimax,
-        GameMode::ResortTour,
-        &session,
-        ZONE_3_END,
-    );
-    engine.sync_track(AppState::Report, GameMode::ResortTour, &session, ZONE_3_END);
+        AppState::Report,
+    ] {
+        engine.sync_track(state, mode, &session, f32::from(zones[3].1));
+    }
     assert_eq!(
         rx.try_iter()
             .map(|request| request.path)
@@ -63,7 +51,7 @@ fn custom_playlist_plays_every_file_and_skips_unplayable_ones() {
     };
     let step = |engine: &mut AudioEngine, session: &mut AudioSettings| {
         engine.advance_playlist(session);
-        engine.sync_track(AppState::Playing, GameMode::ResortTour, session, 0.0);
+        engine.sync_track(AppState::Playing, GameMode::Extended, session, 0.0);
         load_rx.try_iter().last()
     };
     let first = step(&mut engine, &mut session).unwrap();
@@ -131,7 +119,7 @@ fn finale_decodes_pauses_and_mutes_independently_of_effects() {
     let (tx, rx) = unbounded();
     let params = Arc::<SharedAudioParams>::default();
     let mut output = CombinedSource::new(rx, unbounded().0, params.clone());
-    let stream = music::open(tracks[4].as_ref().unwrap(), true).unwrap();
+    let stream = music::open(tracks[0].as_ref().unwrap(), true).unwrap();
     tx.send(AudioCmd::Track(1, Some(stream))).unwrap();
     let samples = SAMPLE_RATE as usize * 4;
     assert!(output.by_ref().take(samples).any(|s| s.abs() > 0.01));
@@ -178,13 +166,13 @@ fn no_playable_custom_file_and_a_missing_zone_stop_the_previous_track() {
     engine.soundtrack[1] = None;
     engine.custom_tracks.push("bad.wav".into());
     engine.toggle_music_mode(&mut settings);
-    engine.sync_track(AppState::Playing, GameMode::ResortTour, &settings, 0.0);
+    engine.sync_track(AppState::Playing, GameMode::Extended, &settings, 0.0);
     let failed = rx.try_recv().unwrap();
     let (status, reports) = unbounded();
     engine.status_rx = reports;
     status.send(TrackStatus::Failed(failed.id)).unwrap();
     engine.advance_playlist(&mut settings);
-    engine.sync_track(AppState::Playing, GameMode::ResortTour, &settings, 0.0);
+    engine.sync_track(AppState::Playing, GameMode::Extended, &settings, 0.0);
     assert_eq!(settings.music_mode, MusicMode::Soundtrack);
     assert_eq!(settings.source_label, "Resort Soundtrack");
     assert_eq!(rx.try_recv().unwrap().path, None);

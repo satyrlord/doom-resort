@@ -348,12 +348,15 @@ pub fn export_audio_preview(path: impl AsRef<Path>) -> Result<(), Box<dyn std::e
         sample_format: hound::SampleFormat::Int,
     };
     let tracks = music::soundtrack();
-    let finale = tracks[4].as_ref().ok_or("Cannot find the finale track.")?;
+    let congress = tracks[4]
+        .as_ref()
+        .ok_or("Cannot find the Congress Square track.")?;
+    let town = tracks[0].as_ref().ok_or("Cannot find the town track.")?;
     let (tx, rx) = unbounded();
     let mut source = CombinedSource::new(rx, unbounded().0, Arc::default());
-    source.player.switch(Some(music::open(finale, true)?));
+    source.player.switch(Some(music::open(congress, true)?));
     let mut writer = hound::WavWriter::create(path, spec)?;
-    render_preview(&mut writer, source, tx)?;
+    render_preview(&mut writer, source, tx, music::open(town, true)?)?;
     writer.finalize()?;
     Ok(())
 }
@@ -362,6 +365,7 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     writer: &mut hound::WavWriter<W>,
     mut source: CombinedSource,
     tx: Sender<AudioCmd>,
+    town: music::Stream,
 ) -> Result<(), Box<dyn std::error::Error>> {
     source.params.grounded.store(true, Ordering::Relaxed);
     source
@@ -379,6 +383,7 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     let mut events = [
         (1.6, AudioCmd::Sfx(SfxKind::BystanderBonk)),
         (3.2, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Car))),
+        (4.0, AudioCmd::Track(1, Some(town))),
         (4.8, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Glass))),
         (6.4, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Wood))),
         (8.0, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Concrete))),
@@ -402,23 +407,34 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     Ok(())
 }
 
+fn reset_clears_toast(state: &Res<State<AppState>>, next: &NextState<AppState>) -> bool {
+    *state.get() != AppState::Menu || state.is_changed() || !matches!(next, NextState::Unchanged)
+}
+
+fn tick_status_toast(settings: &mut ResMut<AudioSettings>, dt: f32, clear: bool) {
+    if clear {
+        if settings.status_toast.is_some() {
+            settings.status_toast = None;
+        }
+    } else if settings.status_toast.is_some() {
+        // Countdown ticks do not change the text or invalidate the HUD.
+        let current = settings.bypass_change_detection();
+        current.tick_toast(dt);
+        if current.status_toast.is_none() {
+            settings.set_changed();
+        }
+    }
+}
+
 fn update_audio_controls(
-    time: Res<Time>,
+    (time, state, next): (Res<Time>, Res<State<AppState>>, Res<NextState<AppState>>),
     mut settings: ResMut<AudioSettings>,
     mut engine: ResMut<AudioEngine>,
     mut actions: EventReader<AudioAction>,
     mut resets: EventReader<WorldReset>,
 ) {
-    if resets.read().last().is_some() {
-        settings.status_toast = None;
-    } else if settings.status_toast.is_some() {
-        // Countdown ticks do not change the text or invalidate the HUD.
-        let current = settings.bypass_change_detection();
-        current.tick_toast(time.delta_secs());
-        if current.status_toast.is_none() {
-            settings.set_changed();
-        }
-    }
+    let clear = resets.read().last().is_some() && reset_clears_toast(&state, &next);
+    tick_status_toast(&mut settings, time.delta_secs(), clear);
     if !engine.status_rx.is_empty() {
         engine.advance_playlist(&mut settings);
     }

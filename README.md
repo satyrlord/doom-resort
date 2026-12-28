@@ -12,16 +12,28 @@ the desktop plugins, and the tests for each.
 
 ## Features
 
-- **Resort Tour** takes about five minutes. Flatten the palace to start the
-  finale. If you miss it, the tour ends at 5,400 m.
-- **Endless Carnival** repeats the four zones each lap. To end a run and
-  record your score, select **Finish Run** in Pause.
-- An elevated chase camera follows the snowball downhill. The 34
-  [Blender models](assets/models/) include *Mici & Vin Fiert* kiosks,
-  Dacia 1310s and the *Palatul Sporturilor de Iarnă ’84*.
+Choose a descent from Postăvaru into the fictional town of Piscu Roșu.
+The times are estimates. Brake for a tight turn or use Ram to get there sooner.
+
+| Map | Distance | Time | Route |
+| --- | ---: | ---: | --- |
+| Direct | 2.5 km | 2:00 | Summit, town |
+| Standard | 4 km | 3:30 | Summit, village, town |
+| Scenic | 6 km | 5:30 | Summit, village, boulevard, town |
+| Extended | 8 km | 8:00 | Summit, village, boulevard, congress square, town |
+
+Each zone picks up speed. On Extended, you can flatten the sports palace
+and keep rolling into town. Smash houses, garages, orchards and parked Dacias.
+Crush **Primăria** (town hall) for a bonus and a celebration at the finish line.
+If you miss, you still finish at the same distance.
+
+- **Roll Again** restarts the same map. **Next Map** starts the next map in the list.
+  Direct follows Extended. Select **Main Menu** to choose any map.
+- To end a run early and record the score, select **Finish Run** in Pause.
+- The [map guide](docs/postavaru.md) explains how to change the scenery and crowds.
 - The Underscore Orkestra and John Bartmann provide the Balkan folk
-  soundtrack. The menu and report share one theme. Each zone has its own
-  track. See the [credits and licenses](CREDITS.md).
+  soundtrack. The town, menu and report share one theme.
+  See the [credits and licenses](CREDITS.md).
 
 ## Controls
 
@@ -98,7 +110,8 @@ Audio settings apply until you close the game.
 ### High scores
 
 The game saves the top ten scores in `doom_resort_scores.json` in the working
-directory. The score file keeps the same fields for both modes.
+directory. All four maps share one list. Longer runs offer more chances to score.
+Older scores keep their Resort Tour and Endless Carnival labels.
 If the file contains invalid data, the game keeps a backup before the next save.
 The first backup is `doom_resort_scores.json.unreadable-1`.
 Each subsequent backup uses the next free number.
@@ -184,10 +197,10 @@ playback for the entire session.
 # Run a silent play test
 .\target\release\doom-resort.exe --silent
 
-# Export 12 seconds of finale music and effects to a WAV file
+# Export the 12-second transition from Congress Square into town
 .\target\release\doom-resort.exe --export-audio-preview preview.wav
 
-# Capture 5 PNG screenshots of the menu and all 4 zones
+# Capture 17 PNG screenshots of the menu and all four maps
 .\target\release\doom-resort.exe --capture-preview .\previews
 ```
 
@@ -222,5 +235,5 @@ python -I tools/build_fonts.py "Archivo[wdth,wght].ttf" Bevan-Regular.ttf
 
 ## Design notes
 
-The [Postăvaru descent estimates](docs/postavaru.md) compare route lengths
-and run times for four possible game modes.
+The [Postăvaru guide](docs/postavaru.md) covers map design and pacing.
+The [asset guide](docs/map-assets.md) covers imported scenery and triangle counts.

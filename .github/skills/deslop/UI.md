@@ -24,7 +24,7 @@ status without color. For changes to words, use the [prose checks](PROSE.md).
 
 Compare the same screen and state before and after the edit. Use
 [isolated captures and play tests](../operate-app/SKILL.md). The preview shows only the
-menu and the four zones. If a change affects Pause, the report, or focus, test it in play.
+menu and the four maps. If a change affects Pause, the report, or focus, test it in play.
 
 Report the inputs and the states that you verified. If you have only a screenshot, limit
 the findings to its contents.

@@ -61,6 +61,8 @@ impl Plugin for InterfacePlugin {
             .add_event::<CursorMoved>()
             .add_systems(Update, track_pointer.in_set(GameSet::Input))
             .add_systems(Startup, (spawn_menu_ui, spawn_hud_ui, spawn_report_ui))
+            .add_systems(OnEnter(AppState::FinaleClimax), show_finish)
+            .add_systems(OnExit(AppState::FinaleClimax), hide_finish)
             .add_systems(
                 OnEnter(AppState::Report),
                 populate_report_on_enter.after(doom_resort::scores::ScoreSet),
@@ -68,7 +70,10 @@ impl Plugin for InterfacePlugin {
             .add_systems(
                 Update,
                 (
-                    (handle_menu_input, handle_pause_and_music_hotkeys)
+                    (
+                        handle_menu_input.run_if(in_state(AppState::Menu)),
+                        handle_pause_and_music_hotkeys,
+                    )
                         .chain()
                         .run_if(|nav: Res<MenuNav>| !nav.showing_options),
                     options::handle_options,

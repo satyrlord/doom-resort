@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
-    let mut app = headless_game(GameMode::EndlessCarnival, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     let initial_segments = app.world().resource::<WorldDirector>().seg_count;
     ball(&mut app).d = 3000.0;
     tap(&mut app, KeyCode::Escape);
@@ -35,7 +35,7 @@ fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
 
 #[test]
 fn restarting_from_pause_moves_camera_with_the_opening_chunks() {
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     ball(&mut app).d = 3000.0;
     app.world_mut().resource_mut::<CameraRig>().initialized = false;
     app.update();
@@ -63,9 +63,9 @@ fn restarting_from_pause_moves_camera_with_the_opening_chunks() {
 
 #[test]
 fn all_spawned_ui_text_fits_the_embedded_fonts() {
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     // Stream the entire tour first so every zone's property and guest labels are checked.
-    while app.world().resource::<WorldDirector>().next_d < config::TOUR_DISTANCE {
+    while app.world().resource::<WorldDirector>().next_d < GameMode::Extended.distance() {
         let next = app.world().resource::<WorldDirector>().next_d;
         ball(&mut app).d = next;
         app.update();
@@ -93,7 +93,11 @@ fn all_spawned_ui_text_fits_the_embedded_fonts() {
             .chars()
             .all(ui::type_face::has_glyph)
     );
-    for zone in config::ZONES {
+    for zone in GameMode::ALL.into_iter().flat_map(|m| {
+        app.world()
+            .resource::<doom_resort::content::MapBook>()
+            .zones(m)
+    }) {
         assert!(zone.name.chars().all(ui::type_face::has_glyph));
     }
     for tier in config::CRUSH_TIERS {
@@ -109,16 +113,16 @@ fn all_spawned_ui_text_fits_the_embedded_fonts() {
         stats.record_property("Dacia 1310", 75_000, 340);
         stats.record_property("Lada Niva 4×4", 120_000, 340);
         stats.max_diameter_m = 8.4;
-        stats.distance_m = config::TOUR_DISTANCE;
+        stats.distance_m = GameMode::Extended.distance();
     }
-    ball(&mut app).d = config::TOUR_DISTANCE;
+    ball(&mut app).d = GameMode::Extended.distance();
     for notice in [
         RunNotice::SchoolBonus(250_000),
         RunNotice::Damage {
-            name: "Palatul Sporturilor ’84",
+            name: "Primăria",
             lei: 25_000_000,
             points: 12_000,
-            kind: DamageKind::Palace,
+            kind: DamageKind::TownHall,
         },
     ] {
         app.world_mut().send_event(notice);
@@ -152,7 +156,7 @@ fn all_spawned_ui_text_fits_the_embedded_fonts() {
 
 #[test]
 fn returning_to_menu_clears_run_effects_and_hides_trophies() {
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     app.world_mut()
         .send_event(TrophyAttachEvent { kind_index: 1 });
     app.update();
@@ -249,7 +253,7 @@ fn ambient_snow_is_2d_and_only_debris_casts_shadows() {
 #[test]
 fn ambient_snow_drifts_behind_the_hud_and_freezes_with_the_run() {
     use particles::AmbientFlake;
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     let world = app.world_mut();
     let (id, parent) = world
         .query_filtered::<(Entity, &Parent), With<AmbientFlake>>()
@@ -373,7 +377,7 @@ fn software_spruces_share_two_meshes_per_size_and_keep_the_same_collision_target
 fn the_2d_spray_tracks_the_contact_through_a_jump_and_resolution_changes() {
     use bevy::render::camera::{CameraUpdateSystem, ManualTextureViews, camera_system};
     use bevy::window::{PrimaryWindow, WindowCreated, WindowResized, WindowScaleFactorChanged};
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     clear_the_piste(&mut app);
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     app.init_resource::<ManualTextureViews>()
@@ -417,4 +421,114 @@ fn the_2d_spray_tracks_the_contact_through_a_jump_and_resolution_changes() {
     app.update();
     app.update();
     assert_eq!(visible(&mut app), 0);
+}
+
+#[test]
+fn the_chase_camera_clears_the_opening_beam_on_all_maps() {
+    for map in GameMode::ALL {
+        let mut app = headless_game(map, 60.0);
+        let world = app.world_mut();
+        let arch = world
+            .query_filtered::<Entity, With<destructibles::Arch>>()
+            .single(world);
+        assert_ne!(world.get::<Visibility>(arch), Some(&Visibility::Hidden));
+        for _ in 0..330 {
+            app.update();
+            let world = app.world();
+            let eye = world.resource::<CameraRig>().pos;
+            if (-eye.z - 46.0).abs() < 1.8 {
+                assert_eq!(
+                    world.get::<Visibility>(arch),
+                    Some(&Visibility::Hidden),
+                    "{map:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sightline_cutaway_restores_orbit_scenery_and_shockwave_remnants() {
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    clear_the_piste(&mut app);
+    let d = GameMode::Direct.distance() - 2.0;
+    let (x, y) = {
+        let terrain = app
+            .world()
+            .resource::<doom_resort::terrain::MountainTerrain>();
+        let x = terrain.center_x(d);
+        (x, terrain.height_at(x, d))
+    };
+    ball(&mut app).stage(GameMode::Direct, x, y, d, 5.4);
+    app.world_mut().resource_mut::<CameraRig>().initialized = false;
+    app.update();
+
+    let spawn_blocking = |app: &mut App, behind_m: f32, category: ItemCategory| {
+        let pos = ball(app).pos() + Vec3::new(0.0, 0.0, behind_m);
+        app.world_mut()
+            .spawn((
+                Transform::from_translation(pos),
+                Visibility::Inherited,
+                WorldEntity { spawn_d: -pos.z },
+                destructibles::Destructible {
+                    name: "Blocker",
+                    category,
+                    lei_value: 50_000,
+                    score_value: 150,
+                    required_tier: 1,
+                    half_extents: Vec3::new(3.0, 11.0, 2.0),
+                    material_sfx: SmashSfxKind::Wood,
+                    mass_gain: 0.02,
+                    is_town_hall: false,
+                },
+            ))
+            .id()
+    };
+    let lamp = spawn_blocking(&mut app, 10.0, ItemCategory::Prop);
+    let house = spawn_blocking(&mut app, 22.0, ItemCategory::Building);
+    ball(&mut app).speed = 0.0;
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(lamp),
+        Some(&Visibility::Hidden)
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(house),
+        Some(&Visibility::Hidden)
+    );
+
+    let origin = ball(&mut app).pos();
+    app.world_mut().send_event(GroundSlamWaveEvent {
+        origin,
+        max_radius: 14.0,
+    });
+    app.update();
+    assert!(
+        app.world()
+            .get::<destructibles::FlyingRemnant>(lamp)
+            .is_some()
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(lamp),
+        Some(&Visibility::Inherited)
+    );
+
+    app.world_mut().resource_mut::<RunStats>().town_hall_crushed = true;
+    ball(&mut app).d = GameMode::Direct.distance();
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::FinaleClimax);
+    for _ in 0..180 {
+        app.update();
+        let eye_z = app.world().resource::<CameraRig>().pos.z - ball(&mut app).pos().z;
+        if (2.0..18.0).contains(&eye_z) {
+            assert_eq!(
+                app.world().get::<Visibility>(house),
+                Some(&Visibility::Inherited),
+                "house stayed hidden during sideways orbit (eye_z={eye_z})"
+            );
+            return;
+        }
+    }
+    panic!("orbit never entered the sideways sightline window");
 }

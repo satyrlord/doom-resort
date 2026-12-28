@@ -4,9 +4,9 @@
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use doom_resort::{
-    config::SLOPE_GRADE,
     snowball::Snowball,
     state::{AppState, GameClock},
+    terrain::MountainTerrain,
 };
 use wgpu::{Extent3d, TextureDimension, TextureFormat};
 
@@ -65,14 +65,14 @@ pub(super) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 }
 
 impl Puff {
-    fn position(&self, ball: &Snowball, age: f32) -> Vec3 {
+    fn position(&self, ball: &Snowball, age: f32, grade: f32) -> Vec3 {
         let lag = age * 0.31;
         let wake = ball.speed * lag + ball.radius * 0.25;
         let reach = ball.scoop_radius() * (0.66 + age * 0.68);
         let rise = age * (1.0 - age) * self.lift * if ball.ramming { 3.6 } else { 2.2 };
         Vec3::new(
             ball.x - ball.vx * lag + self.side * reach,
-            ball.y - ball.radius * 0.80 + wake * SLOPE_GRADE + rise,
+            ball.y - ball.radius * 0.80 + wake * grade + rise,
             -ball.d + wake,
         )
     }
@@ -99,16 +99,18 @@ pub(super) fn update(
     clock: Res<GameClock>,
     state: Res<State<AppState>>,
     player: Single<&Snowball>,
+    terrain: Res<MountainTerrain>,
     camera: Single<(&Camera, &Transform), With<Camera3d>>,
     mut spray: Query<(&Puff, &mut Node, &mut ImageNode)>,
 ) {
-    let show = (state.get().in_run() || *state.get() == AppState::Paused) && player.grounded;
+    let show = matches!(state.get(), AppState::Playing | AppState::Paused) && player.grounded;
     let (camera, transform) = *camera;
     let world = GlobalTransform::from(*transform);
+    let grade = terrain.grade(player.d);
     for (puff, mut node, mut image) in &mut spray {
         let age = (clock.elapsed_secs * 2.8 + puff.phase).fract();
         if show
-            && let Some(ndc) = camera.world_to_ndc(&world, puff.position(&player, age))
+            && let Some(ndc) = camera.world_to_ndc(&world, puff.position(&player, age, grade))
             && (0.0..=1.0).contains(&ndc.z)
         {
             puff.draw(age, ndc, &player, &mut node, &mut image);

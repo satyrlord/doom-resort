@@ -1,6 +1,6 @@
 //! Player-facing names, numbers, and report stamps.
 
-use doom_resort::state::GameMode;
+use doom_resort::scores::ScoreMap;
 
 pub fn fmt_commas(n: u64) -> String {
     let s = n.to_string();
@@ -24,10 +24,11 @@ pub fn fmt_time(secs: f32) -> String {
     format!("{}:{:02}", total / 60, total % 60)
 }
 
-pub fn mode_label(mode: GameMode) -> &'static str {
+pub fn mode_label(mode: ScoreMap) -> &'static str {
     match mode {
-        GameMode::ResortTour => "Resort Tour",
-        GameMode::EndlessCarnival => "Endless Carnival",
+        ScoreMap::Map(map) => map.route().name,
+        ScoreMap::ResortTour => "Resort Tour",
+        ScoreMap::EndlessCarnival => "Endless Carnival",
     }
 }
 

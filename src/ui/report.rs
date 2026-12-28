@@ -13,7 +13,7 @@ use super::{
 use crate::audio::AudioAction;
 use crate::input::MenuInput;
 use doom_resort::scores::{HighScoreEntry, HighScoreStore};
-use doom_resort::state::{AppState, RunCommand, RunStats};
+use doom_resort::state::{AppState, GameSession, RunCommand, RunStats};
 
 #[derive(Component)]
 pub struct ReportRoot;
@@ -24,7 +24,7 @@ pub struct ReportContentBox;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportAction {
     RollAgain,
-    SwitchMode,
+    NextMap,
     MainMenu,
 }
 
@@ -99,7 +99,7 @@ pub fn spawn_report_ui(mut commands: Commands) {
                         })
                         .with_children(|row| {
                             spawn_row_button(row, "ROLL AGAIN", 24.0, ReportAction::RollAgain);
-                            spawn_row_button(row, "SWITCH MODE", 24.0, ReportAction::SwitchMode);
+                            spawn_row_button(row, "NEXT MAP", 24.0, ReportAction::NextMap);
                             spawn_row_button(row, "MAIN MENU", 24.0, ReportAction::MainMenu);
                         });
                     // The issuer line at the foot of each official print.
@@ -119,6 +119,7 @@ pub fn spawn_report_ui(mut commands: Commands) {
 pub fn populate_report_on_enter(
     mut commands: Commands,
     stats: Res<RunStats>,
+    session: Res<GameSession>,
     store: Res<HighScoreStore>,
     box_q: Query<Entity, With<ReportContentBox>>,
 ) {
@@ -134,7 +135,7 @@ pub fn populate_report_on_enter(
         })
         .with_children(|body| {
             body.spawn(column(Val::Px(330.0)))
-                .with_children(|left| spawn_run_figures(left, &stats));
+                .with_children(|left| spawn_run_figures(left, &stats, session.mode.route().name));
             body.spawn(column(Val::Auto))
                 .with_children(|right| spawn_damage(right, &stats));
         });
@@ -172,9 +173,10 @@ fn spawn_entry(
         });
 }
 
-fn spawn_run_figures(p: &mut ChildBuilder, stats: &RunStats) {
+fn spawn_run_figures(p: &mut ChildBuilder, stats: &RunStats, map: &str) {
     let hits = if stats.max_combo == 1 { "hit" } else { "hits" };
     for (label, value) in [
+        ("Map", format!("{}  /  {:.0} m", map, stats.distance_m)),
         ("Score", fmt_commas(stats.score)),
         ("Guests tumbled", stats.bystanders_tumbled.to_string()),
         ("Hats knocked off", stats.hats_knocked_off.to_string()),
@@ -347,7 +349,7 @@ pub fn update_report_ui(
         ui.audio.send(AudioAction::Click);
         commands.send(match action {
             ReportAction::RollAgain => RunCommand::Restart,
-            ReportAction::SwitchMode => RunCommand::SwitchMode,
+            ReportAction::NextMap => RunCommand::NextMap,
             ReportAction::MainMenu => RunCommand::MainMenu,
         });
     }

@@ -36,15 +36,15 @@ impl From<&RunNotice> for Popup {
                 points,
                 kind,
             } => Self {
-                label: if kind == DamageKind::Palace {
-                    "PALATUL DEMOLAT!"
+                label: if kind == DamageKind::TownHall {
+                    "PRIMĂRIA DEMOLATĂ!"
                 } else {
                     name
                 }
                 .to_string(),
                 detail: format!("+{} (+{} pts)", fmt_lei(lei), fmt_commas(points)),
                 big: kind != DamageKind::Normal,
-                gold: matches!(kind, DamageKind::Palace | DamageKind::Landmark),
+                gold: matches!(kind, DamageKind::TownHall | DamageKind::Landmark),
             },
             RunNotice::Bounce { name, tier } => Self {
                 label: format!("{name} (Tier {tier})"),
@@ -52,7 +52,6 @@ impl From<&RunNotice> for Popup {
                 big: false,
                 gold: false,
             },
-            RunNotice::Lap(lap) => Self::special(format!("LAP {lap}"), String::new()),
             RunNotice::SchoolBonus(lei) => Self::special(
                 "ȘCOALA DE SCHI ANULATĂ!".into(),
                 format!("+{}", fmt_lei(lei)),
@@ -197,7 +196,7 @@ fn popup_limit_preserves_priority_and_removes_the_oldest_first() {
         ("Bench", DamageKind::Normal),
         ("Fence", DamageKind::Normal),
         ("Hotel", DamageKind::Major),
-        ("Palace", DamageKind::Palace),
+        ("Town Hall", DamageKind::TownHall),
     ] {
         world.send_event(RunNotice::Damage {
             name,
@@ -218,7 +217,7 @@ fn popup_limit_preserves_priority_and_removes_the_oldest_first() {
         .collect();
     assert_eq!(
         labels,
-        ["TIER 2 UNLOCKED!", "PALATUL DEMOLAT!", "Hotel", "Bench"]
+        ["TIER 2 UNLOCKED!", "PRIMĂRIA DEMOLATĂ!", "Hotel", "Bench"]
     );
     let oldest = popups[1];
     world.get_mut::<FloatingPopup>(oldest).unwrap().age = 1.0;

@@ -16,8 +16,8 @@
 
 Doom Resort is a native Rust game that uses Bevy. Keep the relaxed downhill
 demolition, the 1980s resort setting, and the comic, gore-free reactions unless
-the user changes the design. If you change shared behavior, check both Resort Tour and
-Endless Carnival.
+the user changes the design. If you change shared behavior, check Direct, Standard,
+Scenic and Extended.
 
 - Start at [main.rs](src/main.rs) for the desktop plugins. Check [lib.rs](src/lib.rs)
   for system order and run transitions. [State](src/state.rs) defines events and

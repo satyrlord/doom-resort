@@ -1,8 +1,8 @@
+pub use crate::routes::GameMode;
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::config::{COMBO_TIMEOUT, TOUR_DISTANCE, ZONES, ZoneInfo, zone_for_distance};
+use crate::config::COMBO_TIMEOUT;
 
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AppState {
@@ -12,30 +12,6 @@ pub enum AppState {
     Paused,
     FinaleClimax,
     Report,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GameMode {
-    #[default]
-    ResortTour,
-    EndlessCarnival,
-}
-
-impl GameMode {
-    pub fn zone(self, distance: f32) -> ZoneInfo {
-        if self == Self::ResortTour && distance >= TOUR_DISTANCE {
-            ZONES[ZONES.len() - 1]
-        } else {
-            zone_for_distance(distance)
-        }
-    }
-
-    pub fn lap_progress(self, distance: f32) -> f32 {
-        match self {
-            Self::ResortTour => (distance / TOUR_DISTANCE).clamp(0.0, 1.0),
-            Self::EndlessCarnival => distance.rem_euclid(TOUR_DISTANCE) / TOUR_DISTANCE,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +36,6 @@ pub enum SmashSfxKind {
 #[derive(Resource, Clone, Debug)]
 pub struct GameSession {
     pub mode: GameMode,
-    pub lap: u32,
     pub finale_timer: f32,
     pub ski_school_hits: u32,
     pub last_tier: u8,
@@ -75,8 +50,7 @@ impl AppState {
 impl Default for GameSession {
     fn default() -> Self {
         Self {
-            mode: GameMode::ResortTour,
-            lap: 1,
+            mode: GameMode::default(),
             finale_timer: 0.0,
             ski_school_hits: 0,
             last_tier: 1,
@@ -96,7 +70,7 @@ pub struct RunStats {
     pub max_combo: u32,
     pub distance_m: f32,
     pub elapsed_secs: f32,
-    pub palaces_flattened: u32,
+    pub town_hall_crushed: bool,
     pub itemized: BTreeMap<&'static str, (u32, u64)>,
 }
 
@@ -149,9 +123,10 @@ pub struct DriveInput {
 
 #[derive(Event, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunCommand {
+    PreviewMap(GameMode),
     Start(GameMode),
     Restart,
-    SwitchMode,
+    NextMap,
     Pause,
     Resume,
     Finish,
@@ -185,7 +160,6 @@ pub enum RunNotice {
         name: &'static str,
         tier: u8,
     },
-    Lap(u32),
     SchoolBonus(u64),
     Slam,
 }
@@ -195,7 +169,7 @@ pub enum DamageKind {
     Normal,
     Major,
     Landmark,
-    Palace,
+    TownHall,
 }
 
 #[derive(Event, Clone, Debug)]

@@ -3,9 +3,9 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::config::{
-    BASE_CRUISE_SPEED, BRAKE_MIN_SPEED, MAX_ENDLESS_RADIUS, MAX_TOUR_RADIUS, PISTE_HALF_WIDTH,
-    RAM_BONUS_SPEED, RAM_DRAIN_RATE, RAM_MAX_STAMINA, RAM_RECHARGE_RATE, SLOPE_GRADE, START_RADIUS,
-    base_crush_tier, cruise_speed_for_distance, effective_crush_tier, oversize_bounce_radius,
+    BRAKE_MIN_SPEED, MAX_RADIUS, PISTE_HALF_WIDTH, RAM_BONUS_SPEED, RAM_DRAIN_RATE,
+    RAM_MAX_STAMINA, RAM_RECHARGE_RATE, START_RADIUS, base_crush_tier, effective_crush_tier,
+    oversize_bounce_radius,
 };
 use crate::state::{
     AppState, DriveInput, GameClock, GameMode, GameSession, GroundSlamWaveEvent, RumbleEvent,
@@ -41,7 +41,7 @@ impl Default for Snowball {
             d: 0.0,
             vx: 0.0,
             vy: 0.0,
-            speed: BASE_CRUISE_SPEED,
+            speed: GameMode::default().cruise(0.0),
             radius: START_RADIUS,
             grounded: true,
             airborne_time: 0.0,
@@ -110,12 +110,12 @@ impl Snowball {
         };
     }
 
-    pub fn stage(&mut self, x: f32, ground_y: f32, distance: f32, radius: f32) {
+    pub fn stage(&mut self, mode: GameMode, x: f32, ground_y: f32, distance: f32, radius: f32) {
         *self = Self {
             x,
             y: ground_y + radius * 0.94,
             d: distance,
-            speed: cruise_speed_for_distance(distance),
+            speed: mode.cruise(distance),
             radius,
             ..default()
         };
@@ -129,26 +129,11 @@ pub struct RunProgress<'w> {
 }
 
 impl RunProgress<'_> {
-    pub fn max_radius(&self) -> f32 {
-        match self.session.mode {
-            GameMode::ResortTour => MAX_TOUR_RADIUS,
-            GameMode::EndlessCarnival => MAX_ENDLESS_RADIUS,
-        }
-    }
-
-    fn update(&mut self, ball: &Snowball, dt: f32, in_climax: bool, effects: &mut BallEffects) {
-        let session = &mut self.session;
+    fn update(&mut self, ball: &Snowball, dt: f32) {
         let stats = &mut self.stats;
         stats.distance_m = ball.d;
-        let lap = crate::config::lap_for_distance(ball.d);
-        if session.mode == GameMode::EndlessCarnival && lap > session.lap {
-            session.lap = lap;
-            effects.feedback.notice.send(RunNotice::Lap(lap));
-        }
         stats.max_diameter_m = stats.max_diameter_m.max(ball.radius * 2.0);
-        if !in_climax {
-            stats.elapsed_secs += dt;
-        }
+        stats.elapsed_secs += dt;
         if stats.combo_timer > 0.0 {
             stats.combo_timer = (stats.combo_timer - dt).max(0.0);
             if stats.combo_timer <= 0.0 {
@@ -209,18 +194,29 @@ pub struct BallEffects<'w> {
 }
 
 impl Snowball {
-    fn apply_controls(
-        &mut self,
-        input: &DriveInput,
-        dt: f32,
-        in_climax: bool,
-        effects: &mut BallEffects,
-    ) {
-        self.bounce_cooldown = (self.bounce_cooldown - dt).max(0.0);
-        self.braking = !in_climax && input.brake > 0.15;
-        self.scooping = !in_climax && input.scoop_held;
+    fn settle(&mut self, terrain: &MountainTerrain, dt: f32) {
+        self.speed = 0.0;
+        self.vx = 0.0;
+        self.ramming = false;
+        self.braking = false;
+        self.scooping = false;
+        self.slamming = false;
+        let ground = terrain.height_at(self.x, self.d) + self.radius * 0.94;
+        self.vy -= 22.0 * dt;
+        self.y = (self.y + self.vy * dt).max(ground);
+        if self.y <= ground {
+            self.grounded = true;
+            self.vy = 0.0;
+            self.airborne_time = 0.0;
+        }
+    }
 
-        if self.update_ram(if in_climax { 0.0 } else { input.ram }, dt) {
+    fn apply_controls(&mut self, input: &DriveInput, dt: f32, effects: &mut BallEffects) {
+        self.bounce_cooldown = (self.bounce_cooldown - dt).max(0.0);
+        self.braking = input.brake > 0.15;
+        self.scooping = input.scoop_held;
+
+        if self.update_ram(input.ram, dt) {
             effects.feedback.sound.send(SoundCue::RamBurst);
             effects.feedback.rumble.send(RumbleEvent {
                 strong: 0.22,
@@ -230,11 +226,9 @@ impl Snowball {
         }
     }
 
-    fn update_speed(&mut self, input: &DriveInput, dt: f32, in_climax: bool) {
-        let base_cruise = cruise_speed_for_distance(self.d);
-        let target_speed = if in_climax {
-            11.0
-        } else if self.ramming {
+    fn update_speed(&mut self, input: &DriveInput, dt: f32, mode: GameMode) {
+        let base_cruise = mode.cruise(self.d);
+        let target_speed = if self.ramming {
             base_cruise + RAM_BONUS_SPEED * input.ram
         } else if self.braking {
             base_cruise + (BRAKE_MIN_SPEED - base_cruise) * input.brake
@@ -263,24 +257,24 @@ impl Snowball {
             let excess = u.abs() - (PISTE_HALF_WIDTH - 4.0);
             self.vx -= u.signum() * (14.0 + excess * 4.5) * dt;
         }
-        // Drift with the curve of the valley.
-        self.vx += terrain.center_slope_dx(self.d) * self.speed * 0.14 * dt;
         self.vx = self.vx.clamp(-max_vx, max_vx);
-
-        self.x += self.vx * dt;
-        self.d += self.speed * dt;
+        self.d = (self.d + self.speed * dt).min(terrain.mode.distance());
+        let next_center = terrain.center_x(self.d);
+        // Follow the line of the piste. Steering and bounce change the lateral offset.
+        self.x += self.vx * dt + (next_center - cx) * 0.92;
+        let cx = next_center;
         self.x = self.x.clamp(
             cx - (PISTE_HALF_WIDTH + 10.0),
             cx + (PISTE_HALF_WIDTH + 10.0),
         );
     }
 
-    fn hop_or_slam(&mut self, effects: &mut BallEffects) {
+    fn hop_or_slam(&mut self, grade: f32, effects: &mut BallEffects) {
         if self.grounded {
             self.grounded = false;
             self.airborne_time = 0.0;
             self.slamming = false;
-            self.vy = (-self.speed * SLOPE_GRADE) + 12.6;
+            self.vy = (-self.speed * grade) + 12.6;
             effects.feedback.sound.send(SoundCue::Hop);
             effects.feedback.rumble.send(RumbleEvent {
                 strong: 0.20,
@@ -300,7 +294,7 @@ impl Snowball {
         }
     }
 
-    fn follow_ground(&mut self, target_y: f32, ramp_grade: Option<f32>, dt: f32, max_radius: f32) {
+    fn follow_ground(&mut self, target_y: f32, ramp_grade: Option<f32>, dt: f32, mode: GameMode) {
         let slope_vy = (target_y - self.y) / dt.max(0.001);
         let launch_check = self.y + self.vy * dt - 10.0 * dt * dt;
         if let Some(grade) = ramp_grade {
@@ -316,20 +310,27 @@ impl Snowball {
             self.vy = slope_vy.clamp(-30.0, 26.0);
         }
         // Gradual natural snow pickup while rolling
-        let growth = 0.028 * (self.speed / 15.0) / self.radius.powf(0.45);
-        self.radius = (self.radius + growth * dt).min(max_radius);
+        let growth = 10.08 * self.speed / mode.distance() / self.radius.powf(0.45);
+        self.radius = (self.radius + growth * dt).min(MAX_RADIUS);
     }
 
-    fn fall(&mut self, ground_y: f32, target_y: f32, dt: f32, effects: &mut BallEffects) {
+    fn fall(
+        &mut self,
+        grade: f32,
+        ground_y: f32,
+        target_y: f32,
+        dt: f32,
+        effects: &mut BallEffects,
+    ) {
         self.airborne_time += dt;
         let grav = if self.slamming { 48.0 } else { 22.0 };
         self.vy -= grav * dt;
         self.y += self.vy * dt;
         if self.y <= target_y {
-            let impact_v = (self.vy + self.speed * SLOPE_GRADE).abs();
+            let impact_v = (self.vy + self.speed * grade).abs();
             self.y = target_y;
             self.grounded = true;
-            self.vy = -self.speed * SLOPE_GRADE;
+            self.vy = -self.speed * grade;
             if self.slamming || (self.airborne_time > 0.72 && impact_v > 10.0) {
                 self.emit_shockwave(ground_y, effects);
             }
@@ -376,24 +377,28 @@ pub fn step_snowball_physics(
     if !state.get().in_run() {
         return;
     }
-    let in_climax = *state.get() == AppState::FinaleClimax;
-    let dt = clock.ball_delta(*state.get());
-    ball.apply_controls(&input, dt, in_climax, &mut effects);
-    ball.update_speed(&input, dt, in_climax);
+    if *state.get() == AppState::FinaleClimax {
+        ball.settle(&terrain, clock.delta_secs);
+        return;
+    }
+    let dt = clock.delta_secs;
+    ball.apply_controls(&input, dt, &mut effects);
+    ball.update_speed(&input, dt, terrain.mode);
     ball.steer(&input, dt, &terrain);
-    if !in_climax && input.hop_pressed {
-        ball.hop_or_slam(&mut effects);
+    let grade = terrain.grade(ball.d);
+    if input.hop_pressed {
+        ball.hop_or_slam(grade, &mut effects);
     }
 
     let (ground_y, ramp_grade) = terrain.ground_with_ramps(ball.x, ball.d);
     let target_y = ground_y + ball.radius * 0.94;
     if ball.grounded {
-        ball.follow_ground(target_y, ramp_grade, dt, progress.max_radius());
+        ball.follow_ground(target_y, ramp_grade, dt, terrain.mode);
     } else {
-        ball.fall(ground_y, target_y, dt, &mut effects);
+        ball.fall(grade, ground_y, target_y, dt, &mut effects);
     }
 
-    progress.update(&ball, dt, in_climax, &mut effects);
+    progress.update(&ball, dt);
 }
 
 #[cfg(test)]

@@ -98,6 +98,28 @@ class ModelTests(unittest.TestCase):
                     self.assertEqual(image["mimeType"], "image/png")
                     self.assertIn("bufferView", image)
 
+    def test_scenery_triangle_budgets(self):
+        def triangles(name):
+            model = read_model(MODELS / f"{name}.glb")
+            return sum(
+                model["accessors"][part["indices"]]["count"] // 3
+                for mesh in model["meshes"]
+                for part in mesh["primitives"]
+            )
+
+        for model, original in (
+            ("snow_fir", "spruce_tall"),
+            ("pine", "spruce_tall"),
+            ("spa_hotel", "hotel_panelak"),
+            ("outcrop", "spruce_tall"),
+            ("iron_lamp", "prop_lamp"),
+        ):
+            with self.subTest(model=model):
+                self.assertLess(triangles(model), triangles(original))
+        for model, limit in (("chalet", 2000), ("shelter", 930)):
+            with self.subTest(model=model):
+                self.assertLessEqual(triangles(model), limit)
+
     def test_water_is_visible_above_the_solid_tub(self):
         model = read_model(MODELS / "prop_hottub.glb")
         tops = {}
@@ -126,6 +148,7 @@ class ModelTests(unittest.TestCase):
             "sign_palat.png": (1024, 248),
             "sign_mici.png": (768, 210),
             "sign_hotel.png": (768, 316),
+            "sign_primaria.png": (1024, 192),
         }
         for name, size in expected.items():
             with self.subTest(sign=name):

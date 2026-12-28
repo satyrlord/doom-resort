@@ -9,10 +9,12 @@ input devices, interface, renderer and sound.
 | Owner | Responsibility |
 | --- | --- |
 | [SimulationPlugin](../src/lib.rs) | Run transitions, resets, system order, time and random seeds |
-| [Game state](../src/state.rs) | Commands, events, run statistics, game modes and score calculation |
+| [Game state](../src/state.rs) | Commands, events, run statistics, map selection and score calculation |
+| [Routes](../src/routes.rs) | Fixed profiles, streets, zone boundaries, ramps, terraces and speed curves |
+| [Content](../src/content.rs) | [Map files](../assets/maps/), validation, embedded defaults and per-zone settings |
 | [ScorePlugin](../src/scores.rs) | Top ten, tie order, recovery, and file access |
 | [Physics](../src/snowball.rs) and [terrain](../src/terrain.rs) | Snowball controls, growth, slopes, ramps and terraces |
-| [World generation](../src/world_gen.rs) | Segment selection, [zone layouts](../src/world_gen/), object identities and removal |
+| [World generation](../src/world_gen.rs) | [Site placement](../src/world_gen/placement.rs), [properties](../src/world_gen/catalog.rs) and removal |
 | [Property](../src/destructibles.rs) and [bystander](../src/bystanders.rs) systems | Impacts, reactions and rewards |
 | [ControlsPlugin](../src/input.rs) | Keyboard, gamepad, menu navigation input and rumble |
 | [InterfacePlugin](../src/ui/mod.rs) | Screen layout, focus, text, player choices and feedback |
@@ -39,8 +41,11 @@ The `GameSet` sequence orders the Bevy systems in `Update`.
 
 The plugin processes audio controls after Reset and before Present.
 In `PostUpdate`, the audio plugin sends the current levels and sound cues to the mixer.
-The simulation checks for the palace and the finish line after all impacts.
-A Tour finish takes priority over a Pause command in the same frame.
+The simulation checks the finish line after all impacts.
+Crossing the line takes priority over Pause in the same frame.
+A town hall hit sets a flag. At the line, the flag starts a 3.5-second celebration.
+The score clock stops at the line. A miss goes directly to Report.
+The sports palace is a regular landmark on Extended.
 Bevy applies the next state at the next state transition.
 
 On entry to Report, `ScoreSet` records the run and attempts the save.
@@ -106,8 +111,11 @@ Use a fixed seed and manual time for repeatable tests. Layout and impact effects
 have separate random streams. Resolve simultaneous contacts by position and property values.
 Bevy can change entity order when the view adds a component.
 
-The [simulation tests](../src/tests/simulation.rs) cover both modes.
-The [integration tests](../src/tests/runs.rs) compare a complete Tour with and without
+The [simulation tests](../src/tests/simulation.rs) cover all four maps.
+The seed affects the cars, visitors, trees and impact effects.
+The [terrain](../src/terrain.rs) gets its shape from the selected route.
+The camera, snowball and skiers follow the same centre line.
+The [integration tests](../src/tests/runs.rs) compare a complete run with and without
 desktop systems, frame by frame. Both paths use [shared fixtures](../src/tests/common.rs).
 
 ## Verification commands

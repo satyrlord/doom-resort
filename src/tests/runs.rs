@@ -1,64 +1,107 @@
 use super::*;
 
 #[test]
-fn crossing_finish_without_a_palace_only_ends_the_tour() {
-    for mode in [GameMode::ResortTour, GameMode::EndlessCarnival] {
+fn crossing_the_line_ends_each_map_even_without_the_town_hall() {
+    for mode in GameMode::ALL {
         let mut app = headless_game(mode, 60.0);
         clear_the_piste(&mut app);
-        ball(&mut app).d = config::TOUR_DISTANCE - 1.0;
+        ball(&mut app).d = mode.distance() - 1.0;
         app.update();
-        assert!(app.world().resource::<RunStats>().distance_m < config::TOUR_DISTANCE);
-        ball(&mut app).d = config::TOUR_DISTANCE + 0.1;
+        assert!(app.world().resource::<RunStats>().distance_m < mode.distance());
+        ball(&mut app).d = mode.distance() - 0.01;
+        tap(&mut app, KeyCode::Escape);
         app.update();
-        assert_eq!(
-            *app.world().resource::<State<AppState>>().get(),
-            AppState::Playing
-        );
-        app.update();
-        let state = app.world().resource::<State<AppState>>().get();
-        let scores = &app.world().resource::<HighScoreStore>().entries;
-        if mode == GameMode::ResortTour {
-            assert_eq!(*state, AppState::Report);
-            assert_eq!(scores.len(), 1);
-        } else {
-            assert_eq!(*state, AppState::Playing);
-            assert!(scores.is_empty());
-        }
+        assert_eq!(state(&app), AppState::Report);
+        assert_eq!(app.world().resource::<HighScoreStore>().entries.len(), 1);
     }
 }
 
 #[test]
-fn finale_records_exactly_once_after_the_countdown() {
-    let mut app = headless_game(GameMode::ResortTour, 50.0);
-    app.add_systems(
-        Update,
-        |mut session: ResMut<GameSession>,
-         mut next: ResMut<NextState<AppState>>,
-         mut hit: Local<bool>| {
-            if !*hit {
-                session.finale_timer = 0.03;
-                next.set(AppState::Paused);
-                *hit = true;
-            }
-        },
-    );
-    app.update();
-    app.update();
-    assert_eq!(
-        *app.world().resource::<State<AppState>>().get(),
-        AppState::FinaleClimax
-    );
-    app.update();
-    assert!(app.world().resource::<HighScoreStore>().entries.is_empty());
-    for _ in 0..4 {
+fn the_town_hall_scores_before_the_line_but_only_celebrates_at_the_finish() {
+    for mode in GameMode::ALL {
+        let mut app = headless_game(mode, 30.0);
+        let d = mode.distance() - 48.0;
+        let terrain = app
+            .world()
+            .resource::<doom_resort::terrain::MountainTerrain>();
+        let x = terrain.center_x(d);
+        let y = terrain.height_at(x, d);
+        ball(&mut app).stage(mode, x, y, d, 5.8);
         app.update();
+        app.update();
+        assert_eq!(state(&app), AppState::Playing);
+        let stats = app.world().resource::<RunStats>();
+        assert!(stats.town_hall_crushed && stats.score >= 15_000);
+        assert_eq!(stats.itemized["Primăria"].0, 1);
+        {
+            let mut player = ball(&mut app);
+            player.grounded = false;
+            player.y += 6.0;
+            player.vy = 7.0;
+            player.vx = 4.0;
+        }
+        ball(&mut app).d = mode.distance() - 0.01;
+        tap(&mut app, KeyCode::Escape);
+        app.update();
+        assert_eq!(state(&app), AppState::FinaleClimax);
+        assert!(app.world().resource::<HighScoreStore>().entries.is_empty());
+        assert_eq!(ball(&mut app).vx, 0.0);
+        let visible = |app: &mut App| {
+            let world = app.world_mut();
+            world.query::<&ui::hud::FinishBanner>().iter(world).count()
+        };
+        assert_eq!(visible(&mut app), 1);
+        for _ in 0..95 {
+            app.update();
+        }
+        assert!(app.world().resource::<CameraRig>().pos.z < -mode.distance());
+        let world = app.world_mut();
+        assert!(world.query::<&Particle>().iter(world).any(|p| p.active));
+        for _ in 0..17 {
+            app.update();
+        }
+        assert_eq!(visible(&mut app), 0);
+        assert_eq!(state(&app), AppState::Report);
+        assert!(ball(&mut app).grounded);
+        assert_eq!(app.world().resource::<HighScoreStore>().entries.len(), 1);
+        assert_eq!(
+            app.world().resource::<RunStats>().distance_m,
+            mode.distance()
+        );
     }
-    assert_eq!(app.world().resource::<HighScoreStore>().entries.len(), 1);
+}
+
+#[test]
+fn reentering_celebration_after_an_interrupted_beat_zero_still_fires_opening_bursts() {
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    clear_the_piste(&mut app);
+    for _ in 0..2 {
+        app.world_mut().resource_mut::<RunStats>().town_hall_crushed = true;
+        ball(&mut app).d = GameMode::Direct.distance();
+        app.update();
+        app.world_mut()
+            .resource_mut::<Events<SnowBurstEvent>>()
+            .clear();
+        app.update();
+        assert_eq!(state(&app), AppState::FinaleClimax);
+        let bursts = app.world().resource::<Events<SnowBurstEvent>>();
+        assert_eq!(bursts.get_cursor().read(bursts).count(), 2);
+        // Leave before beat 1 (0.53 s) so the local beat tracker stays at 0.
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Report);
+        app.update();
+        app.world_mut().send_event(RunCommand::Restart);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), AppState::Playing);
+        clear_the_piste(&mut app);
+    }
 }
 
 #[test]
 fn repeated_pause_finish_requests_record_one_score() {
-    let mut app = headless_game(GameMode::EndlessCarnival, 50.0);
+    let mut app = headless_game(GameMode::Extended, 50.0);
     tap(&mut app, KeyCode::Escape);
     app.update();
     assert_eq!(state(&app), AppState::Paused);
@@ -68,14 +111,17 @@ fn repeated_pause_finish_requests_record_one_score() {
     }
     let scores = &app.world().resource::<HighScoreStore>().entries;
     assert_eq!(scores.len(), 1);
-    assert_eq!(scores[0].mode, GameMode::EndlessCarnival);
+    assert_eq!(
+        scores[0].mode,
+        doom_resort::scores::ScoreMap::Map(GameMode::Extended)
+    );
 }
 
 #[test]
 fn a_slam_scores_even_if_pause_lands_on_the_same_frame() {
     use bystanders::{Bystander, BystanderKind};
 
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Standard, 60.0);
     clear_the_piste(&mut app);
     let mut snowball = ball(&mut app);
     snowball.grounded = false;
@@ -111,9 +157,9 @@ fn a_slam_scores_even_if_pause_lands_on_the_same_frame() {
 
 #[test]
 fn a_late_hop_does_not_skip_the_report_and_restart_clears_effects() {
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Standard, 60.0);
     clear_the_piste(&mut app);
-    ball(&mut app).d = config::TOUR_DISTANCE;
+    ball(&mut app).d = GameMode::Standard.distance();
     app.update();
     tap(&mut app, KeyCode::Space);
     assert_eq!(state(&app), AppState::Report);
@@ -142,7 +188,7 @@ fn collision_growth_unlocks_tiers_updates_diameter_and_freezes_across_pause() {
     use destructibles::Destructible;
     use state::{ItemCategory, SmashSfxKind};
 
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Standard, 60.0);
     clear_the_piste(&mut app);
     let gamepad = app.world_mut().spawn(Gamepad::default()).id();
     let origin = {
@@ -162,7 +208,7 @@ fn collision_growth_unlocks_tiers_updates_diameter_and_freezes_across_pause() {
             half_extents: Vec3::splat(2.0),
             material_sfx: SmashSfxKind::Wood,
             mass_gain: 0.14,
-            is_finale_palace: false,
+            is_town_hall: false,
         },
     ));
 
@@ -214,7 +260,7 @@ fn collision_growth_unlocks_tiers_updates_diameter_and_freezes_across_pause() {
 #[test]
 fn the_desktop_and_the_simulation_agree_through_a_complete_tour() {
     use bevy::time::TimeUpdateStrategy;
-    let mut desktop = headless_game(GameMode::ResortTour, 20.0);
+    let mut desktop = headless_game(GameMode::Standard, 20.0);
     let mut core = App::new();
     core.add_plugins((
         MinimalPlugins,
@@ -226,7 +272,7 @@ fn the_desktop_and_the_simulation_agree_through_a_complete_tour() {
     )));
     core.update();
     core.world_mut()
-        .send_event(RunCommand::Start(GameMode::ResortTour));
+        .send_event(RunCommand::Start(GameMode::Standard));
     core.update();
     core.update();
     for frame in 0..(20 * 600) {

@@ -149,6 +149,67 @@ fn spruce(height: f32, tiers: usize, sides: usize) -> Mesh {
         .with_computed_flat_normals()
 }
 
+/// One combined mesh per chunk for the forest outside the playable banks.
+pub(super) fn tree_line(
+    terrain: &doom_resort::terrain::MountainTerrain,
+    maps: &doom_resort::content::MapBook,
+    start: f32,
+) -> Option<Mesh> {
+    use doom_resort::{config::CHUNK_LENGTH, content::Season};
+    use rand::{Rng, SeedableRng};
+    let mut rng =
+        rand::rngs::StdRng::seed_from_u64(u64::from(start.to_bits()) + terrain.mode as u64);
+    let mut woods = Branches::default();
+    for side in [-1.0, 1.0] {
+        for _ in 0..69 {
+            let d = start + rng.gen_range(0.0..CHUNK_LENGTH);
+            let zone = maps.zone(terrain.mode, d);
+            if rng.gen_range(0..40) >= zone.trees_per_100m {
+                continue;
+            }
+            let edge = 66.0 + (d * 0.021 + side).sin() * 7.0;
+            let x = terrain.center_x(d) + side * rng.gen_range(edge..96.0);
+            let root = Vec3::new(x, terrain.height_at(x, d) - 1.4, -d);
+            let height = rng.gen_range(6.5..15.5);
+            woods.fir(root, height, zone.season == Season::Winter);
+        }
+    }
+    if woods.positions.is_empty() {
+        return None;
+    }
+    Some(
+        Mesh::new(PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, woods.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, woods.colors)
+            .with_computed_flat_normals(),
+    )
+}
+
+impl Branches {
+    fn fir(&mut self, root: Vec3, height: f32, snow: bool) {
+        for level in 0..4 {
+            let base = root + Vec3::Y * height * level as f32 * 0.21;
+            let tip = base + Vec3::Y * height * 0.386;
+            let width = height * (0.221 - level as f32 * 0.035);
+            let edge = |i| base + radial(i, 6, level as f32 * 1.14) * width;
+            for i in 0..6 {
+                let (a, b) = (edge(i), edge((i + 1) % 6));
+                let color = if level % 2 == 0 {
+                    [0.026, 0.086, 0.043, 1.0]
+                } else {
+                    [0.013, 0.065, 0.046, 1.0]
+                };
+                self.triangle(a, tip, b, color);
+                if snow {
+                    let top = tip + Vec3::Y * 0.18;
+                    let cap = |p: Vec3| p.lerp(tip, 0.41) + (p - base) * 0.06;
+                    self.triangle(cap(a), top, cap(b), [0.39, 0.48, 0.54, 1.0]);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn distant_trees_keep_the_near_trees_tips_and_snow_lines() {

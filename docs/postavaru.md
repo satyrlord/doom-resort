@@ -1,34 +1,83 @@
-# Postăvaru descent times and possible game modes
+# Postăvaru maps and descent times
 
-Keep the descent from **Postăvaru to Poiana Brașov** as the model for Resort Tour.
-Use the current five-minute run as the reference for pacing. A short run lets
-players try another line or beat their score before the action feels repetitive.
+The four maps follow fictional routes from Postăvaru to Poiana Brașov.
+Each has a fixed course and a separate file for the scenery.
+The [trails around Ruia][ruia] inspired the forest bends and mountain huts.
+A [1984 account of the resort][resort] describes the cable lifts, sports hall and hotels.
 
-A direct run from Postăvaru to Poiana Brașov could take about **2–3 minutes**.
-A scenic run could take about **5–8 minutes**. These are estimates for a steerable
-snowball that stays intact and keeps moving.
+[ruia]: https://muntii-nostri.ro/trail/traseul-cr-poiana-brasov-partia-sulinar-poiana-r-2/
+[resort]: https://www.bibliotecadeva.ro/periodice/scanteia/1984/01/scanteia_1984_01_12872.pdf#page=2
 
-## Four possible game modes
+## Choose a map
 
-These four variations on the Postăvaru descent are ideas for discussion.
-The times illustrate the pace of each run.
-
-| Route | Distance | Target time | Average speed | Player goal |
+| Map file | Distance | Target | Mean speed | Zones and start distances in metres |
 | --- | ---: | ---: | ---: | --- |
-| Direct | 2.5 km | 2 min | 75 km/h | Find the fastest line to the resort. |
-| Standard | 4 km | 3 min 30 s | 69 km/h | Keep a demolition combo through the village. |
-| Scenic | 6 km | 5 min 30 s | 65 km/h | Take the bends past the mountain hut and reach the palace. |
-| Extended | 8 km | 8 min | 60 km/h | Visit every landmark on a longer detour. |
+| [Direct](../assets/maps/direct.json) | 2.5 km | 2:00 | 75 km/h | Subteleferic 0, upper town 1,460 |
+| [Standard](../assets/maps/standard.json) | 4 km | 3:30 | 69 km/h | Sulinar 0, village 1,540, apple valley 2,780 |
+| [Scenic](../assets/maps/scenic.json) | 6 km | 5:30 | 65 km/h | Drumul Roșu 0, lodge 1,780, spa boulevard 3,220, springs district 4,620 |
+| [Extended](../assets/maps/extended.json) | 8 km | 8:00 | 60 km/h | Summit 0, Ruia 1,900, hotel boulevard 3,420, congress square 4,940, old town 6,440 |
 
-The 4 km and 8 km routes are fictional. The direct and scenic routes use the
-distance estimates below.
+Distance measures progress down the course. Steering across the piste adds no metres to the counter.
+The [speed curve](../src/routes.rs) increases within each zone and at each boundary.
+The target assumes neutral controls. Bounces, braking and Ram change the time.
+There is no countdown or minimum score. Difficulty comes from speed.
 
-The current [Resort Tour](../README.md#features) already comes close to the scenic pace.
-Covering the full [5,400 m](../src/config.rs) in five minutes requires an average
-of 64.8 km/h. Hitting the palace can start the finale earlier.
+Each zone contains short scenes such as ski lessons, lift crossings, hotel entrances and bus stops.
+The town is always last. It uses the menu theme, which continues into the report.
+The soundtrack crossfades for 1.8 seconds between zones. A personal playlist continues unchanged.
 
-One design question remains. Do the routes need separate modes, or can players
-choose a route within Resort Tour and keep Endless Carnival as a separate mode?
+The sports palace on Extended awards points without ending the run.
+Town hall requires tier 5, or tier 4 with Ram. It awards 15,000 base points before the combo
+multiplier and adds 30,000,000 lei of damage. The celebration starts at the finish line.
+A miss still gives a [damage report and score](../README.md#high-scores).
+
+## Edit a map
+
+1. Close the game. Make a copy of the map file.
+2. Edit the UTF-8 JSON file under [assets/maps](../assets/maps/).
+3. Keep the districts in the order shown above. Leave one town hall in the last zone.
+4. Save the file and start the game. Select the map to check your changes.
+
+A map contains one array of zones. The executable loads each file independently at startup.
+If a file is missing or invalid, the game logs the reason and uses its embedded copy.
+If neither copy is valid, correct the file before startup.
+Keep original files available when rebuilding the executable. The build embeds the map files.
+
+| Field | Values and effect |
+| --- | --- |
+| `district` | Fixed role and music. Use `summit`, `village`, `boulevard`, `congress` or `town` as specified by the route. |
+| `name` | The HUD shows up to 26 characters. Use the embedded Latin alphabet. |
+| `hour` | Local time from 0 to less than 24. Use 17.5 for 17:30. Light blends over the last 180 m. |
+| `biome` | `ridge`, `forest`, `fir_wood`, `meadow`, `park` or `streets`. This sets the mix and position of trees. |
+| `season` | `winter`, `spring`, `summer` or `autumn`. This changes ground cover, light and snowfall. The piste keeps its snow. |
+| `trees_per_100m` | An integer from 0 to 40 for trees along the edge. |
+| `sites` | Up to 512 placements per zone. Use an empty array for an open stretch outside town. |
+
+For example, these placements put a cottage beside a garage and a group of residents.
+
+```json
+[
+  {"at": 1620, "x": -14, "kind": "cottage", "yaw": 22},
+  {"at": 1620, "x": -4, "kind": "garage", "yaw": 10},
+  {"at": 1636, "x": 8, "kind": "guests", "count": 6}
+]
+```
+
+- `at` is the distance from the summit in whole metres. Keep the group inside the zone.
+- `x` is the signed offset from the centre in metres, from −34 to 34. Positive values go right.
+- `yaw` is optional. It turns a prop or row from −180 to 180 degrees. Zero faces uphill.
+  Give arches zero yaw. A lift spans the piste at zero offset and zero yaw.
+- `count` defaults to 1. Use up to 24 for `guests`, `skiers` or `school`.
+  Use up to 9 for `parking` and `fence_line`, or 12 for `orchard`.
+  Keep rows within 40 m of the centre.
+- For a single `kind`, use the names in the supplied files.
+  Examples include `villa`, `garage`, `garden`, `dacia_blue`, `iron_lamp`, `lift` and `town_hall`.
+  Leave at least 20 m between town hall and either edge of its zone.
+
+Check sight lines and clearance in play after an edit.
+The game does not check for overlap between sites.
+The [route profiles](../src/routes.rs) fix the gradient, bends, terraces, crossings and ramps.
+Changing the map files or restarting the run leaves those features in place.
 
 ## Route estimates
 

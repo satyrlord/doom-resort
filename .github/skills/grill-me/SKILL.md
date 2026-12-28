@@ -11,7 +11,7 @@ description: Challenge a Doom Resort design or plan through a sequence of decisi
 2. List the choices in order of dependency. Start with the choice that affects the
    player and is most difficult to reverse. Check the applicable consequences:
 
-   - both game modes
+   - all four maps
    - controls and accessibility
    - pace
    - saved scores

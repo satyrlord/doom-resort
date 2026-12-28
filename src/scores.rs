@@ -11,9 +11,18 @@ use crate::state::{AppState, GameMode, GameSession, RunStats};
 pub const HIGHSCORE_PATH: &str = "doom_resort_scores.json";
 const SCORE_LIMIT: usize = 10;
 
+/// Keep the original score labels readable without making them playable maps.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ScoreMap {
+    ResortTour,
+    EndlessCarnival,
+    #[serde(untagged)]
+    Map(GameMode),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HighScoreEntry {
-    pub mode: GameMode,
+    pub mode: ScoreMap,
     pub score: u64,
     pub total_lei: u64,
     pub bystanders: u32,
@@ -199,7 +208,7 @@ fn record_score(
     mut store: ResMut<HighScoreStore>,
 ) {
     store.record(HighScoreEntry {
-        mode: session.mode,
+        mode: ScoreMap::Map(session.mode),
         score: stats.score,
         total_lei: stats.total_lei,
         bystanders: stats.bystanders_tumbled,

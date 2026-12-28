@@ -89,15 +89,20 @@ fn run(launch: Launch) -> Result<AppExit, String> {
         Launch::Capture(path) => {
             let capture = PreviewCapture::create(path)
                 .map_err(|error| format!("Cannot prepare the preview directory. {error}"))?;
-            Ok(desktop(true, Some(capture)))
+            desktop(true, Some(capture))
         }
-        Launch::Play { silent } => Ok(desktop(silent, None)),
+        Launch::Play { silent } => desktop(silent, None),
     }
 }
 
-fn desktop(silent: bool, preview: Option<PreviewCapture>) -> AppExit {
+fn desktop(silent: bool, preview: Option<PreviewCapture>) -> Result<AppExit, String> {
     let mut app = App::new();
-    display::install(&mut app, game_assets(), preview.is_some());
+    let assets = game_assets();
+    let maps = FileAssetReader::get_base_path()
+        .join(&assets.file_path)
+        .join("maps");
+    app.insert_resource(doom_resort::content::MapBook::load(&maps)?);
+    display::install(&mut app, assets, preview.is_some());
     app.insert_resource(AudioSettings {
         music_enabled: !silent,
         sound_enabled: !silent,
@@ -120,7 +125,7 @@ fn desktop(silent: bool, preview: Option<PreviewCapture>) -> AppExit {
     } else {
         app.add_plugins(ControlsPlugin);
     }
-    app.run()
+    Ok(app.run())
 }
 
 fn install_preview(app: &mut App, capture: PreviewCapture) {

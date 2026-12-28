@@ -189,21 +189,71 @@ def build_gazebo(mats):
 
 
 def build_hottub(mats):
+    def vertical_staves(obj):
+        for loop in obj.data.uv_layers.active.data:
+            loop.uv = (loop.uv.y, loop.uv.x)
+
     b = AssetBuilder("prop_hottub")
-    b.box((5.6, 5.6, 0.32), (0, 0, 0.16), mats["wood_dark"], bevel=0.04, name="deck")
-    # Circular stave tub walls
-    b.cyl(1.95, 1.90, 1.25, (0, 0, 0.90), mats["wood"], segs=20, name="tub")
-    b.cyl(1.76, 1.76, 0.08, (0, 0, 1.50), mats["hot_water"], segs=20, name="water")
-    # Steel barrel hoops
-    for hz in (0.62, 1.18):
-        b.cyl(1.98, 1.98, 0.06, (0, 0, hz), mats["steel"], segs=20, name="hoop")
-    # Low deck corner posts + railing
-    for sx in (-2.6, 2.6):
-        for sy in (-2.6, 2.6):
-            b.box((0.18, 0.18, 0.95), (sx, sy, 0.72), mats["wood_dark"], name="post")
-    b.box((5.2, 0.14, 0.14), (0, 2.6, 1.12), mats["wood"], name="railb")
-    b.box((0.14, 5.2, 0.14), (-2.6, 0, 1.12), mats["wood"], name="raill")
-    b.box((0.14, 5.2, 0.14), (2.6, 0, 1.12), mats["wood"], name="railr")
+    # Traditional Romanian wooden ciubar with submerged wood stove, flue pipe, stairs and foot tub.
+    b.cyl(1.58, 1.58, 0.06, (0, 0, 0.03), mats["wood_dark"], segs=20, smooth=False, name="plinth")
+    vertical_staves(
+        b.cyl(1.52, 1.66, 1.34, (0, 0, 0.73), mats["wood"], segs=20, smooth=False, uv_scale=0.65, name="tub")
+    )
+    b.cyl(1.55, 1.55, 0.06, (0, 0, 1.388), mats["hot_water"], segs=20, name="water")
+
+    for hz in (0.20, 0.74, 1.24):
+        r = 1.52 + (1.66 - 1.52) * ((hz - 0.06) / 1.34) + 0.024
+        b.cyl(r, r, 0.055, (0, 0, hz), mats["steel"], segs=20, name="hoop")
+        lx, ly = math.cos(-0.62) * (r + 0.03), math.sin(-0.62) * (r + 0.03)
+        b.box((0.10, 0.14, 0.08), (lx, ly, hz), mats["steel"], rot=(0, 0, -0.62), name="lug")
+
+    # Polygonal overhanging drink-shelf rim with radial corbel brackets and snow patches.
+    rim_segs = 12
+    for i in range(rim_segs):
+        ang = i * (2 * math.pi / rim_segs)
+        rx, ry = math.cos(ang) * 1.63, math.sin(ang) * 1.63
+        rot_z = ang + math.pi / 2
+        b.box((0.94, 0.32, 0.07), (rx, ry, 1.435), mats["wood_dark"], rot=(0, 0, rot_z), bevel=0.015, name=f"rim{i}")
+        if i not in (0, 9):
+            bx, by = math.cos(ang) * 1.68, math.sin(ang) * 1.68
+            b.box((0.08, 0.18, 0.26), (bx, by, 1.29), mats["wood_dark"], rot=(0.34, 0, rot_z), name=f"br{i}")
+        if i in (1, 2, 4, 5, 6, 7):
+            b.box((0.84, 0.26, 0.06), (rx * 1.01, ry * 1.01, 1.49), mats["snow"], rot=(0, 0, rot_z), bevel=0.025, name=f"rs{i}")
+
+    # Submerged wood-burning stove, protective wooden bather baffle and tall stovepipe chimney.
+    b.box((0.98, 0.07, 0.26), (-0.42, 0.56, 1.42), mats["wood_dark"], rot=(0, 0, 0.38), name="baffle1")
+    b.box((0.07, 0.72, 0.26), (0.04, 0.88, 1.42), mats["wood_dark"], rot=(0, 0, 0.38), name="baffle2")
+    b.box((0.62, 0.46, 0.14), (-0.54, 0.96, 1.44), mats["steel"], rot=(0, 0, 0.38), bevel=0.02, name="stove")
+    b.box((0.30, 0.26, 0.06), (-0.36, 0.88, 1.53), mats["steel"], rot=(0, 0, 0.38), bevel=0.01, name="lid")
+    b.box((0.12, 0.04, 0.06), (-0.36, 0.88, 1.58), mats["chrome"], rot=(0, 0, 0.38), name="handle")
+    b.cyl(0.095, 0.092, 1.24, (-0.68, 1.04, 2.08), mats["steel"], segs=12, name="flue_lo")
+    b.cyl(0.106, 0.106, 0.08, (-0.68, 1.04, 2.70), mats["chrome"], segs=12, name="flue_collar")
+    b.cyl(0.090, 0.086, 0.96, (-0.68, 1.04, 3.18), mats["steel"], segs=12, name="flue_hi")
+    b.cyl(0.19, 0.03, 0.12, (-0.68, 1.04, 3.74), mats["steel"], segs=12, name="flue_cap")
+
+    # Charred vertical-plank side housing box on the right flank (+X).
+    vertical_staves(
+        b.box((0.46, 0.78, 1.22), (1.80, 0.06, 0.61), mats["wood"], bevel=0.02, uv_scale=0.65, name="sidebox")
+    )
+    b.box((0.52, 0.84, 0.06), (1.81, 0.06, 1.25), mats["wood_dark"], bevel=0.015, name="sidelid")
+    b.box((0.48, 0.78, 0.05), (1.81, 0.06, 1.30), mats["snow"], bevel=0.02, name="sidesnow")
+
+    # Angled 3-step wooden front stairs (-Y), left handrail and round stave foot-rinse basin.
+    vertical_staves(
+        b.cyl(0.55, 0.58, 0.28, (0, -2.38, 0.14), mats["wood"], segs=16, smooth=False, uv_scale=0.8, name="foottub")
+    )
+    b.cyl(0.585, 0.585, 0.04, (0, -2.38, 0.10), mats["steel"], segs=16, name="foothoop")
+    b.cyl(0.50, 0.50, 0.08, (0, -2.38, 0.25), mats["snow"], segs=16, name="footsnow")
+
+    for sx in (-0.42, 0.42):
+        b.box((0.08, 1.38, 0.13), (sx, -1.96, 0.75), mats["wood_dark"], rot=(0.89, 0, 0), name="stringer")
+        b.box((0.08, 0.09, 0.82), (sx, -1.54, 1.52), mats["wood_dark"], name="top_post")
+    for step_y, step_z in ((-2.24, 0.42), (-1.95, 0.75), (-1.66, 1.08)):
+        b.box((0.80, 0.26, 0.06), (0, step_y, step_z), mats["wood_dark"], bevel=0.01, name="tread")
+        b.box((0.74, 0.20, 0.045), (0, step_y - 0.01, step_z + 0.045), mats["snow"], bevel=0.02, name="treadsnow")
+    b.box((0.08, 0.08, 0.94), (-0.42, -2.34, 0.62), mats["wood_dark"], name="rail_post")
+    b.box((0.08, 1.24, 0.08), (-0.42, -1.94, 1.50), mats["wood_dark"], rot=(0.79, 0, 0), name="handrail")
+    b.box((0.065, 1.18, 0.045), (-0.42, -1.94, 1.55), mats["snow"], rot=(0.79, 0, 0), bevel=0.018, name="railsnow")
     b.export("prop_hottub.glb")
 
 

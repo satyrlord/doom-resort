@@ -4,17 +4,18 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::{
-    format::{fmt_commas, fmt_lei},
+    format::{fmt_commas, fmt_lei, fmt_time},
     popups::PopupContainer,
     set_display, set_text,
-    type_face::{SMALL, slogan, text},
+    type_face::{SMALL, slab, slogan, text},
     widgets::{band, notice, spawn_meter, spawn_music_toast},
 };
 use crate::audio::AudioSettings;
 use crate::ui::{COL_BLUE, COL_INK, COL_PAPER, COL_PAPER_SHADE, COL_RED, COL_YELLOW};
 use doom_resort::config::{
-    COMBO_TIMEOUT, CRUSH_TIERS, CrushTierSpec, RAM_MAX_STAMINA, ZONES, base_crush_tier,
+    COMBO_TIMEOUT, CRUSH_TIERS, CrushTierSpec, RAM_MAX_STAMINA, base_crush_tier,
 };
+use doom_resort::content::MapBook;
 use doom_resort::snowball::Snowball;
 use doom_resort::state::{AppState, GameMode, GameSession, RunStats};
 
@@ -82,6 +83,61 @@ impl TierState {
             Self::Ram => 50.0,
             Self::Reached => 100.0,
         })
+    }
+}
+
+#[derive(Component)]
+pub struct FinishBanner;
+
+pub fn show_finish(mut commands: Commands, stats: Res<RunStats>, session: Res<GameSession>) {
+    let route = session.mode.route();
+    commands
+        .spawn((
+            FinishBanner,
+            GlobalZIndex(8),
+            Node {
+                width: Val::Percent(100.0),
+                top: Val::Percent(8.0),
+                position_type: PositionType::Absolute,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            row.spawn((
+                notice(Node {
+                    align_items: AlignItems::Center,
+                    ..default()
+                }),
+                Transform::from_rotation(Quat::from_rotation_z(-0.035)),
+            ))
+            .with_children(|ticket| {
+                ticket.spawn(band(COL_RED, Node::default())).with_child((
+                    Text::new("PRIMĂRIA DEMOLATĂ!"),
+                    slab(36.0),
+                    TextColor(COL_PAPER),
+                ));
+                ticket.spawn((
+                    Text::new(format!(
+                        "{}    /    {} m    /    {}",
+                        route.name.to_uppercase(),
+                        fmt_commas(stats.distance_m as u64),
+                        fmt_time(stats.elapsed_secs)
+                    )),
+                    slogan(25.0),
+                    TextColor(COL_INK),
+                    Node {
+                        margin: UiRect::vertical(Val::Px(5.0)),
+                        ..default()
+                    },
+                ));
+            });
+        });
+}
+
+pub fn hide_finish(mut commands: Commands, banner: Query<Entity, With<FinishBanner>>) {
+    for entity in &banner {
+        commands.entity(entity).despawn_recursive();
     }
 }
 
@@ -191,8 +247,8 @@ fn spawn_zone_and_notices(root: &mut ChildBuilder) {
                         },
                     ))
                     .with_child((
-                        Text::new(ZONES[0].name),
-                        slogan(26.0),
+                        Text::default(),
+                        slogan(23.0),
                         TextColor(COL_PAPER),
                         HudLabel::Status(PlayStatus::Zone),
                     ));
@@ -371,6 +427,7 @@ type RamBandFilter = (
 
 #[derive(SystemParam)]
 pub struct Hud<'w, 's> {
+    maps: Res<'w, MapBook>,
     root: Query<'w, 's, &'static mut Node, With<HudRoot>>,
     bars: Query<'w, 's, (&'static HudBar, &'static mut Node), Without<HudRoot>>,
     labels: Query<'w, 's, (&'static HudLabel, &'static mut Text)>,
@@ -385,20 +442,25 @@ pub struct Readout {
     combo: u32,
     lei: u64,
     guests: u32,
-    zone: u8,
-    lap: Option<u32>,
+    zone: usize,
+    mode: GameMode,
     diameter_tenths: i32,
     ram: &'static str,
     speed: i32,
 }
 
 impl Readout {
-    fn zone_label(&self) -> String {
-        let name = ZONES[usize::from(self.zone - 1)].name;
-        match self.lap {
-            Some(lap) => format!("{name}  –  LAP {lap}"),
-            None => name.to_string(),
-        }
+    fn zone_label(&self, maps: &MapBook) -> String {
+        let zones = maps.zones(self.mode);
+        let zone = &zones[self.zone];
+        let name = super::type_face::fit_label(&zone.name, 26);
+        format!(
+            "{}   {}/{}   {}",
+            self.mode.route().name.to_uppercase(),
+            self.zone + 1,
+            zones.len(),
+            name
+        )
     }
 
     fn guests_label(&self) -> String {
@@ -420,8 +482,8 @@ impl Readout {
             combo: stats.combo,
             lei: stats.total_lei,
             guests: stats.bystanders_tumbled,
-            zone: session.mode.zone(ball.d).index,
-            lap: (session.mode == GameMode::EndlessCarnival).then_some(session.lap),
+            zone: session.mode.zone_index(ball.d),
+            mode: session.mode,
             diameter_tenths: (ball.radius * 20.0).round_ties_even() as i32,
             ram: ram_badge(ball),
             speed: ball.speed.round_ties_even() as i32,
@@ -438,7 +500,7 @@ pub fn update_hud(
     mut hud: Hud,
     mut last: Local<Option<Readout>>,
 ) {
-    let show = state.get().in_run();
+    let show = *state.get() == AppState::Playing;
     if let Ok(mut n) = hud.root.get_single_mut() {
         set_display(&mut n, if show { Display::Flex } else { Display::None });
     }
@@ -463,7 +525,7 @@ impl Hud<'_, '_> {
                 HudLabel::Combo => format!("×{:.1}", stats.multiplier()),
                 HudLabel::Lei => fmt_lei(values.lei),
                 HudLabel::Guests => values.guests_label(),
-                HudLabel::Status(status) => status.text(values, audio),
+                HudLabel::Status(status) => status.text(values, audio, &self.maps),
             };
             set_text(&mut text, &value);
         }
@@ -481,7 +543,7 @@ impl Hud<'_, '_> {
         for (bar, mut node) in &mut self.bars {
             let percent = match bar {
                 HudBar::Combo => stats.combo_timer / COMBO_TIMEOUT,
-                HudBar::Zone => mode.lap_progress(ball.d),
+                HudBar::Zone => mode.progress(ball.d),
                 HudBar::Diameter => ((ball.radius - 0.9) / (5.6 - 0.9)).max(0.05),
                 HudBar::Ram => ball.ram_stamina / RAM_MAX_STAMINA,
             };
@@ -508,9 +570,9 @@ impl Hud<'_, '_> {
 }
 
 impl PlayStatus {
-    fn text(&self, values: &Readout, audio: &AudioSettings) -> String {
+    fn text(&self, values: &Readout, audio: &AudioSettings, maps: &MapBook) -> String {
         match self {
-            Self::Zone => values.zone_label(),
+            Self::Zone => values.zone_label(maps),
             Self::Diameter => format!("{:.1} m", values.diameter_tenths as f32 * 0.1),
             Self::Ram => values.ram.to_string(),
             Self::Speed => format!("{} m/s", values.speed),
@@ -537,18 +599,18 @@ fn hud_updates_the_score_zone_and_stamina_independently() {
         .insert_resource(State::new(AppState::Playing))
         .insert_resource(Time::<()>::default())
         .insert_resource(GameSession {
-            mode: GameMode::EndlessCarnival,
-            lap: 2,
+            mode: GameMode::Extended,
             ..default()
         })
         .insert_resource(RunStats {
             score: 1234,
             ..default()
         })
+        .init_resource::<MapBook>()
         .add_systems(Startup, spawn_hud_ui)
         .add_systems(Update, update_hud);
     let mut ball = Snowball::default();
-    ball.d = doom_resort::config::TOUR_DISTANCE * 1.5;
+    ball.d = GameMode::Extended.distance() * 0.5;
     ball.ram_stamina = RAM_MAX_STAMINA * 0.25;
     app.world_mut().spawn(ball);
     app.update();
@@ -559,7 +621,7 @@ fn hud_updates_the_score_zone_and_stamina_independently() {
     assert!(
         labels
             .iter(world)
-            .any(|text| text.0.ends_with("  –  LAP 2"))
+            .any(|text| text.0 == "EXTENDED   3/5   BULEVARDUL CARPAȚI")
     );
     let mut bars = world.query::<(&HudBar, &Node)>();
     assert!(
@@ -580,6 +642,7 @@ fn tier_boxes_show_reached_ram_and_locked_tiers_without_color() {
         .init_resource::<RunStats>()
         .init_resource::<GameSession>()
         .insert_resource(State::new(AppState::Playing))
+        .init_resource::<MapBook>()
         .add_systems(Startup, spawn_hud_ui)
         .add_systems(Update, update_hud);
     let entity = app.world_mut().spawn(Snowball::default()).id();
@@ -631,6 +694,7 @@ fn unchanged_numbers_do_not_invalidate_text_layout() {
         .init_resource::<RunStats>()
         .init_resource::<GameSession>()
         .insert_resource(State::new(AppState::Playing))
+        .init_resource::<MapBook>()
         .add_systems(Startup, spawn_hud_ui)
         .add_systems(Update, update_hud)
         .add_systems(

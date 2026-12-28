@@ -4,16 +4,16 @@
 
 The Underscore Orkestra performs the menu theme and the first three level
 tracks.
-John Bartmann composed and recorded the finale.
+John Bartmann composed and recorded the Congress Square track.
 The title links open the source recordings on Free Music Archive.
 
 | Scene | File | Recording | Artist | License on the download page |
 | --- | --- | --- | --- | --- |
-| Main menu and report | [main-menu.mp3](assets/soundtrack/main-menu.mp3) | [Hora Din Clejani / Cigansko Horo](https://freemusicarchive.org/music/The_Underscore_Orkestra/A_Little_Bit_of_Magic_in_Every_Batch/13_Hora_Din_Clejani_Cigansko/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
-| Vîrful Cetății | [level-1.mp3](assets/soundtrack/level-1.mp3) | [Black Sea 7](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/07_-_Black_Sea_7/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
-| Satul Cabanelor | [level-2.mp3](assets/soundtrack/level-2.mp3) | [Beranche (Beranche Hot Springs)](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/04_-_Beranche/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
-| Bulevardul Sanatoriului | [level-3.mp3](assets/soundtrack/level-3.mp3) | [Cocek](https://freemusicarchive.org/music/The_Underscore_Orkestra/No_Money_No_Honey_All_We_Got_Is_Us/Cocek/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
-| Piața Congresului | [level-4.mp3](assets/soundtrack/level-4.mp3) | [Balkan Gypsy Party](https://freemusicarchive.org/music/John_Bartmann/Public_Domain_Soundtrack_Music_Album_One/balkan-gypsy-party/) | John Bartmann | [CC0 1.0][cc0] |
+| Menu, town and report | [main-menu.mp3](assets/soundtrack/main-menu.mp3) | [Hora Din Clejani / Cigansko Horo](https://freemusicarchive.org/music/The_Underscore_Orkestra/A_Little_Bit_of_Magic_in_Every_Batch/13_Hora_Din_Clejani_Cigansko/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
+| Summit | [level-1.mp3](assets/soundtrack/level-1.mp3) | [Black Sea 7](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/07_-_Black_Sea_7/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
+| Village | [level-2.mp3](assets/soundtrack/level-2.mp3) | [Beranche (Beranche Hot Springs)](https://freemusicarchive.org/music/The_Underscore_Orkestra/Tales_from_the_Road_1855/04_-_Beranche/) | The Underscore Orkestra | [CC BY-NC-SA 4.0][cc4] |
+| Boulevard | [level-3.mp3](assets/soundtrack/level-3.mp3) | [Cocek](https://freemusicarchive.org/music/The_Underscore_Orkestra/No_Money_No_Honey_All_We_Got_Is_Us/Cocek/) | The Underscore Orkestra | [CC BY-NC-SA 3.0 US][cc3] |
+| Congress Square | [level-4.mp3](assets/soundtrack/level-4.mp3) | [Balkan Gypsy Party](https://freemusicarchive.org/music/John_Bartmann/Public_Domain_Soundtrack_Music_Album_One/balkan-gypsy-party/) | John Bartmann | [CC0 1.0][cc0] |
 
 The band also offers
 [Hora Din Clejani / Cigansko Horo](https://theunderscoreorkestra.bandcamp.com/track/hora-din-clejani-cigansko-horo)
@@ -26,12 +26,12 @@ under
 
 Doom Resort renames the files by scene. The four Orkestra files retain their
 original audio and metadata.
-The finale file has no cover image. It retains the original MP3 audio, title, and
+The Congress Square file has no cover image. It retains the original MP3 audio, title, and
 artist.
 During playback, the game changes the recordings in these ways:
 
 - It adjusts the levels.
-- It skips some silence at the start.
+- It trims quiet openings and skips the first 1.6 seconds of percussion on Congress Square.
 - It repeats each recording.
 - It crossfades between scenes.
 
@@ -63,6 +63,41 @@ During playback, the game changes the recordings in these ways:
   Sam Lantinga and contributors.
   Gilrs selects the controller mappings for the target platform. See the
   [database license](licenses/SDL-GameControllerDB.txt).
+
+## Imported scenery
+
+The following Sketchfab models use the [Creative Commons Attribution 4.0 license][by4].
+The links identify the creators and the original work. The
+[Objaverse archive](https://huggingface.co/datasets/allenai/objaverse) supplied the GLB files.
+
+| Original | Creator | Adaptation |
+| --- | --- | --- |
+| [Alpine Chalet][chalet] | [Gerhald](https://sketchfab.com/Gerhald) | Centred and scaled to 7.3 m high |
+| [Pine tree][pine] | [Andriy Shekh](https://sketchfab.com/sheh5262) | Scaled to 12.2 m and reduced texture size |
+| [Fir Tree Set With Snow][fir] | [martin.s.stoller](https://sketchfab.com/martin.s.stoller) | Tree C, with adjusted materials and scale |
+| [Soviet bus stop][shelter] | [Lordies](https://sketchfab.com/Lordies) | Repositioned origin and reduced texture size |
+
+[by4]: https://creativecommons.org/licenses/by/4.0/
+[chalet]: https://sketchfab.com/3d-models/alpine-chalet-2ac40506a2d74e60be6e9df6657a6367
+[pine]: https://sketchfab.com/3d-models/pine-tree-e52769d653cd4e52a4acff3041961e65
+[fir]: https://sketchfab.com/3d-models/fir-tree-set-with-snow-ee334c4de129449fb34706d7b7665e0c
+[shelter]: https://sketchfab.com/3d-models/soviet-bus-stop-ffcf2f95eb1f4005a6e7555c2b6739c3
+
+[Poly Haven](https://polyhaven.com/license) and [ambientCG](https://docs.ambientcg.com/license/)
+provide these assets under [CC0 1.0][cc0].
+
+- [Lago d’Isola](https://polyhaven.com/a/lago_disola) and
+  [Alps Field](https://polyhaven.com/a/alps_field) by Andreas Mischok.
+  The game maps reduced panoramas onto the distant horizon.
+- [Mountainside](https://polyhaven.com/a/mountainside), photographed by Dario Barresi and
+  processed by Rico Cilliers. The game uses a simplified, mirrored rock face with snow.
+- [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) by Josh Dean.
+  The game uses a simplified mesh and adds a warm glow.
+- [Facade 021 A](https://ambientcg.com/a/Facade021A) by ambientCG.
+  The spa hotel uses the colour, normal and emission maps.
+
+The [import tool](tools/import_scenery.py) embeds PNG textures, sets model origins and
+converts dimensions to metres. The source artists do not endorse the game.
 
 ## Game assets
 

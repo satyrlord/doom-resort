@@ -25,7 +25,7 @@ fn headless_game(mode: GameMode, fps: f64) -> App {
 fn ski_school_bonus_applies_only_to_the_seventh_pupil_in_a_run() {
     use bystanders::{Bystander, BystanderKind};
 
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Standard, 60.0);
     let world = app.world_mut();
     let pupils: Vec<_> = world
         .query::<(Entity, &Bystander)>()
@@ -70,7 +70,7 @@ fn skiers_stay_until_the_snowball_has_passed_them() {
     use bystanders::Bystander;
     use std::collections::HashMap;
 
-    let mut app = headless_game(GameMode::EndlessCarnival, 20.0);
+    let mut app = headless_game(GameMode::Extended, 20.0);
     let mut seen: HashMap<Entity, f32> = HashMap::new();
     let mut passed = 0;
     for _ in 0..20 * 90 {
@@ -102,7 +102,7 @@ fn skiers_stay_until_the_snowball_has_passed_them() {
 fn ramp_launch_does_not_depend_on_side_entry_or_frame_rate() {
     for fps in [30.0, 60.0, 144.0] {
         for side_entry in [false, true] {
-            let mut app = headless_game(GameMode::ResortTour, fps);
+            let mut app = headless_game(GameMode::Standard, fps);
             clear_the_piste(&mut app);
             let (start, length, half_w) = (300.0, 12.4, 3.0);
             let mut terrain = app.world_mut().resource_mut::<MountainTerrain>();
@@ -147,10 +147,10 @@ fn slam_reaches_wide_buildings_at_the_edge_of_the_ring() {
     use destructibles::Destructible;
     use state::{ItemCategory, SmashSfxKind};
 
-    let mut app = headless_game(GameMode::EndlessCarnival, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     clear_the_piste(&mut app);
     let mut snowball = ball(&mut app);
-    snowball.radius = config::MAX_ENDLESS_RADIUS;
+    snowball.radius = config::MAX_RADIUS;
     let origin = snowball.pos();
     let max_radius = snowball.radius * 3.0 + 4.8;
     let half_extents = Vec3::new(12.0, 4.0, 2.0);
@@ -167,7 +167,7 @@ fn slam_reaches_wide_buildings_at_the_edge_of_the_ring() {
             half_extents,
             material_sfx: SmashSfxKind::Concrete,
             mass_gain: 0.1,
-            is_finale_palace: false,
+            is_town_hall: false,
         },
     ));
     // Overlapping waves and a later wave must all count the building only once.
@@ -182,44 +182,47 @@ fn slam_reaches_wide_buildings_at_the_edge_of_the_ring() {
 }
 
 #[test]
-fn endless_lap_follows_the_zone_wrap_without_a_palace_hit() {
-    for (mode, lap) in [(GameMode::EndlessCarnival, 2), (GameMode::ResortTour, 1)] {
-        let mut app = headless_game(mode, 60.0);
-        clear_the_piste(&mut app);
-        ball(&mut app).d = config::TOUR_DISTANCE - 1.0;
-        app.update();
-        assert_eq!(app.world().resource::<GameSession>().lap, 1);
-        for _ in 0..10 {
-            app.update();
-        }
-        assert_eq!(app.world().resource::<GameSession>().lap, lap);
-        assert_eq!(app.world().resource::<RunStats>().palaces_flattened, 0);
-    }
-}
-
-#[test]
-fn both_modes_run_headless_from_start_to_finish() {
-    for mode in [GameMode::ResortTour, GameMode::EndlessCarnival] {
+fn all_maps_run_at_their_target_pace_and_finish_in_town() {
+    for mode in GameMode::ALL {
         let mut app = headless_game(mode, 20.0);
-        for _ in 0..20 * 600 {
+        let mut zones = Vec::new();
+        let mut celebrated = false;
+        for _ in 0..20 * 540 {
             app.update();
             let snowball = ball(&mut app);
             assert!(snowball.pos().is_finite() && snowball.vy.abs() < 60.0);
-            if state(&app) == AppState::Report || app.world().resource::<GameSession>().lap == 2 {
+            let district = mode.district(snowball.d);
+            if zones.last() != Some(&district) {
+                zones.push(district);
+            }
+            if state(&app) == AppState::FinaleClimax {
+                assert_eq!(ball(&mut app).d, mode.distance());
+                celebrated = true;
+            }
+            if state(&app) == AppState::Report {
                 break;
             }
         }
-        let endless = mode == GameMode::EndlessCarnival;
-        assert_eq!(state(&app) == AppState::Report, !endless);
-        assert_eq!(app.world().resource::<GameSession>().lap == 2, endless);
-        assert!(app.world().resource::<RunStats>().score > 0);
-        assert!(app.world().resource::<RunStats>().distance_m > 5000.0);
+        let stats = app.world().resource::<RunStats>();
+        println!(
+            "{mode:?}: {:.2} s, {:.1} m diameter, {} pts, town hall {}",
+            stats.elapsed_secs, stats.max_diameter_m, stats.score, stats.town_hall_crushed
+        );
+        assert_eq!(state(&app), AppState::Report);
+        assert_eq!(
+            zones,
+            mode.route().zones.iter().map(|z| z.0).collect::<Vec<_>>()
+        );
+        assert_eq!(celebrated, stats.town_hall_crushed);
+        assert!(stats.score > 0);
+        assert_eq!(stats.distance_m, mode.distance());
+        assert!((stats.elapsed_secs - f32::from(mode.route().seconds)).abs() < 3.0);
     }
 }
 
 #[test]
 fn multi_tier_growth_emits_all_crossed_tiers() {
-    let mut app = headless_game(GameMode::EndlessCarnival, 60.0);
+    let mut app = headless_game(GameMode::Extended, 60.0);
     clear_the_piste(&mut app);
     ball(&mut app).radius = 4.1;
     app.update();
@@ -233,7 +236,7 @@ fn multi_tier_growth_emits_all_crossed_tiers() {
 fn the_same_seed_repeats_a_tumble_even_after_a_long_pause() {
     fn first_tumble(paused: bool) -> (Vec3, Vec3, u32) {
         use bystanders::Bystander;
-        let mut app = headless_game(GameMode::ResortTour, 60.0);
+        let mut app = headless_game(GameMode::Standard, 60.0);
         if paused {
             app.world_mut().send_event(RunCommand::Pause);
             app.update();
@@ -286,13 +289,51 @@ fn the_same_seed_repeats_a_tumble_even_after_a_long_pause() {
 }
 
 #[test]
-fn the_tour_finishes_in_zone_four_and_endless_starts_another_lap() {
-    let finish = config::TOUR_DISTANCE;
-    for distance in [finish, finish + 0.5] {
-        assert_eq!(GameMode::ResortTour.zone(distance).index, 4);
-        assert_eq!(GameMode::ResortTour.lap_progress(distance), 1.0);
-        assert_eq!(GameMode::EndlessCarnival.zone(distance).index, 1);
-        assert!(GameMode::EndlessCarnival.lap_progress(distance) < 0.001);
+fn maps_have_fixed_distances_steeper_pacing_and_no_wrap() {
+    use routes::District::*;
+    for (mode, distance, seconds, districts) in [
+        (GameMode::Direct, 2500.0, 120, vec![Summit, Town]),
+        (GameMode::Standard, 4000.0, 210, vec![Summit, Village, Town]),
+        (
+            GameMode::Scenic,
+            6000.0,
+            330,
+            vec![Summit, Village, Boulevard, Town],
+        ),
+        (
+            GameMode::Extended,
+            8000.0,
+            480,
+            vec![Summit, Village, Boulevard, Congress, Town],
+        ),
+    ] {
+        assert_eq!(mode.distance(), distance);
+        assert_eq!(mode.route().seconds, seconds);
+        assert_eq!(mode.route().zones.len(), districts.len());
+        let mut start = 0.0;
+        for (i, district) in districts.iter().enumerate() {
+            let end = f32::from(mode.route().zones[i].1);
+            assert!(end > start);
+            assert_eq!(mode.district(start), *district);
+            assert_eq!(mode.district(end - 0.1), *district);
+            assert!(mode.cruise(end - 0.1) > mode.cruise(start));
+            if end < distance {
+                assert!(mode.cruise(end) > mode.cruise(end - 0.1));
+            }
+            start = end;
+        }
+        let route = mode.route();
+        assert_eq!(route.position(0.0), (0.0, 0.0));
+        assert_eq!(route.position(distance).1, -749.0);
+        let mut time = 0.0;
+        for m in 0..distance as usize {
+            let d = m as f32;
+            assert!(route.position(d + 1.0).1 <= route.position(d).1);
+            time += 1.0 / f64::from(mode.cruise(d + 0.5));
+        }
+        assert!((time - f64::from(seconds)).abs() < 0.01);
+        assert_eq!(mode.district(distance + 0.1), Town);
+        assert_eq!(mode.progress(distance + 0.1), 1.0);
     }
 }
 
@@ -321,7 +362,7 @@ fn seeded_runs_have_the_same_first_frame_from_menu_pause_and_report() {
             ball(app).pos(),
         )
     }
-    let mut app = headless_game(GameMode::ResortTour, 20.0);
+    let mut app = headless_game(GameMode::Standard, 20.0);
     let initial = snapshot(&mut app);
     assert_eq!(initial.0, 0.05);
     for report in [false, true] {
@@ -344,7 +385,7 @@ fn transition(app: &mut App, command: RunCommand, expected: AppState) {
 #[test]
 fn moving_remnants_freeze_and_expire_with_no_renderer() {
     use destructibles::{Destructible, FlyingRemnant};
-    let mut app = headless_game(GameMode::ResortTour, 20.0);
+    let mut app = headless_game(GameMode::Standard, 20.0);
     clear_the_piste(&mut app);
     let start = ball(&mut app).pos();
     let entity = app
@@ -386,7 +427,7 @@ fn test_prop(name: &'static str, points: u64) -> destructibles::Destructible {
         half_extents: Vec3::ONE,
         material_sfx: SmashSfxKind::Wood,
         mass_gain: 0.01,
-        is_finale_palace: false,
+        is_town_hall: false,
     }
 }
 
@@ -395,7 +436,7 @@ fn simultaneous_hits_ignore_cosmetic_components_and_spawn_order() {
     #[derive(Component)]
     struct Decoration;
     for reversed in [false, true] {
-        let mut app = headless_game(GameMode::ResortTour, 60.0);
+        let mut app = headless_game(GameMode::Standard, 60.0);
         clear_the_piste(&mut app);
         let pos = ball(&mut app).pos();
         let mut props = [test_prop("Bench", 100), test_prop("Kiosk", 1000)];
@@ -422,7 +463,7 @@ fn simultaneous_hits_ignore_cosmetic_components_and_spawn_order() {
 
 #[test]
 fn direct_collisions_follow_the_rotation_and_scale_of_the_property() {
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Standard, 60.0);
     clear_the_piste(&mut app);
     let pos = ball(&mut app).pos();
     let mut long = test_prop("Bus", 100);
@@ -440,4 +481,166 @@ fn direct_collisions_follow_the_rotation_and_scale_of_the_property() {
     let stats = app.world().resource::<RunStats>();
     assert_eq!(stats.total_lei, 200);
     assert_eq!(stats.combo, 2);
+}
+
+#[test]
+fn editable_content_changes_the_live_population_but_not_the_piste() {
+    use crate::{
+        bystanders::Bystander,
+        content::{MapBook, Season},
+        world_gen::Model,
+    };
+    with_test_dir(|dir| {
+        let map = GameMode::Direct;
+        let mut data: serde_json::Value =
+            serde_json::from_str(include_str!("../../assets/maps/direct.json")).unwrap();
+        data[0]["season"] = serde_json::json!("autumn");
+        data[0]["hour"] = serde_json::json!(22.0);
+        data[0]["trees_per_100m"] = serde_json::json!(0);
+        data[0]["sites"] = serde_json::json!([
+            {"at": 110, "x":12, "kind":"garage"},
+            {"at": 51, "x":-6, "kind":"guests", "count":3}
+        ]);
+        std::fs::write(dir.join("direct.json"), data.to_string()).unwrap();
+        std::fs::write(dir.join("extended.json"), "{broken").unwrap();
+        let book = MapBook::load(dir).unwrap();
+        assert_eq!(book.zone(map, 0.0).hour, 22.0);
+        assert_eq!(book.zone(map, 0.0).season, Season::Autumn);
+        assert_eq!(book.zones(GameMode::Extended).len(), 5);
+        let mut app = headless_game(map, 30.0);
+        let before = app.world().resource::<MountainTerrain>().clone();
+        app.insert_resource(book);
+        transition(&mut app, RunCommand::Pause, AppState::Paused);
+        transition(&mut app, RunCommand::Restart, AppState::Playing);
+        let world = app.world_mut();
+        let terrain = world.resource::<MountainTerrain>();
+        assert_eq!(before.ramps.len(), terrain.ramps.len());
+        for d in (0..2500).step_by(5) {
+            let d = d as f32;
+            assert_eq!(before.center_x(d), terrain.center_x(d));
+            assert_eq!(
+                before.ground_with_ramps(7.0, d),
+                terrain.ground_with_ramps(7.0, d)
+            );
+        }
+        assert_eq!(world.query::<&Bystander>().iter(world).count(), 3);
+        let models = world
+            .query::<&Model>()
+            .iter(world)
+            .copied()
+            .collect::<Vec<_>>();
+        assert!(models.contains(&Model::Garage));
+        assert!(!models.contains(&Model::GrandArch));
+        assert!(!models.contains(&Model::SpruceSmall));
+    });
+}
+
+#[test]
+fn fixed_ramps_are_supported_and_clear_on_every_map() {
+    for map in GameMode::ALL {
+        let mut app = headless_game(map, 60.0);
+        while app.world().resource::<WorldDirector>().next_d < map.distance() {
+            let next = app.world().resource::<WorldDirector>().next_d;
+            ball(&mut app).d = next;
+            app.update();
+        }
+        let world = app.world_mut();
+        let ramps = world.resource::<MountainTerrain>().ramps.clone();
+        let terrain = world.resource::<MountainTerrain>().clone();
+        for r in &ramps {
+            for x in [r.x - r.half_w, r.x, r.x + r.half_w] {
+                for d in [r.d_start, r.d_start + r.length * 0.5, r.d_start + r.length] {
+                    assert!(
+                        (terrain.height_at(x, d) - r.base_y).abs() < 0.01,
+                        "{map:?} at {d}"
+                    );
+                }
+            }
+        }
+        for (tf, prop) in world
+            .query::<(&Transform, &destructibles::Destructible)>()
+            .iter(world)
+        {
+            if prop.category == ItemCategory::Gondola {
+                continue;
+            }
+            let half = prop.half_extents * tf.scale.abs();
+            let reach_x =
+                (tf.rotation * Vec3::X * half.x).x.abs() + (tf.rotation * Vec3::Z * half.z).x.abs();
+            let reach_z =
+                (tf.rotation * Vec3::X * half.x).z.abs() + (tf.rotation * Vec3::Z * half.z).z.abs();
+            let d = -tf.translation.z;
+            for r in &ramps {
+                let overlaps_d =
+                    d + reach_z > r.d_start - 3.5 && d - reach_z < r.d_start + r.length + 3.5;
+                let overlaps_x = (tf.translation.x - r.x).abs() < r.half_w + reach_x;
+                assert!(
+                    !(overlaps_d && overlaps_x),
+                    "{map:?}: {} at ({:.1}, {:.1}) blocks ramp at ({:.1}, {:.1})",
+                    prop.name,
+                    tf.translation.x,
+                    d,
+                    r.x,
+                    r.d_start
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn each_map_has_distinct_scenery_and_a_crushable_town() {
+    use crate::{routes::District, world_gen::Model::*};
+    let mut collections = Vec::new();
+    for map in GameMode::ALL {
+        let mut app = headless_game(map, 60.0);
+        let mut models = std::collections::HashSet::new();
+        let mut town = std::collections::HashSet::new();
+        let mut halls = std::collections::HashSet::new();
+        let mut entered = false;
+        for distance in (0..map.distance() as usize).step_by(150) {
+            ball(&mut app).d = distance as f32;
+            app.update();
+            let world = app.world_mut();
+            for (id, m, entity, prop) in world
+                .query::<(
+                    Entity,
+                    &world_gen::Model,
+                    &WorldEntity,
+                    &destructibles::Destructible,
+                )>()
+                .iter(world)
+            {
+                models.insert(*m);
+                assert!(entity.spawn_d < map.distance());
+                if map.district(entity.spawn_d) == District::Town {
+                    town.insert(*m);
+                    assert!(prop.required_tier <= 5);
+                    if prop.is_town_hall {
+                        halls.insert(id);
+                    }
+                }
+            }
+            if map.district(distance as f32) == District::Town {
+                entered = true;
+            }
+        }
+        assert!(entered);
+        assert_eq!(halls.len(), 1);
+        for m in [
+            Garden, AppleTree, Garage, Cottage, Villa, DaciaRed, TownHall,
+        ] {
+            assert!(town.contains(&m), "{map:?} lacks {m:?}");
+        }
+        collections.push(models);
+    }
+    for (i, set) in collections.iter().enumerate() {
+        assert!(
+            set.iter().any(|m| collections
+                .iter()
+                .enumerate()
+                .all(|(j, other)| i == j || !other.contains(m))),
+            "no signature asset on map {i}"
+        );
+    }
 }

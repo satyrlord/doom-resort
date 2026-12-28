@@ -6,7 +6,7 @@ use rand::Rng;
 use crate::config::RAM_MAX_STAMINA;
 use crate::snowball::{ImpactFeedback, RunProgress, Snowball};
 use crate::state::{
-    AppState, DamageKind, DebrisBurstEvent, GameClock, GameMode, GroundSlamWaveEvent, ItemCategory,
+    AppState, DamageKind, DebrisBurstEvent, GameClock, GroundSlamWaveEvent, ItemCategory,
     RumbleEvent, RunNotice, ScreenShakeEvent, SmashSfxKind, SnowBurstEvent, SoundCue,
     TrophyAttachEvent,
 };
@@ -29,14 +29,14 @@ pub struct Destructible {
     pub half_extents: Vec3,
     pub material_sfx: SmashSfxKind,
     pub mass_gain: f32,
-    pub is_finale_palace: bool,
+    pub is_town_hall: bool,
 }
 
 #[derive(Component)]
 pub struct Arch;
 
 impl Arch {
-    // Both grand_arch instances are upright and use the generator's dimensions.
+    // Map validation keeps every grand_arch upright at the generator's dimensions.
     pub const HALF_EXTENTS: Vec3 = Vec3::new(13.1, 6.35, 1.8);
 
     fn hits_frame(offset_x: f32, reach: f32, top: f32) -> bool {
@@ -205,9 +205,7 @@ impl SmashEffects<'_> {
     fn play_sound(&mut self, d: &Destructible, is_big: bool) {
         self.feedback.sound.send(SoundCue::Smash(d.material_sfx));
         if is_big {
-            self.feedback.sound.send(SoundCue::Fanfare {
-                grand: d.is_finale_palace,
-            });
+            self.feedback.sound.send(SoundCue::Fanfare { grand: false });
         }
     }
 
@@ -231,7 +229,7 @@ impl SmashEffects<'_> {
             velocity: Vec3::new(ball.vx * 0.3, 4.0, -ball.speed * 0.5),
             count: if is_big { 28 } else { 9 },
             spread: d.half_extents.x.clamp(2.0, 10.0),
-            confetti: d.is_finale_palace,
+            confetti: d.is_town_hall,
         });
     }
 
@@ -242,7 +240,7 @@ impl SmashEffects<'_> {
             duration_secs: if is_big { 0.32 } else { 0.14 },
         });
         self.shake.send(ScreenShakeEvent {
-            strength: if d.is_finale_palace {
+            strength: if d.is_town_hall {
                 1.1
             } else if is_big {
                 0.55
@@ -261,8 +259,8 @@ impl SmashEffects<'_> {
             self.trophy.send(TrophyAttachEvent { kind_index: 3 }); // Timber plank!
         }
 
-        let kind = if d.is_finale_palace {
-            DamageKind::Palace
+        let kind = if d.is_town_hall {
+            DamageKind::TownHall
         } else if d.category == ItemCategory::Landmark {
             DamageKind::Landmark
         } else if is_big {
@@ -281,16 +279,13 @@ impl SmashEffects<'_> {
 
 impl Destructible {
     fn crush(&self, ball: &mut Snowball, progress: &mut RunProgress) -> u64 {
-        ball.radius = (ball.radius + self.mass_gain).min(progress.max_radius());
+        ball.radius = (ball.radius + self.mass_gain).min(crate::config::MAX_RADIUS);
         ball.ram_stamina = (ball.ram_stamina + 0.55).min(RAM_MAX_STAMINA);
         let gained = progress
             .stats
             .record_property(self.name, self.lei_value, self.score_value);
-        if self.is_finale_palace {
-            progress.stats.palaces_flattened += 1;
-            if progress.session.mode == GameMode::ResortTour {
-                progress.session.finale_timer = 3.5;
-            }
+        if self.is_town_hall {
+            progress.stats.town_hall_crushed = true;
         }
         gained
     }

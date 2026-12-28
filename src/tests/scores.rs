@@ -1,6 +1,6 @@
 use super::common::with_test_dir;
 use crate::{
-    scores::{HighScoreEntry, HighScoreStore},
+    scores::{HighScoreEntry, HighScoreStore, ScoreMap},
     state::GameMode,
 };
 
@@ -8,7 +8,7 @@ use crate::{
 fn highscore_round_trip_and_sorting() {
     let mut store = HighScoreStore::default();
     store.record(HighScoreEntry {
-        mode: GameMode::ResortTour,
+        mode: ScoreMap::Map(GameMode::Standard),
         score: 1200,
         total_lei: 500_000,
         bystanders: 12,
@@ -16,7 +16,7 @@ fn highscore_round_trip_and_sorting() {
         elapsed_secs: 280,
     });
     let idx = store.record(HighScoreEntry {
-        mode: GameMode::EndlessCarnival,
+        mode: ScoreMap::Map(GameMode::Extended),
         score: 9800,
         total_lei: 4_200_000,
         bystanders: 44,
@@ -37,7 +37,7 @@ fn saving_keeps_an_unreadable_score_file() {
     with_test_dir(|dir| {
         let path = dir.join("scores.json");
         let entry = HighScoreEntry {
-            mode: GameMode::ResortTour,
+            mode: ScoreMap::Map(GameMode::Standard),
             score: 1200,
             total_lei: 500_000,
             bystanders: 12,
@@ -76,7 +76,7 @@ fn saving_keeps_an_unreadable_score_file() {
 #[test]
 fn tied_scores_track_the_inserted_run_and_normalize_loaded_files() {
     let tie = HighScoreEntry {
-        mode: GameMode::ResortTour,
+        mode: ScoreMap::Map(GameMode::Standard),
         score: 500,
         total_lei: 100_000,
         bystanders: 2,
@@ -140,7 +140,7 @@ fn score_storage_never_moves_a_directory_or_its_contents() {
 
 fn score(value: u64) -> HighScoreEntry {
     HighScoreEntry {
-        mode: GameMode::ResortTour,
+        mode: ScoreMap::Map(GameMode::Standard),
         score: value,
         total_lei: 500,
         bystanders: 0,
@@ -225,5 +225,30 @@ fn save_rechecks_a_damaged_file_and_keeps_unsaved_runs_on_retry() {
             HighScoreStore::load_from_path(&path).entries,
             [score(23), score(11), score(10)]
         );
+    });
+}
+
+#[test]
+fn old_scores_keep_their_labels_when_maps_join_the_shared_top_ten() {
+    with_test_dir(|dir| {
+        let path = dir.join("scores.json");
+        let prior = [ScoreMap::ResortTour, ScoreMap::EndlessCarnival]
+            .map(|mode| HighScoreEntry { mode, ..score(700) });
+        let json = serde_json::json!({"entries":prior});
+        assert_eq!(json["entries"][0]["mode"], "ResortTour");
+        assert_eq!(json["entries"][1]["mode"], "EndlessCarnival");
+        std::fs::write(&path, json.to_string()).unwrap();
+        let mut store = HighScoreStore::load_from_path(&path);
+        for map in GameMode::ALL {
+            store.record(HighScoreEntry {
+                mode: ScoreMap::Map(map),
+                ..score(1000)
+            });
+        }
+        store.save_to_path(&path).unwrap();
+        let saved = HighScoreStore::load_from_path(&path);
+        assert_eq!(&saved.entries[4..], &prior);
+        assert_eq!(saved.entries[2].mode, ScoreMap::Map(GameMode::Scenic));
+        assert!(!dir.join("scores.json.unreadable-1").exists());
     });
 }

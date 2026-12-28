@@ -14,7 +14,7 @@ use super::{
 use crate::audio::{AudioAction, AudioSettings};
 use crate::input::MenuInput;
 use doom_resort::scores::HighScoreStore;
-use doom_resort::state::{AppState, GameMode, RunCommand};
+use doom_resort::state::{AppState, GameMode, GameSession, RunCommand};
 
 #[derive(Component)]
 pub struct MenuRoot;
@@ -27,8 +27,10 @@ pub struct PauseRoot;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
-    StartTour,
-    StartEndless,
+    Direct,
+    Standard,
+    Scenic,
+    Extended,
     ToggleScores,
     Options,
     Quit,
@@ -62,6 +64,14 @@ pub struct MenuNav {
     pub pause_index: usize,
     pub showing_scores: bool,
     pub showing_options: bool,
+}
+
+impl MenuNav {
+    fn set_focus(&mut self, focus: usize) {
+        if self.main_index != focus {
+            self.main_index = focus;
+        }
+    }
 }
 
 pub fn spawn_menu_ui(mut commands: Commands, session: Res<AudioSettings>) {
@@ -106,6 +116,15 @@ pub fn spawn_menu_ui(mut commands: Commands, session: Res<AudioSettings>) {
     spawn_pause_overlay(&mut commands, &session);
 }
 
+fn menu_list() -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        padding: UiRect::axes(Val::Px(12.0), Val::Px(16.0)),
+        row_gap: Val::Px(4.0),
+        ..default()
+    }
+}
+
 fn spawn_poster(root: &mut ChildBuilder) {
     root.spawn((
         Node {
@@ -124,7 +143,7 @@ fn spawn_poster(root: &mut ChildBuilder) {
             .spawn((
                 Node {
                     flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(Val::Px(28.0), Val::Px(22.0)),
+                    padding: UiRect::axes(Val::Px(28.0), Val::Px(15.0)),
                     ..default()
                 },
                 BackgroundColor(COL_RED),
@@ -138,7 +157,7 @@ fn spawn_poster(root: &mut ChildBuilder) {
                         TextColor(COL_YELLOW),
                         // Pull the lines together. A capital needs only 0.7 of the size.
                         Node {
-                            margin: UiRect::vertical(Val::Px(size * -0.16)),
+                            margin: UiRect::vertical(Val::Px(size * -0.192)),
                             ..default()
                         },
                     ));
@@ -148,30 +167,72 @@ fn spawn_poster(root: &mut ChildBuilder) {
                     slogan(30.0),
                     TextColor(COL_PAPER),
                     Node {
-                        margin: UiRect::top(Val::Px(24.0)),
+                        margin: UiRect::top(Val::Px(19.0)),
                         ..default()
                     },
                 ));
             });
-        poster
-            .spawn(Node {
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::axes(Val::Px(12.0), Val::Px(24.0)),
-                row_gap: Val::Px(6.0),
+        poster.spawn(menu_list()).with_children(|list| {
+            use MenuAction::*;
+            for (action, map) in [Direct, Standard, Scenic, Extended]
+                .into_iter()
+                .zip(GameMode::ALL)
+            {
+                spawn_map_button(list, action, map);
+            }
+            list.spawn((
+                Node {
+                    height: Val::Px(2.0),
+                    margin: UiRect::axes(Val::Px(16.0), Val::Px(9.0)),
+                    ..default()
+                },
+                BackgroundColor(COL_INK),
+            ));
+            for (label, action) in [
+                ("HIGH SCORES", ToggleScores),
+                ("OPTIONS", Options),
+                ("QUIT", Quit),
+            ] {
+                spawn_menu_button(list, label, 25.0, action);
+            }
+        });
+    });
+}
+
+fn spawn_map_button(list: &mut ChildBuilder, action: MenuAction, mode: GameMode) {
+    list.spawn((
+        Button,
+        Node {
+            height: Val::Px(48.0),
+            padding: UiRect::horizontal(Val::Px(18.0)),
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(14.0),
+            ..default()
+        },
+        BackgroundColor(COL_PAPER),
+        action,
+    ))
+    .with_children(|row| {
+        let map = mode.route();
+        row.spawn((
+            Text::new(map.name.to_uppercase()),
+            slogan(29.0),
+            TextColor(COL_INK),
+            Node {
+                flex_grow: 1.0,
                 ..default()
-            })
-            .with_children(|list| {
-                use MenuAction::*;
-                for (label, action) in [
-                    ("RESORT TOUR, 5 MIN", StartTour),
-                    ("ENDLESS CARNIVAL", StartEndless),
-                    ("HIGH SCORES", ToggleScores),
-                    ("OPTIONS", Options),
-                    ("QUIT", Quit),
-                ] {
-                    spawn_menu_button(list, label, 34.0, action);
-                }
-            });
+            },
+        ));
+        row.spawn((
+            Text::new(format!("{:.1} km", mode.distance() / 1000.0)),
+            text(BODY),
+            TextColor(COL_INK),
+        ));
+        row.spawn((
+            Text::new(fmt_time(f32::from(map.seconds))),
+            slogan(23.0),
+            TextColor(COL_INK),
+        ));
     });
 }
 
@@ -239,13 +300,7 @@ fn spawn_pause_card(card: &mut ChildBuilder, session: &AudioSettings) {
         },
     ))
     .with_child((Text::new("PAUSED"), slogan(48.0), TextColor(COL_PAPER)));
-    card.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        padding: UiRect::axes(Val::Px(12.0), Val::Px(16.0)),
-        row_gap: Val::Px(4.0),
-        ..default()
-    })
-    .with_children(|list| {
+    card.spawn(menu_list()).with_children(|list| {
         spawn_menu_button(list, "RESUME", 28.0, Resume);
         spawn_menu_button(list, "OPTIONS", 28.0, Options);
         spawn_menu_button(list, "SWITCH MUSIC SOURCE", 28.0, SwitchSource);
@@ -345,7 +400,7 @@ pub fn refresh_highscores_list(
         }
         spawn_score_row(
             p,
-            ["", "Mode", "Score", "Damage (lei)", "Guests", "Time"],
+            ["", "Map", "Score", "Damage (lei)", "Guests", "Time"],
             COL_GREY,
         );
         for (i, entry) in store.entries.iter().enumerate() {
@@ -385,6 +440,7 @@ fn spawn_score_row(parent: &mut ChildBuilder, cells: [&str; 6], color: Color) {
 
 #[derive(SystemParam)]
 pub struct MainMenu<'w, 's> {
+    session: Res<'w, GameSession>,
     buttons: Query<'w, 's, &'static MenuAction>,
     mouse: MouseChanges<'w, 's, MenuAction>,
     nav: ResMut<'w, MenuNav>,
@@ -398,26 +454,29 @@ pub fn handle_menu_input(
     mut start_w: EventWriter<RunCommand>,
     mut exit_w: EventWriter<AppExit>,
 ) {
-    if *state.get() != AppState::Menu {
-        return;
-    }
     let MainMenu {
+        session,
         buttons,
         mouse,
         mut nav,
     } = menu;
-    let mut focus = nav.main_index;
+    let mut focus = if state.is_changed() {
+        session.mode as usize
+    } else {
+        nav.main_index
+    };
+    if input.menu_back && nav.showing_scores {
+        nav.set_focus(focus);
+        nav.showing_scores = false;
+        audio.send(AudioAction::Click);
+        return;
+    }
     move_focus(
         &input,
         &mut focus,
         MenuAction::Quit as usize + 1,
         &mut audio,
     );
-    if input.menu_back && nav.showing_scores {
-        nav.showing_scores = false;
-        audio.send(AudioAction::Click);
-        return;
-    }
 
     let triggered = button_action(
         &mut focus,
@@ -426,11 +485,11 @@ pub fn handle_menu_input(
         &mouse,
         |action| action as usize,
     );
-    if nav.main_index != focus {
-        nav.main_index = focus;
-    }
+    nav.set_focus(focus);
     if let Some(action) = triggered {
         execute_menu_action(action, &mut nav, &mut audio, &mut start_w, &mut exit_w);
+    } else if let Some(&mode) = GameMode::ALL.get(focus).filter(|&&m| m != session.mode) {
+        start_w.send(RunCommand::PreviewMap(mode));
     }
 }
 
@@ -456,13 +515,9 @@ fn execute_menu_action(
 ) {
     audio.send(AudioAction::Click);
     match action {
-        MenuAction::StartTour => {
+        MenuAction::Direct | MenuAction::Standard | MenuAction::Scenic | MenuAction::Extended => {
             nav.showing_scores = false;
-            start_w.send(RunCommand::Start(GameMode::ResortTour));
-        }
-        MenuAction::StartEndless => {
-            nav.showing_scores = false;
-            start_w.send(RunCommand::Start(GameMode::EndlessCarnival));
+            start_w.send(RunCommand::Start(GameMode::ALL[action as usize]));
         }
         MenuAction::ToggleScores => {
             nav.showing_scores = !nav.showing_scores;

@@ -124,7 +124,7 @@ fn keyboard_and_controller_combine_held_controls_without_repeating_presses() {
 fn a_click_and_confirm_open_the_score_drawer_once() {
     use ui::menu::{HighScoresPanel, MenuAction, MenuNav};
 
-    for focus in [MenuAction::ToggleScores, MenuAction::StartTour] {
+    for focus in [MenuAction::ToggleScores, MenuAction::Direct] {
         let mut app = headless_menu(60.0);
         app.world_mut().resource_mut::<MenuNav>().main_index = focus as usize;
         let world = app.world_mut();
@@ -186,7 +186,7 @@ fn pause_displays_and_expires_music_toast() {
 fn dismissing_pause_on_its_first_frame_keeps_pause_labels_populated() {
     use ui::menu::{PauseAction, PauseMusicLabel, PauseRoot};
 
-    let mut app = headless_game(GameMode::ResortTour, 60.0);
+    let mut app = headless_game(GameMode::Standard, 60.0);
     tap(&mut app, KeyCode::Escape);
 
     // Dismiss Pause on its first visible frame while toggling music at the same time.
@@ -265,6 +265,8 @@ fn stick_hysteresis_ignores_threshold_jitter_and_menu_shows_music_toast() {
         );
     }
 
+    tap(&mut app, KeyCode::ArrowDown);
+    tap(&mut app, KeyCode::ArrowDown);
     // Open High Scores, then press Escape and Enter together: Escape closes without re-opening.
     assert_eq!(
         app.world().resource::<MenuNav>().main_index,
@@ -280,7 +282,7 @@ fn stick_hysteresis_ignores_threshold_jitter_and_menu_shows_music_toast() {
     app.update();
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
-        .clear();
+        .reset_all();
     assert!(!app.world().resource::<MenuNav>().showing_scores);
 
     tap(&mut app, KeyCode::KeyM);
@@ -336,8 +338,10 @@ fn muted_rumbles_do_not_leak_into_the_first_frame_after_resume() {
 fn report_mode_change_starts_the_selected_game_without_carrying_over_stats() {
     use ui::report::ReportNav;
     for (current, other) in [
-        (GameMode::ResortTour, GameMode::EndlessCarnival),
-        (GameMode::EndlessCarnival, GameMode::ResortTour),
+        (GameMode::Direct, GameMode::Standard),
+        (GameMode::Standard, GameMode::Scenic),
+        (GameMode::Scenic, GameMode::Extended),
+        (GameMode::Extended, GameMode::Direct),
     ] {
         let mut app = headless_game(current, 30.0);
         app.world_mut()
@@ -359,6 +363,156 @@ fn report_mode_change_starts_the_selected_game_without_carrying_over_stats() {
         assert_eq!(app.world().resource::<RunStats>().score, 0);
         let scores = &app.world().resource::<HighScoreStore>().entries;
         assert_eq!(scores.len(), 1);
-        assert_eq!((scores[0].mode, scores[0].total_lei), (current, 123));
+        assert_eq!(
+            (scores[0].mode, scores[0].total_lei),
+            (doom_resort::scores::ScoreMap::Map(current), 123)
+        );
     }
+}
+
+#[test]
+fn every_map_starts_from_the_menu_by_key_gamepad_or_click() {
+    use ui::menu::MenuAction;
+    for (index, map) in GameMode::ALL.into_iter().enumerate() {
+        for device in ["keys", "gamepad", "click"] {
+            let mut app = headless_menu(60.0);
+            let pad = app.world_mut().spawn(Gamepad::default()).id();
+            let press = |app: &mut App, button| {
+                app.world_mut()
+                    .get_mut::<Gamepad>(pad)
+                    .unwrap()
+                    .digital_mut()
+                    .press(button);
+                app.update();
+                app.world_mut()
+                    .get_mut::<Gamepad>(pad)
+                    .unwrap()
+                    .digital_mut()
+                    .reset(button);
+                app.update();
+            };
+            match device {
+                "keys" => {
+                    for _ in 0..index {
+                        tap(&mut app, KeyCode::ArrowDown);
+                    }
+                    tap(&mut app, KeyCode::Enter);
+                }
+                "gamepad" => {
+                    for _ in 0..index {
+                        press(&mut app, GamepadButton::DPadDown);
+                    }
+                    press(&mut app, GamepadButton::South);
+                }
+                _ => {
+                    let world = app.world_mut();
+                    let mut buttons = world.query::<(&MenuAction, &mut Interaction)>();
+                    let (_, mut action) = buttons
+                        .iter_mut(world)
+                        .find(|(a, _)| **a as usize == index)
+                        .unwrap();
+                    *action = Interaction::Pressed;
+                    app.update();
+                }
+            }
+            app.update();
+            assert_eq!(state(&app), AppState::Playing, "{device} {map:?}");
+            assert_eq!(app.world().resource::<GameSession>().mode, map);
+            assert_eq!(
+                app.world()
+                    .resource::<doom_resort::terrain::MountainTerrain>()
+                    .mode,
+                map
+            );
+        }
+    }
+}
+
+#[test]
+fn menu_preview_changes_the_mountain_without_starting_or_saving_a_run() {
+    use ui::menu::{MenuAction, MenuNav};
+    use ui::widgets::MusicToast;
+
+    let mut app = headless_menu(60.0);
+    tap(&mut app, KeyCode::KeyM);
+    assert!(
+        app.world()
+            .resource::<AudioSettings>()
+            .status_toast
+            .is_some()
+    );
+    for mode in GameMode::ALL {
+        if mode != GameMode::Direct {
+            tap(&mut app, KeyCode::ArrowDown);
+        }
+        app.update();
+        assert_eq!(state(&app), AppState::Menu);
+        assert_eq!(app.world().resource::<GameSession>().mode, mode);
+        assert_eq!(
+            app.world()
+                .resource::<doom_resort::terrain::MountainTerrain>()
+                .mode,
+            mode
+        );
+        assert_eq!(ball(&mut app).d, 0.0);
+        assert_eq!(app.world().resource::<RunStats>().score, 0);
+        assert!(app.world().resource::<HighScoreStore>().entries.is_empty());
+        assert!(
+            app.world()
+                .resource::<AudioSettings>()
+                .status_toast
+                .is_some()
+        );
+    }
+    let world = app.world_mut();
+    assert!(
+        world
+            .query_filtered::<&Node, With<MusicToast>>()
+            .iter(world)
+            .all(|node| node.display == Display::Flex)
+    );
+
+    // Back closes High Scores with one click and without moving focus on simultaneous navigation.
+    tap(&mut app, KeyCode::ArrowDown);
+    assert_eq!(
+        app.world().resource::<MenuNav>().main_index,
+        MenuAction::ToggleScores as usize
+    );
+    tap(&mut app, KeyCode::Enter);
+    assert!(app.world().resource::<MenuNav>().showing_scores);
+    app.world_mut()
+        .resource_mut::<Events<audio::AudioAction>>()
+        .clear();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::Escape);
+        keys.press(KeyCode::ArrowUp);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+    let nav = app.world().resource::<MenuNav>();
+    assert!(!nav.showing_scores);
+    assert_eq!(nav.main_index, MenuAction::ToggleScores as usize);
+    let clicks = app
+        .world()
+        .resource::<Events<audio::AudioAction>>()
+        .get_cursor()
+        .read(app.world().resource::<Events<audio::AudioAction>>())
+        .filter(|&&a| a == audio::AudioAction::Click)
+        .count();
+    assert_eq!(clicks, 1);
+
+    // Starting a run still clears the menu music toast.
+    tap(&mut app, KeyCode::ArrowUp);
+    tap(&mut app, KeyCode::Enter);
+    app.update();
+    assert_eq!(state(&app), AppState::Playing);
+    assert!(
+        app.world()
+            .resource::<AudioSettings>()
+            .status_toast
+            .is_none()
+    );
 }

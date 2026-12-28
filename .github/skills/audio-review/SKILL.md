@@ -20,9 +20,9 @@ description: Listen to Doom Resort music and sound effects to assess balance, ti
 
    - For the 12-second export, compare the impacts and the fanfare with the event
      times in [render_preview](../../../src/audio/mod.rs).
-   - Only the synthesized band responds to combos. The export uses a recorded
-     finale track. To test combo changes, play in an isolated copy with all
-     five soundtrack files absent.
+   - Only the synthesized band responds to combos. The export crossfades from Congress
+     Square to the town theme at four seconds. To test combo changes, play in an isolated
+     copy with all five soundtrack files absent.
 
 4. Measure the relevant properties separately. The export is stereo 16-bit PCM
    at 44,100 Hz.

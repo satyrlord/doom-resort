@@ -17,7 +17,7 @@ import bpy
 
 # Blender does not put the directory of a --python script on its module path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from resort_assets import MODELS_DIR, TEX_DIR, buildings, props, vehicles
+from resort_assets import MODELS_DIR, TEX_DIR, buildings, props, town, vehicles
 from resort_assets.materials import build_materials
 from resort_assets.textures import generate_textures
 
@@ -49,6 +49,7 @@ def main():
     buildings.build_gazebo(mats)
     buildings.build_hottub(mats)
     buildings.build_palace_finale(mats)
+    town.build_town(mats)
 
     # Nature & Resort Props
     props.build_spruce(mats, 5.5, 5, "spruce_small.glb")

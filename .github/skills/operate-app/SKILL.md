@@ -48,8 +48,8 @@ $game.ExitCode
 
 ### Capture screenshots
 
-Run this command. Check the exit code. Then examine all five PNG files in the
-`previews` directory of the session. Compare the menu and the four zones with the
+Run this command. Check the exit code. Then examine all 17 PNG files in the
+`previews` directory of the session. Compare the menu and all four maps with the
 [capture stages](../../../src/preview.rs). Look for missing assets, even if all files
 exist. The asset load has a timeout.
 
