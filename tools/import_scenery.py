@@ -1,4 +1,4 @@
-"""Adapt licensed meshes to Bevy's metre scale. See docs/map-assets.md for the source files."""
+"""Adapt licensed meshes to Bevy's metre scale. See CREDITS.md for sources and licences."""
 
 from pathlib import Path
 import math

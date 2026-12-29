@@ -15,6 +15,7 @@ mod placement;
 mod spawn;
 
 use placement::Placer;
+pub(crate) use spawn::release_tourists;
 
 /// Scene identities are independent of asset paths and the renderer.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Deserialize)]
@@ -62,15 +63,7 @@ pub enum Model {
     Billboard,
     BillboardCongres,
     #[serde(skip)]
-    SkierRed,
-    #[serde(skip)]
-    SkierTeal,
-    #[serde(skip)]
-    SkierMustard,
-    #[serde(skip)]
-    TouristPlum,
-    #[serde(skip)]
-    TouristOlive,
+    Person(BystanderKind),
 }
 
 #[derive(Component)]

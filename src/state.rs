@@ -80,11 +80,22 @@ impl RunStats {
     }
 
     pub fn record_property(&mut self, name: &'static str, lei: u64, base_score: u64) -> u64 {
+        self.record_hit(name, lei, base_score, 1)
+    }
+
+    pub(crate) fn record_hit(
+        &mut self,
+        name: &'static str,
+        lei: u64,
+        base_score: u64,
+        factor: u64,
+    ) -> u64 {
         self.combo += 1;
         self.combo_timer = COMBO_TIMEOUT;
         self.max_combo = self.max_combo.max(self.combo);
         self.add_damage(name, lei);
-        let gained = ((base_score as f32) * self.multiplier()).round() as u64;
+        // Apply the size bonus after rounding so the same combo pays exactly twice as much.
+        let gained = ((base_score as f32) * self.multiplier()).round() as u64 * factor;
         self.score += gained;
         gained
     }

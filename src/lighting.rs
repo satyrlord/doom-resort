@@ -5,6 +5,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{CascadeShadowConfig, CascadeShadowConfigBuilder, DistanceFog, FogFalloff};
 use bevy::pbr::{DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
 use crate::display::SoftwareRenderer;
 use doom_resort::snowball::Snowball;
@@ -32,46 +33,46 @@ const PRESETS: [LightPreset; 4] = [
     // Midday
     LightPreset {
         sky: [0.34, 0.60, 0.89],
-        fog: [0.74, 0.85, 0.96],
-        fog_density: 0.00070,
-        sun_color: [1.0, 0.94, 0.82],
+        fog: [0.68, 0.81, 0.98],
+        fog_density: 0.00115,
+        sun_color: [1.0, 0.96, 0.88],
         sun_lux: 10_300.0,
-        sun_dir: Vec3::new(-0.48, -0.58, -0.66),
-        ambient_color: [0.68, 0.81, 0.99],
-        ambient_brightness: 620.0,
+        sun_dir: Vec3::new(0.0, -1.0, -0.32),
+        ambient_color: [0.59, 0.73, 1.0],
+        ambient_brightness: 700.0,
     },
     // Low sun
     LightPreset {
         sky: [0.68, 0.56, 0.68],
-        fog: [0.89, 0.78, 0.74],
-        fog_density: 0.00076,
-        sun_color: [1.0, 0.83, 0.60],
-        sun_lux: 8_600.0,
-        sun_dir: Vec3::new(-0.56, -0.45, -0.69),
-        ambient_color: [0.76, 0.82, 0.98],
-        ambient_brightness: 640.0,
+        fog: [0.98, 0.79, 0.80],
+        fog_density: 0.00135,
+        sun_color: [1.0, 0.81, 0.64],
+        sun_lux: 11_400.0,
+        sun_dir: Vec3::new(0.0, -0.47, -0.15),
+        ambient_color: [0.61, 0.67, 1.0],
+        ambient_brightness: 760.0,
     },
     // Dusk
     LightPreset {
         sky: [0.22, 0.24, 0.44],
-        fog: [0.38, 0.36, 0.56],
-        fog_density: 0.00088,
-        sun_color: [1.0, 0.70, 0.44],
-        sun_lux: 5_100.0,
-        sun_dir: Vec3::new(-0.60, -0.40, -0.69),
-        ambient_color: [0.58, 0.66, 0.96],
-        ambient_brightness: 415.0,
+        fog: [0.51, 0.42, 0.62],
+        fog_density: 0.00145,
+        sun_color: [1.0, 0.63, 0.43],
+        sun_lux: 6_000.0,
+        sun_dir: Vec3::new(0.0, -0.32, 0.25),
+        ambient_color: [0.61, 0.65, 1.0],
+        ambient_brightness: 620.0,
     },
     // Moonlight
     LightPreset {
         sky: [0.025, 0.044, 0.14],
-        fog: [0.08, 0.14, 0.32],
-        fog_density: 0.00082,
-        sun_color: [0.44, 0.61, 1.0],
-        sun_lux: 2_350.0,
-        sun_dir: Vec3::new(-0.45, -0.46, -0.76),
-        ambient_color: [0.50, 0.62, 0.96],
-        ambient_brightness: 415.0,
+        fog: [0.09, 0.16, 0.35],
+        fog_density: 0.00125,
+        sun_color: [0.51, 0.68, 1.0],
+        sun_lux: 2_200.0,
+        sun_dir: Vec3::new(0.0, -0.48, 0.48),
+        ambient_color: [0.48, 0.60, 0.94],
+        ambient_brightness: 430.0,
     },
 ];
 
@@ -90,8 +91,8 @@ fn daylight(zone: &Zone) -> LightPreset {
     } else {
         blend(PRESETS[3], PRESETS[2], sun / 0.25)
     };
-    preset.sun_dir.x = (zone.hour - 12.0).clamp(-6.0, 6.0) * 0.105;
-    preset.sun_dir.y = -0.32 - sun * 0.58;
+    // Rake light across the piste while keeping uphill signs lit in daylight.
+    preset.sun_dir.x = (zone.hour - 12.0).clamp(-6.0, 6.0) * 0.15;
     let warmth = match zone.season {
         Season::Winter => 0.0,
         Season::Spring => 0.08,
@@ -100,7 +101,6 @@ fn daylight(zone: &Zone) -> LightPreset {
     };
     preset.sun_color[2] *= 1.0 - warmth;
     preset.fog[0] += warmth * 0.3;
-    preset.fog_density += 0.00016;
     preset
 }
 
@@ -185,7 +185,7 @@ pub fn setup_lighting_and_camera(mut commands: Commands, software: Option<Res<So
         },
         Msaa::Sample4,
         Projection::Perspective(PerspectiveProjection {
-            fov: 52.0_f32.to_radians(),
+            fov: crate::view::camera::CHASE_FOV,
             near: 0.4,
             far: 3200.0,
             ..default()
@@ -205,9 +205,17 @@ pub fn setup_lighting_and_camera(mut commands: Commands, software: Option<Res<So
     } else {
         camera.insert((
             Tonemapping::TonyMcMapface,
+            ColorGrading {
+                global: ColorGradingGlobal {
+                    exposure: -0.12,
+                    post_saturation: 1.06,
+                    ..default()
+                },
+                ..default()
+            },
             Bloom {
-                intensity: 0.22,
-                low_frequency_boost: 0.45,
+                intensity: 0.075,
+                low_frequency_boost: 0.25,
                 ..default()
             },
         ));
@@ -278,11 +286,25 @@ fn lighting_changes_smoothly_and_stays_in_town_at_the_finish() {
 #[cfg(test)]
 #[test]
 fn shadows_cover_the_largest_ball_and_keep_the_distant_splits() {
+    use crate::view::camera::chase_view;
+    use doom_resort::terrain::MountainTerrain;
     let c = sun_cascades();
     let radius = doom_resort::config::MAX_RADIUS;
-    let camera_distance = (17.0 + radius * 3.8).hypot(11.5 + radius * 2.4);
     assert_eq!(c.bounds.len(), 3);
-    assert!(c.bounds[0] >= camera_distance + radius);
+    for mode in GameMode::ALL {
+        let terrain = MountainTerrain::new(mode);
+        let mut ball = Snowball::default();
+        for d in (0..mode.distance() as u32).step_by(10) {
+            let d = d as f32;
+            let x = terrain.center_x(d);
+            ball.stage(mode, x, terrain.height_at(x, d), d, radius);
+            let (eye, _) = chase_view(&terrain, &ball);
+            assert!(
+                c.bounds[0] >= eye.distance(ball.pos()) + radius,
+                "{mode:?} at {d} m"
+            );
+        }
+    }
     assert!((c.bounds[1] - 127.0).abs() < 0.1);
     assert!((c.bounds[2] - 260.0).abs() < 0.001);
     assert!(c.bounds.windows(2).all(|pair| pair[0] < pair[1]));

@@ -333,6 +333,7 @@ impl Destructible {
 #[derive(SystemParam)]
 pub(crate) struct CollisionTargets<'w, 's> {
     objects: Query<'w, 's, (Entity, &'static Transform, &'static Destructible, Has<Arch>)>,
+    models: Query<'w, 's, &'static crate::world_gen::Model>,
     nearby: Local<'s, Vec<(crate::Contact, Entity)>>,
 }
 
@@ -355,6 +356,7 @@ pub(crate) fn resolve_destructible_collisions(
 
     let CollisionTargets {
         objects,
+        models,
         mut nearby,
     } = targets;
     nearby.clear();
@@ -390,6 +392,7 @@ pub(crate) fn resolve_destructible_collisions(
         effects.burst(d, &ball, pos, is_big);
         effects.shake_on_impact(d, is_big);
         effects.reward(d, is_big, gained);
+        crate::world_gen::release_tourists(&mut commands, models.get(ent).ok(), tf, d.half_extents);
         d.remove(&mut commands, ent, pos, &ball, &mut effects.rng.0);
     }
 }

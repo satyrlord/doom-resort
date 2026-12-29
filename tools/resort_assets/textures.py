@@ -91,6 +91,13 @@ def generate_textures():
     rough_rgb = np.stack([np.ones_like(rough), rough, np.zeros_like(rough)], axis=-1)
     tex["snow_roughness"] = save_png(rough_rgb, os.path.join(TEX_DIR, "snow_roughness.png"), "Non-Color")
 
+    # The rolling ball picks up clumps of powder, without the grooming ridges.
+    clumps = tileable_fbm(n, base_freq=12, octaves=4, seed=84)
+    powder = 0.65 * clumps + 0.35 * micro
+    ball_albedo = np.array([0.69, 0.76, 0.86]) + powder[:, :, None] * np.array([0.40, 0.34, 0.22])
+    save_png(ball_albedo, os.path.join(TEX_DIR, "ball_albedo.png"), "sRGB")
+    save_png(height_to_normal(powder, 8.0), os.path.join(TEX_DIR, "ball_normal.png"), "Non-Color")
+
     # 2. Compacted trench snow albedo / normal (256x256 seamless)
     m = 256
     tm = tileable_fbm(m, base_freq=6, octaves=4, seed=33)

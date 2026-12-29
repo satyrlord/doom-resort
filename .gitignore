@@ -2,6 +2,9 @@
 debug/
 target/
 
+# Private research file and other agent tools
+research/
+
 # Local scores, options and personal music
 doom_resort_scores.json*
 doom_resort_options.json*

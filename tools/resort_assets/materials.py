@@ -173,7 +173,6 @@ def build_materials(tex):
     m["skin_a"] = make_mat("SkinA", (0.86, 0.69, 0.55), roughness=0.65)
     m["skin_b"] = make_mat("SkinB", (0.76, 0.56, 0.42), roughness=0.68)
     m["fur_brown"] = make_mat("FurBrown", (0.28, 0.19, 0.12), roughness=0.92)
-    m["fur_grey"] = make_mat("FurGrey", (0.36, 0.35, 0.34), roughness=0.92)
     m["ski_red"] = make_mat("SkiRed", (0.82, 0.14, 0.14), roughness=0.28, coat=0.5)
     m["ski_teal"] = make_mat("SkiTeal", (0.10, 0.56, 0.58), roughness=0.28, coat=0.5)
     m["ski_mustard"] = make_mat("SkiMustard", (0.88, 0.64, 0.12), roughness=0.28, coat=0.5)

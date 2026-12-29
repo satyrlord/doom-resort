@@ -7,6 +7,8 @@ use doom_resort::{
     terrain::MountainTerrain,
 };
 
+pub(crate) const CHASE_FOV: f32 = 52.0_f32.to_radians();
+
 #[derive(Resource, Default)]
 pub struct CameraRig {
     pub pos: Vec3,
@@ -42,7 +44,7 @@ fn apply_menu_camera(
         Vec3::Y,
     );
     if let Projection::Perspective(ref mut p) = *proj {
-        p.fov = 52.0_f32.to_radians();
+        p.fov = CHASE_FOV;
     }
     rig.initialized = false;
 }
@@ -58,6 +60,44 @@ fn finish_view(ball: &Snowball, remaining: f32, position: Vec3, look: Vec3) -> (
     let camera = ball.pos() + Vec3::new(s * radius, position.y - ball.y + 16.0 * ease, c * radius);
     let subject = ball.pos() + Vec3::Y * 2.0;
     (camera, look.lerp(subject, (progress * 2.5).min(1.0)))
+}
+
+pub(crate) fn chase_view(terrain: &MountainTerrain, ball: &Snowball) -> (Vec3, Vec3) {
+    let back = 6.0 + ball.radius * 4.9;
+    let up = 2.8 + ball.radius * 2.35;
+    let ahead = 22.0 + ball.radius * 2.8;
+    let center = terrain.center_x(ball.d);
+    let lateral = ball.x - center;
+    // Follow the bend without swinging the camera towards the opposite bank
+    // when the player carves along the edge of the piste.
+    let eye_x = ball.x - terrain.center_slope_dx(ball.d) * back * 0.8;
+    let eye_y = ball.y + up + back * terrain.grade(ball.d) * 0.85;
+    let eye = Vec3::new(eye_x, eye_y, -ball.d + back);
+    let look_d = ball.d + ahead;
+    let look_x = terrain.center_x(look_d) + lateral * 0.92;
+    let look_y = terrain.height_at(look_x, look_d) + 1.7 + ball.radius * 0.85;
+    (eye, Vec3::new(look_x, look_y, -look_d))
+}
+
+// On the downhill side of a terrace the snow can hide the ball even if
+// the camera itself is well above ground. Test the smoothed line of sight.
+fn clear_terrain(terrain: &MountainTerrain, origin: Vec3, eye: &mut Vec3) {
+    for i in 1..=8 {
+        let t = i as f32 / 8.0;
+        let ray = origin.lerp(*eye, t);
+        let ground = terrain.height_at(ray.x, -ray.z);
+        eye.y += (ground + 0.35 - ray.y).max(0.0) / t;
+    }
+}
+
+// A raised terrace ahead or a sudden landing can push the ball below the
+// frame. Limit the final pitch after camera lag and shake, with room for spray.
+fn frame_ball(camera: &mut Transform, target: Vec3, ball: &Snowball) {
+    camera.look_at(target, Vec3::Y);
+    let local = camera.rotation.inverse() * (ball.pos() - camera.translation);
+    let arc = (ball.radius / local.yz().length()).min(1.0).asin();
+    let bottom = (-local.y).atan2(-local.z) + arc;
+    camera.rotate_local_x((CHASE_FOV * 0.42 - bottom).min(0.0));
 }
 
 pub fn update_camera_rig(
@@ -91,33 +131,22 @@ pub fn update_camera_rig(
         return;
     };
 
-    // Pull the camera back as the ball grows.
-    let back = 17.0 + ball.radius * 3.8;
-    let up = 11.5 + ball.radius * 2.4;
-    let look_ahead = 26.0 + ball.radius * 2.5;
-    let center = terrain.center_x(ball.d);
-    let tangent = terrain.center_slope_dx(ball.d);
-    let target_pos = Vec3::new(
-        ball.x * 0.85 + center * 0.15 - tangent * back * 0.65,
-        ball.y + up + back * (terrain.grade(ball.d) - 0.2).max(0.0),
-        -ball.d + back,
-    );
-    let look_d = ball.d + look_ahead;
-    let look_x = ball.x * 0.72 + center * 0.28 + (terrain.center_x(look_d) - center) * 0.84;
-    let look_y = terrain.height_at(look_x, look_d) + 3.2 + ball.radius * 0.65;
-    let target_look = Vec3::new(look_x, look_y, -look_d);
-    let (target_pos, target_look) =
-        finish_view(ball, session.finale_timer, target_pos, target_look);
+    let (eye, look) = chase_view(&terrain, ball);
+    let (target_pos, target_look) = finish_view(ball, session.finale_timer, eye, look);
 
     if !rig.initialized {
         rig.pos = target_pos;
         rig.look = target_look;
         rig.initialized = true;
     } else {
-        let k = 1.0 - (-6.2 * dt).exp();
-        rig.pos = rig.pos.lerp(target_pos, k);
-        rig.look = rig.look.lerp(target_look, k);
+        let follow = 1.0 - (-6.2 * dt).exp();
+        let lateral = 1.0 - (-10.0 * dt).exp();
+        let response = Vec3::new(lateral, follow, follow);
+        let rig = &mut *rig;
+        rig.pos += (target_pos - rig.pos) * response;
+        rig.look += (target_look - rig.look) * response;
     }
+    clear_terrain(&terrain, ball.pos(), &mut rig.pos);
 
     let shake_offset = if rig.shake > 0.01 {
         let t = clock.elapsed_secs * 52.0;
@@ -131,10 +160,14 @@ pub fn update_camera_rig(
     };
 
     tf.translation = rig.pos + shake_offset;
-    tf.look_at(rig.look + shake_offset * 0.3, Vec3::Y);
+    frame_ball(&mut tf, rig.look + shake_offset * 0.3, ball);
 
     if let Projection::Perspective(ref mut p) = *proj {
-        let desired_fov = if ball.ramming { 58.0_f32 } else { 52.0_f32 }.to_radians();
+        let desired_fov = if ball.ramming {
+            58.0_f32.to_radians()
+        } else {
+            CHASE_FOV
+        };
         p.fov += (desired_fov - p.fov) * (1.0 - (-5.0 * dt).exp());
     }
 }
@@ -171,6 +204,59 @@ pub fn clear_sightline(
             Visibility::Inherited
         };
         visible.set_if_neq(visibility);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_camera_sees_over_the_downhill_lip_of_directs_jump_platforms() {
+    use doom_resort::state::GameMode;
+    let terrain = MountainTerrain::new(GameMode::Direct);
+    for (d, offset, radius) in [(255.0, 14.5, 1.5), (1125.0, 9.0, 2.5)] {
+        let mut ball = Snowball::default();
+        let x = terrain.center_x(d) + offset;
+        ball.stage(terrain.mode, x, terrain.height_at(x, d), d, radius);
+        let (mut eye, _) = chase_view(&terrain, &ball);
+        clear_terrain(&terrain, ball.pos(), &mut eye);
+        for i in 1..=32 {
+            let ray = ball.pos().lerp(eye, i as f32 / 32.0);
+            assert!(
+                ray.y > terrain.height_at(ray.x, -ray.z),
+                "hidden at {ray:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn chase_view_keeps_the_ball_in_frame_on_bends_and_terraces() {
+    use doom_resort::{
+        config::{MAX_RADIUS, START_RADIUS},
+        state::GameMode,
+    };
+    let mut ball = Snowball::default();
+    for mode in GameMode::ALL {
+        let terrain = MountainTerrain::new(mode);
+        for d in (0..mode.distance() as u32).step_by(5) {
+            let d = d as f32;
+            for offset in [-50.0, -32.0, 0.0, 32.0, 50.0] {
+                let x = terrain.center_x(d) + offset;
+                for radius in [START_RADIUS, 3.0, MAX_RADIUS] {
+                    ball.stage(mode, x, terrain.height_at(x, d), d, radius);
+                    let (eye, look) = chase_view(&terrain, &ball);
+                    let mut camera = Transform::from_translation(eye);
+                    frame_ball(&mut camera, look, &ball);
+                    let local = camera.rotation.inverse() * (ball.pos() - eye);
+                    let (sin, cos) = (CHASE_FOV * 0.5).sin_cos();
+                    let clearance = local.y * cos - local.z * sin;
+                    assert!(
+                        clearance > radius && local.y < 0.0,
+                        "{mode:?} at {d} m, x={offset}, r={radius}, clearance={clearance}"
+                    );
+                }
+            }
+        }
     }
 }
 

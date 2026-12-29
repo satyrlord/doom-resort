@@ -80,7 +80,7 @@ fn keyboard_stages_changes_then_apply_updates_the_view_and_saves() {
             ArrowDown, ArrowRight, // fullscreen
             ArrowDown, ArrowLeft, // 75% 3D resolution
             ArrowDown, ArrowLeft, // 2x MSAA
-            ArrowDown, ArrowLeft, // 16x filtering
+            ArrowDown, ArrowRight, ArrowRight, // 16x filtering
             ArrowDown, Enter, // shadows
             ArrowDown, Space, // V-sync
             ArrowDown, Enter, ArrowDown, Enter, // uncapped from the list

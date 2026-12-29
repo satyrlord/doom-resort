@@ -22,15 +22,175 @@ fn headless_game(mode: GameMode, fps: f64) -> App {
 }
 
 #[test]
+fn every_route_has_all_the_outdoor_guests_and_occupied_lodging() {
+    use crate::bystanders::{BystanderKind::*, GuestSize::*};
+    use crate::world_gen::Model;
+    for mode in GameMode::ALL {
+        let mut app = headless_game(mode, 60.0);
+        let mut people = std::collections::HashSet::new();
+        let mut lodging = false;
+        for d in (0..mode.distance() as u32).step_by(200) {
+            ball(&mut app).d = d as f32;
+            app.update();
+            let world = app.world_mut();
+            for model in world.query::<&Model>().iter(world) {
+                match *model {
+                    Model::Person(kind) => {
+                        people.insert(kind);
+                    }
+                    Model::CabanaLodge | Model::Chalet => lodging = true,
+                    _ => {}
+                }
+            }
+            if people.len() >= 9 && lodging {
+                break;
+            }
+        }
+        for kind in [
+            Skier(Big),
+            Skier(Small),
+            Sledder,
+            Bobsledder,
+            Cop,
+            Walker(Big),
+            Walker(Small),
+            Onlooker(Big),
+            Onlooker(Small),
+        ] {
+            assert!(people.contains(&kind), "{mode:?} lacks {kind:?}");
+        }
+        assert!(lodging);
+    }
+}
+
+#[test]
+fn indoor_guests_appear_once_when_their_lodging_is_crushed() {
+    use crate::bystanders::{Bystander, BystanderKind::IndoorTourist, GuestSize::*};
+    use crate::world_gen::Model;
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    clear_the_piste(&mut app);
+    let pos = Vec3::new(0.0, 0.0, -5.0);
+    let building = app
+        .world_mut()
+        .spawn((
+            Model::CabanaLodge,
+            Transform::from_translation(pos),
+            WorldEntity { spawn_d: 5.0 },
+            destructibles::Destructible {
+                name: "Cabana",
+                category: ItemCategory::Building,
+                lei_value: 10,
+                score_value: 10,
+                required_tier: 3,
+                half_extents: Vec3::new(5.2, 4.2, 4.8),
+                material_sfx: SmashSfxKind::Wood,
+                mass_gain: 0.2,
+                is_town_hall: false,
+            },
+        ))
+        .id();
+    app.update();
+    assert!(app.world().get_entity(building).is_ok());
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Bystander>().iter(world).count(), 0);
+    ball(&mut app).radius = 3.0;
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    assert!(world.get_entity(building).is_err());
+    let kinds = world
+        .query::<&Bystander>()
+        .iter(world)
+        .map(|guest| guest.kind)
+        .collect::<Vec<_>>();
+    assert_eq!(kinds.len(), 2);
+    assert!(kinds.contains(&IndoorTourist(Small)) && kinds.contains(&IndoorTourist(Big)));
+    assert_eq!(world.resource::<RunStats>().bystanders_tumbled, 0);
+}
+
+#[test]
+fn rotated_and_slammed_lodgings_reveal_indoor_guests_downhill_before_tumbling_them() {
+    use crate::bystanders::{Bystander, BystanderKind::IndoorTourist};
+    use crate::world_gen::Model;
+    for yaw_deg in [-80.0_f32, 80.0, 180.0] {
+        let mut app = headless_game(GameMode::Direct, 60.0);
+        clear_the_piste(&mut app);
+        ball(&mut app).speed = 0.0;
+        let origin = ball(&mut app).pos();
+        let half = Vec3::new(8.8, 8.2, 5.8);
+        let pose = Transform::from_xyz(origin.x, origin.y, -11.0)
+            .with_rotation(Quat::from_rotation_y(yaw_deg.to_radians()));
+        let inverse = pose.compute_affine().inverse();
+        let hotel = app
+            .world_mut()
+            .spawn((
+                Model::HotelPanelak,
+                pose,
+                WorldEntity { spawn_d: 11.0 },
+                destructibles::Destructible {
+                    name: "Hotel",
+                    category: ItemCategory::Building,
+                    lei_value: 100,
+                    score_value: 100,
+                    required_tier: 1,
+                    half_extents: half,
+                    material_sfx: SmashSfxKind::Concrete,
+                    mass_gain: 0.1,
+                    is_town_hall: false,
+                },
+            ))
+            .id();
+        app.world_mut().send_event(GroundSlamWaveEvent {
+            origin,
+            max_radius: 18.0,
+        });
+        app.update();
+        assert!(app.world().get_entity(hotel).is_err());
+        let world = app.world_mut();
+        let guests: Vec<_> = world
+            .query::<&Bystander>()
+            .iter(world)
+            .map(|g| (g.kind, g.base_x, g.d, g.tumbled))
+            .collect();
+        assert_eq!(guests.len(), 2, "yaw {yaw_deg}");
+        for &(kind, base_x, d, tumbled) in &guests {
+            assert!(matches!(kind, IndoorTourist(_)));
+            assert!(
+                !tumbled,
+                "slammed lodging tumbled occupant on spawn at yaw {yaw_deg}"
+            );
+            assert!(
+                d > 11.0,
+                "occupant spawned uphill at d={d} for yaw {yaw_deg}"
+            );
+            let local = inverse.transform_point3(Vec3::new(base_x, pose.translation.y, -d));
+            assert!(
+                local.x.abs() < half.x && local.z.abs() < half.z,
+                "{local:?}"
+            );
+        }
+        assert_eq!(world.resource::<RunStats>().bystanders_tumbled, 0);
+
+        // Once exposed, a second shockwave tumbles both revealed indoor tourists.
+        app.world_mut().send_event(GroundSlamWaveEvent {
+            origin,
+            max_radius: 18.0,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<RunStats>().bystanders_tumbled, 2);
+    }
+}
+
+#[test]
 fn ski_school_bonus_applies_only_to_the_seventh_pupil_in_a_run() {
-    use bystanders::{Bystander, BystanderKind};
+    use bystanders::Bystander;
 
     let mut app = headless_game(GameMode::Standard, 60.0);
     let world = app.world_mut();
     let pupils: Vec<_> = world
         .query::<(Entity, &Bystander)>()
         .iter(world)
-        .filter(|(_, b)| b.kind == BystanderKind::SkiSchool)
+        .filter(|(_, b)| b.ski_school)
         .take(8)
         .map(|(entity, b)| (entity, b.lei_value))
         .collect();

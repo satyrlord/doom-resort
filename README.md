@@ -2,8 +2,9 @@
 
 Roll a snowball through a 1980s Eastern Bloc ski resort. Crush fences, cars
 and hotels as the snowball grows. Keep the combo alive to increase your score.
-Most skiers and tourists tumble away unharmed. Sometimes one rolls along with you,
-yelling on each turn until the snow covers them. Land on someone to see boots stick out.
+Guests tumble away unharmed. Sometimes a larger guest rolls along with you,
+yelling on each turn until the snow covers them. Land on one to see boots stick out.
+Small guests always tumble clear.
 There are no enemies or death traps.
 
 Doom Resort is a native 3D game built with Rust and Bevy.
@@ -29,10 +30,18 @@ and keep rolling into town. Smash houses, garages, orchards and parked Dacias.
 Crush **Primăria** (town hall) for a bonus and a celebration at the finish line.
 If you miss, you still finish at the same distance.
 
+Watch for skiers, sledders and bobsledders on the piste. Walkers and onlookers
+gather beside the road. Traffic cops wave their paddles. Smash a cabana,
+chalet or hotel to reveal the indoor tourists.
+
+**Yellow hats and stripes mean double points.** Small skiers, walkers,
+onlookers and indoor tourists move faster and are harder to hit.
+They count once towards the combo. The damage in lei stays the same.
+
 - **Roll Again** restarts the same map. **Next Map** starts the next map in the list.
   Direct follows Extended. Select **Main Menu** to choose any map.
 - To end a run early and record the score, select **Finish Run** in Pause.
-- The [map guide](docs/postavaru.md) explains how to change the scenery and crowds.
+- The [map files](assets/maps/) specify the scenery and crowds on each route.
 - The Underscore Orkestra and John Bartmann provide the Balkan folk
   soundtrack. The town, menu and report share one theme.
   See the [credits and licenses](CREDITS.md).
@@ -74,7 +83,7 @@ The other rows show the settings for the selected renderer.
 | Display mode | Windowed, borderless fullscreen | Windowed, 1280×720 | Windowed, 960×540 |
 | 3D resolution | Up to 480p, 50%, 75%, 100% | 100% | 100% |
 | Antialiasing (MSAA) | Off, 2×, 4× | 4× | Off |
-| Anisotropic filtering | Off, 2×, 4×, 8×, 16× | Off | Off |
+| Anisotropic filtering | Off, 2×, 4×, 8×, 16× | 4× | Off |
 | Shadows | On, off | On | Off |
 | V-sync | On, off | On | On |
 | Frame rate cap | 30, 60, 120 FPS, uncapped | 120 FPS | 30 FPS |
@@ -86,6 +95,8 @@ Changes for the active renderer apply immediately. Restart the game to change th
 To reset the selected renderer, select **Restore Defaults**, then **Apply**.
 
 The game skips unavailable choices.
+With anisotropic filtering off, the game still uses smaller texture levels
+for distant scenery to reduce shimmer.
 If the saved adapter is missing, the game selects one automatically.
 Software rendering uses the CPU. For better performance, keep the window small.
 **3D resolution** changes the size of the rendered scene. Text and menus use the window resolution.
@@ -234,8 +245,3 @@ fontTools. Download the [Archivo](https://github.com/Omnibus-Type/Archivo) and
 ```powershell
 python -I tools/build_fonts.py "Archivo[wdth,wght].ttf" Bevan-Regular.ttf
 ```
-
-## Design notes
-
-The [Postăvaru guide](docs/postavaru.md) covers map design and pacing.
-The [asset guide](docs/map-assets.md) covers imported scenery and triangle counts.

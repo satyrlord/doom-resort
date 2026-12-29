@@ -67,6 +67,8 @@ pub fn setup_terrain_visuals(
         base_color: Color::srgb(0.98, 0.99, 1.0),
         base_color_texture: Some(snow_alb),
         normal_map_texture: Some(snow_nrm),
+        // The snow generator measures positive Y down the image.
+        flip_normal_map_y: true,
         metallic_roughness_texture: Some(snow_rgh),
         perceptual_roughness: 0.85,
         metallic: 0.0,
@@ -211,6 +213,7 @@ fn build_chunk_mesh(terrain: &MountainTerrain, maps: &MapBook, chunk_idx: i32) -
 
     let mut positions = Vec::with_capacity(vert_count);
     let mut normals = Vec::with_capacity(vert_count);
+    let mut tangents = Vec::with_capacity(vert_count);
     let mut uvs = Vec::with_capacity(vert_count);
     let mut colors = Vec::with_capacity(vert_count);
 
@@ -234,7 +237,11 @@ fn build_chunk_mesh(terrain: &MountainTerrain, maps: &MapBook, chunk_idx: i32) -
             let (y, normal) = sample(x);
             positions.push([x, y, -d]);
             normals.push(normal.to_array());
-            uvs.push([u * 0.14, d * 0.14]);
+            // U runs across a row at fixed Z. Derive its direction from the
+            // shared height samples so adjacent chunks agree at the seam.
+            let across = Vec3::new(normal.y, -normal.x, 0.0).normalize();
+            tangents.push(across.extend(-1.0).to_array());
+            uvs.push([u * 0.36, d * 0.36]);
 
             let color = surface_color(zone, u, d, junction, plaza);
             colors.push(if mix > 0.0 {
@@ -254,6 +261,7 @@ fn build_chunk_mesh(terrain: &MountainTerrain, maps: &MapBook, chunk_idx: i32) -
     }
 
     surface_mesh(positions, normals, indices)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
@@ -438,7 +446,7 @@ pub fn stream_terrain_chunks(
 
 #[cfg(test)]
 #[test]
-fn road_and_snow_tints_match_at_chunk_edges_during_zone_changes() {
+fn road_and_snow_shading_matches_at_chunk_edges_during_zone_changes() {
     use bevy::render::mesh::VertexAttributeValues;
     let maps = MapBook::default();
     for mode in GameMode::ALL {
@@ -447,16 +455,17 @@ fn road_and_snow_tints_match_at_chunk_edges_during_zone_changes() {
             let idx = (f32::from(end) / CHUNK_LENGTH).floor() as i32;
             let a = build_chunk_mesh(&terrain, &maps, idx - 1);
             let b = build_chunk_mesh(&terrain, &maps, idx);
-            let Some(VertexAttributeValues::Float32x4(a)) = a.attribute(Mesh::ATTRIBUTE_COLOR)
-            else {
-                panic!("missing color")
-            };
-            let Some(VertexAttributeValues::Float32x4(b)) = b.attribute(Mesh::ATTRIBUTE_COLOR)
-            else {
-                panic!("missing color")
-            };
-            let width = 2 * OFFSETS.len() - 1;
-            assert_eq!(a[a.len() - width..], b[..width]);
+            for attribute in [Mesh::ATTRIBUTE_COLOR, Mesh::ATTRIBUTE_TANGENT] {
+                let (
+                    Some(VertexAttributeValues::Float32x4(a)),
+                    Some(VertexAttributeValues::Float32x4(b)),
+                ) = (a.attribute(attribute), b.attribute(attribute))
+                else {
+                    panic!("expected four components")
+                };
+                let width = 2 * OFFSETS.len() - 1;
+                assert_eq!(a[a.len() - width..], b[..width]);
+            }
             let (current, next, mix) = maps.transition(mode, f32::from(end) - 90.0);
             assert_eq!(mix, 0.5);
             assert_ne!(current.district, next.district);

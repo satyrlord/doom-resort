@@ -35,7 +35,9 @@ The `GameSet` sequence orders the Bevy systems in `Update`.
    A new run resets the clock and sends `WorldReset`. Pause stops the clock.
 4. **Simulate** moves the snowball, generates terrain features and resolves impacts.
    The simulation sends one `BystanderReactionEvent` per contact.
-   The reaction system awards points once per person.
+   The reaction system awards points once per person. Small guests receive
+   double the rounded combo award. The [passenger system](../src/view/caught.rs)
+   excludes them from both ride and landing reactions.
 5. **Present** reads the results and updates the scene, interface, and rumble.
    The view adds render components to new entities with a `Model` identifier.
 
@@ -67,8 +69,9 @@ Apply updates the window, camera and sun in Present.
 With V-sync on, the game requests FIFO presentation and checks the current monitor once per second.
 The renderer uses the lower of the monitor refresh rate and the frame cap.
 With V-sync off, only the frame cap limits the renderer.
-The [texture filter](../src/display/filtering.rs) adds mip levels to the copies of textures
-that the renderer uploads. A filter change also refreshes material bindings.
+The [texture filter](../src/display/filtering.rs) builds mip levels for world textures
+on upload. This also applies when anisotropic filtering is off. A change to anisotropy
+replaces the samplers and refreshes the material bindings. The image data stays on the GPU.
 The [options tests](../src/tests/options.rs) cover input, live changes and file errors.
 
 ### Rendering cost
@@ -76,6 +79,12 @@ The [options tests](../src/tests/options.rs) cover input, live changes and file 
 The [resolution control](../src/display/scale.rs) renders a smaller world image when necessary.
 A second camera displays that image behind the interface at the window resolution.
 At native resolution the 3D camera draws directly to the window.
+
+The [chase camera](../src/view/camera.rs) pulls back as the ball grows. It checks the
+terrain between the camera and the ball after it smooths the camera movement.
+The [lighting presets](../src/lighting.rs) blend over the final 180 m before a zone boundary.
+The graphics card uses HDR, colour grading and bloom. In screenshot mode, the renderer
+compiles the pipelines synchronously so the first frame includes the piste.
 
 The active CPU adapter selects a [simpler lighting shader](../src/software.wgsl).
 This shader uses sunlight, ambient light, fog and emissive colors.
@@ -86,6 +95,9 @@ Trees fade in from 335 m to 270 m. The collision shape stays the same at all dis
 
 Both renderers draw [ambient snow](../src/particles.rs) and [powder spray](../src/view/powder.rs)
 as 2D layers below the HUD. Impacts and debris stay in the 3D scene.
+The [texture generator](../tools/resort_assets/textures.py) makes separate colour and
+normal maps for the ball and the groomed piste. The graphics card uses mesh tangents
+to orient these normal maps. Terrain chunks share the same tangent at each common vertex.
 The [snow track](../src/view/track.rs) records ground contact every half metre.
 The [surface shader](../src/view/track.wgsl) reads this fixed-size history to shade the track.
 

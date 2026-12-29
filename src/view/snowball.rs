@@ -56,7 +56,7 @@ fn build_snowball_mesh() -> Mesh {
                 ]) as f32;
                 let disp = 1.0 + n1 * 0.08 + n2 * 0.03;
                 positions.push((dir * disp).to_array());
-                uvs.push([u * 1.6, v * 1.6]);
+                uvs.push([u, v]);
             }
         }
         let stride = (n + 1) as u32;
@@ -71,11 +71,15 @@ fn build_snowball_mesh() -> Mesh {
         }
     }
 
-    Mesh::new(PrimitiveTopology::TriangleList, default())
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_indices(Indices::U32(indices))
-        .with_computed_smooth_normals()
+        .with_computed_smooth_normals();
+    if let Err(error) = mesh.generate_tangents() {
+        warn!("Cannot generate snowball tangents. {error}");
+    }
+    mesh
 }
 
 pub fn setup_snowball(
@@ -86,13 +90,16 @@ pub fn setup_snowball(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let alb = load_repeating_tex(&asset_server, "textures/snow_albedo.png", true);
-    let nrm = load_repeating_tex(&asset_server, "textures/snow_normal.png", false);
+    let alb = load_repeating_tex(&asset_server, "textures/ball_albedo.png", true);
+    let nrm = load_repeating_tex(&asset_server, "textures/ball_normal.png", false);
+    required.track(&alb);
+    required.track(&nrm);
 
     let ball_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.99, 0.995, 1.0),
         base_color_texture: Some(alb),
         normal_map_texture: Some(nrm),
+        flip_normal_map_y: true,
         emissive: LinearRgba::rgb(0.06, 0.075, 0.10),
         perceptual_roughness: 0.74,
         metallic: 0.0,

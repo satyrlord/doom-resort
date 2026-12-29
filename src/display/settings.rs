@@ -85,7 +85,7 @@ impl Default for VideoSettings {
             fullscreen: false,
             scale: RenderScale::Full,
             antialiasing: Antialiasing::X4,
-            anisotropy: Anisotropy::Off,
+            anisotropy: Anisotropy::X4,
             shadows: true,
             vsync: true,
             frame_cap: FrameCap::Fps120,
@@ -98,6 +98,7 @@ impl VideoSettings {
     pub fn software() -> Self {
         Self {
             antialiasing: Antialiasing::Off,
+            anisotropy: Anisotropy::Off,
             shadows: false,
             frame_cap: FrameCap::Fps30,
             ..default()

@@ -33,7 +33,10 @@ pub fn install(app: &mut App, assets: AssetPlugin, preview: bool) {
         OptionsFile::local()
     };
     let mut profiles = file.load();
-    let (render, fallback) = adapter::renderer(&mut profiles);
+    let (mut render, fallback) = adapter::renderer(&mut profiles);
+    // Loaded images alone do not guarantee that the terrain pipeline is
+    // ready for the first menu screenshot. Keep normal play asynchronous.
+    render.synchronous_pipeline_compilation = preview;
     let settings = profiles.for_adapter(profiles.adapter);
     let window = WindowPlugin {
         primary_window: Some(game_window(&profiles)),

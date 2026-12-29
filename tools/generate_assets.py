@@ -17,7 +17,7 @@ import bpy
 
 # Blender does not put the directory of a --python script on its module path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from resort_assets import MODELS_DIR, TEX_DIR, buildings, props, town, vehicles
+from resort_assets import MODELS_DIR, TEX_DIR, buildings, people, props, town, vehicles
 from resort_assets.materials import build_materials
 from resort_assets.textures import generate_textures
 
@@ -57,11 +57,7 @@ def main():
     props.build_props(mats)
 
     # Bystanders & Trophies
-    props.build_bystander(mats, mats["parka_red"], mats["ski_red"], mats["skin_a"], mats["fur_brown"], True, "skier_red.glb")
-    props.build_bystander(mats, mats["parka_teal"], mats["ski_teal"], mats["skin_b"], mats["fur_grey"], True, "skier_teal.glb")
-    props.build_bystander(mats, mats["parka_mustard"], mats["ski_mustard"], mats["skin_a"], mats["fur_brown"], True, "skier_mustard.glb")
-    props.build_bystander(mats, mats["parka_plum"], mats["ski_red"], mats["skin_a"], mats["fur_grey"], False, "tourist_plum.glb")
-    props.build_bystander(mats, mats["parka_olive"], mats["ski_teal"], mats["skin_b"], mats["fur_brown"], False, "tourist_olive.glb")
+    people.build_people(mats)
     props.build_trophies(mats)
 
     print("[done] Export complete.")

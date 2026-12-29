@@ -1,16 +1,18 @@
-//! Filter the renderer's copy of each world texture. The source stays intact
-//! so switching filtering off restores the original samplers and mip levels.
+//! Build mip levels on the renderer's copy of each world texture. Turning
+//! anisotropy off keeps trilinear filtering for distant surfaces.
 
 use super::{Anisotropy, VideoSettings};
 use crate::view::track::SnowSurface;
-use bevy::image::ImageFilterMode;
+use bevy::image::{ImageFilterMode, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::{
-    Render, RenderApp, RenderSet,
+    Extract, ExtractSchedule, Render, RenderApp, RenderSet,
     extract_resource::ExtractResourcePlugin,
-    render_asset::{ExtractedAssets, prepare_assets},
+    render_asset::{ExtractedAssets, RenderAssets, prepare_assets},
+    renderer::RenderDevice,
     texture::GpuImage,
 };
+use bevy::tasks::ComputeTaskPool;
 use wgpu::{TextureDimension, TextureFormat};
 
 pub(super) struct FilteringPlugin;
@@ -18,73 +20,84 @@ pub(super) struct FilteringPlugin;
 impl Plugin for FilteringPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ExtractResourcePlugin::<Anisotropy>::default())
-            .add_systems(PostUpdate, refresh_textures);
-        app.sub_app_mut(RenderApp).add_systems(
-            Render,
-            filter_uploads
-                .in_set(RenderSet::PrepareAssets)
-                .before(prepare_assets::<GpuImage>),
-        );
+            .add_systems(PostUpdate, refresh_material_bindings);
+        app.sub_app_mut(RenderApp)
+            .add_systems(ExtractSchedule, refresh_samplers)
+            .add_systems(
+                Render,
+                filter_uploads
+                    .in_set(RenderSet::PrepareAssets)
+                    .before(prepare_assets::<GpuImage>),
+            );
     }
 }
 
 #[derive(Default)]
-struct FilterUpdate {
-    last: Anisotropy,
-    rebind: bool,
+struct FilterUpdate(Option<Anisotropy>);
+
+impl FilterUpdate {
+    fn changed(&mut self, settings: &VideoSettings) -> bool {
+        self.0
+            .replace(settings.anisotropy)
+            .is_some_and(|last| last != settings.anisotropy)
+    }
 }
 
-fn refresh_textures(
+fn refresh_material_bindings(
     settings: Res<VideoSettings>,
     materials: Res<Assets<StandardMaterial>>,
     surfaces: Res<Assets<SnowSurface>>,
-    mut images: EventWriter<AssetEvent<Image>>,
     mut bindings: EventWriter<AssetEvent<StandardMaterial>>,
     mut ground: EventWriter<AssetEvent<SnowSurface>>,
     mut update: Local<FilterUpdate>,
 ) {
-    let changed = update.last != settings.anisotropy;
-    if !changed && !update.rebind {
+    if !update.changed(&settings) {
         return;
     }
-    // A material holds the sampler it bound when prepared. Rebuild the binding
-    // on the next frame, after the renderer has uploaded the new images.
+    // Prepared materials hold their samplers. Rebind them on the frame
+    // that extracts the new settings, without reuploading the textures.
     for (id, material) in materials.iter() {
-        if refresh_maps(material, changed, &mut images) && !changed {
+        if material.base_color_texture.is_some()
+            || material.emissive_texture.is_some()
+            || material.normal_map_texture.is_some()
+            || material.metallic_roughness_texture.is_some()
+        {
             bindings.send(AssetEvent::Modified { id });
         }
     }
-    for (id, snow) in surfaces.iter() {
-        if changed {
-            refresh_maps(&snow.base, true, &mut images);
-            for image in [&snow.extension.packed, &snow.extension.relief] {
-                images.send(AssetEvent::Modified { id: image.id() });
-            }
-        } else {
-            ground.send(AssetEvent::Modified { id });
-        }
+    for (id, _) in surfaces.iter() {
+        ground.send(AssetEvent::Modified { id });
     }
-    update.last = settings.anisotropy;
-    update.rebind = changed;
 }
 
-fn refresh_maps(
-    material: &StandardMaterial,
-    changed: bool,
-    images: &mut EventWriter<AssetEvent<Image>>,
-) -> bool {
-    let maps = [
-        &material.base_color_texture,
-        &material.emissive_texture,
-        &material.normal_map_texture,
-        &material.metallic_roughness_texture,
-    ];
-    if changed {
-        for map in maps.into_iter().flatten() {
-            images.send(AssetEvent::Modified { id: map.id() });
+fn world_texture(server: &AssetServer, id: AssetId<Image>) -> bool {
+    server.get_path(id).is_some_and(|asset| {
+        let path = asset.path();
+        path.starts_with("textures") || path.starts_with("models")
+    })
+}
+
+fn refresh_samplers(
+    settings: Extract<Res<VideoSettings>>,
+    sources: Extract<Res<Assets<Image>>>,
+    server: Res<AssetServer>,
+    device: Res<RenderDevice>,
+    mut images: ResMut<RenderAssets<GpuImage>>,
+    mut update: Local<FilterUpdate>,
+) {
+    if !update.changed(&settings) {
+        return;
+    }
+    for (id, image) in images.iter_mut() {
+        if world_texture(&server, id)
+            && let Some(source) = sources.get(id)
+        {
+            let mut original = source.sampler.clone();
+            let sampler = original.get_or_init_descriptor();
+            set_filter(sampler, settings.anisotropy);
+            image.sampler = device.create_sampler(&sampler.as_wgpu());
         }
     }
-    maps.iter().any(|map| map.is_some())
 }
 
 fn filter_uploads(
@@ -92,27 +105,30 @@ fn filter_uploads(
     server: Res<AssetServer>,
     mut uploads: ResMut<ExtractedAssets<GpuImage>>,
 ) {
-    if *filter == Anisotropy::Off {
+    if uploads.extracted.is_empty() {
         return;
     }
-    for (id, image) in &mut uploads.extracted {
-        let Some(asset) = server.get_path(*id) else {
-            continue;
-        };
-        let path = asset.path();
-        if path.starts_with("textures") || path.starts_with("models") {
-            filter_image(image, *filter);
+    // The panoramas and the embedded model textures can arrive in one
+    // frame. Each image has its own mip chain and can be filtered in parallel.
+    let filter = *filter;
+    ComputeTaskPool::get().scope(|scope| {
+        for (id, image) in &mut uploads.extracted {
+            if world_texture(&server, *id) {
+                scope.spawn(async move { filter_image(image, filter) });
+            }
         }
-    }
+    });
 }
 
-fn filter_image(image: &mut Image, filter: Anisotropy) {
-    let sampler = image.sampler.get_or_init_descriptor();
+fn set_filter(sampler: &mut ImageSamplerDescriptor, filter: Anisotropy) {
     sampler.anisotropy_clamp = filter as u16;
     sampler.min_filter = ImageFilterMode::Linear;
     sampler.mag_filter = ImageFilterMode::Linear;
     sampler.mipmap_filter = ImageFilterMode::Linear;
+}
 
+fn filter_image(image: &mut Image, filter: Anisotropy) {
+    set_filter(image.sampler.get_or_init_descriptor(), filter);
     let desc = &mut image.texture_descriptor;
     let size = desc.size;
     if desc.mip_level_count != 1
@@ -168,8 +184,47 @@ fn average(samples: [u8; 4], srgb: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::image::{ImageAddressMode, ImageSampler};
     use wgpu::Extent3d;
+
+    #[test]
+    fn disabling_anisotropy_keeps_world_mips_and_leaves_ui_images_alone() {
+        use bevy::image::{CompressedImageFormats, ImageLoader};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, crate::game_assets()))
+            .init_asset::<Image>()
+            .register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE))
+            .insert_resource(Anisotropy::Off)
+            .init_resource::<ExtractedAssets<GpuImage>>()
+            .add_systems(Update, filter_uploads);
+        let map = app
+            .world()
+            .resource::<AssetServer>()
+            .load::<Image>("textures/ball_normal.png");
+        let image = Image::new(
+            Extent3d {
+                width: 2,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            [0, 0, 255, 255, 255, 255, 255, 255].repeat(2),
+            TextureFormat::Rgba8Unorm,
+            default(),
+        );
+        let mut uploads = app.world_mut().resource_mut::<ExtractedAssets<GpuImage>>();
+        uploads.extracted.push((map.id(), image.clone()));
+        uploads.extracted.push((AssetId::default(), image));
+        app.update();
+        let images = &app
+            .world()
+            .resource::<ExtractedAssets<GpuImage>>()
+            .extracted;
+        assert_eq!(&images[0].1.data[16..], &[128, 128, 255, 255]);
+        assert_eq!(images[1].1.texture_descriptor.mip_level_count, 1);
+        assert_eq!(images[1].1.data.len(), 16);
+    }
 
     #[test]
     fn filtering_preserves_tiling_and_builds_the_complete_mip_chain() {
@@ -190,6 +245,7 @@ mod tests {
             ..default()
         });
         for filter in [
+            Anisotropy::Off,
             Anisotropy::X2,
             Anisotropy::X4,
             Anisotropy::X8,
@@ -212,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_filter_reuploads_maps_then_rebinds_their_materials_once() {
+    fn changing_the_filter_rebinds_materials_once_without_reuploading_images() {
         let mut app = App::new();
         app.init_resource::<VideoSettings>()
             .init_resource::<Assets<StandardMaterial>>()
@@ -220,7 +276,7 @@ mod tests {
             .add_event::<AssetEvent<SnowSurface>>()
             .add_event::<AssetEvent<StandardMaterial>>()
             .add_event::<AssetEvent<Image>>()
-            .add_systems(PostUpdate, refresh_textures);
+            .add_systems(PostUpdate, refresh_material_bindings);
         let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
         let _plain = materials.add(StandardMaterial::default());
         let mapped = materials.add(StandardMaterial {
@@ -230,6 +286,13 @@ mod tests {
             metallic_roughness_texture: Some(default()),
             ..default()
         });
+        let piste = app
+            .world_mut()
+            .resource_mut::<Assets<SnowSurface>>()
+            .add(SnowSurface {
+                base: default(),
+                extension: crate::view::track::SnowTrack::new(default(), default()),
+            });
         app.update();
         for filter in [Anisotropy::X2, Anisotropy::X16, Anisotropy::Off] {
             app.world_mut().resource_mut::<VideoSettings>().anisotropy = filter;
@@ -237,10 +300,17 @@ mod tests {
             let world = app.world_mut();
             assert_eq!(
                 world
+                    .resource_mut::<Events<AssetEvent<SnowSurface>>>()
+                    .drain()
+                    .collect::<Vec<_>>(),
+                vec![AssetEvent::Modified { id: piste.id() }]
+            );
+            assert_eq!(
+                world
                     .resource_mut::<Events<AssetEvent<Image>>>()
                     .drain()
                     .count(),
-                4
+                0
             );
             let bindings = |app: &mut App| {
                 app.world_mut()
@@ -248,8 +318,6 @@ mod tests {
                     .drain()
                     .collect::<Vec<_>>()
             };
-            assert!(bindings(&mut app).is_empty());
-            app.update();
             assert_eq!(
                 bindings(&mut app),
                 vec![AssetEvent::Modified { id: mapped.id() }]

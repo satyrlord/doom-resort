@@ -31,6 +31,8 @@ pub enum Kind {
     Lift,
     School,
     Skiers,
+    Sledders,
+    Bobsledders,
     Guests,
     Parking,
     Orchard,
@@ -220,7 +222,9 @@ impl Site {
         let margin = f32::from((self.at - start).min(end - self.at));
         let n = f32::from(self.count) - 1.0;
         match self.kind {
-            Kind::School | Kind::Skiers => f32::from(end - self.at) > n * 2.8,
+            Kind::School | Kind::Skiers | Kind::Sledders | Kind::Bobsledders => {
+                f32::from(end - self.at) > n * 2.8
+            }
             Kind::Guests => margin >= 3.0,
             Kind::Lift => (self.x, self.yaw) == (0, 0),
             Kind::Object(Model::GrandArch) => self.yaw == 0,

@@ -119,29 +119,19 @@ fn repeated_pause_finish_requests_record_one_score() {
 }
 
 fn place_tourist(app: &mut App, side: f32, phase: f32) -> Entity {
-    use bystanders::{Bystander, BystanderKind};
+    use bystanders::{BystanderKind, GuestSize};
+    place_guest(app, BystanderKind::Onlooker(GuestSize::Big), side, phase)
+}
 
+fn place_guest(app: &mut App, kind: bystanders::BystanderKind, side: f32, phase: f32) -> Entity {
     let snowball = ball(app);
     let (x, d) = (snowball.x + side, snowball.d + 0.4);
     app.world_mut()
         .spawn((
-            doom_resort::world_gen::Model::TouristPlum,
+            doom_resort::world_gen::Model::Person(kind),
             Transform::from_xyz(x, 0.0, -d),
             WorldEntity { spawn_d: d },
-            Bystander {
-                kind: BystanderKind::Tourist,
-                label: "Tourist",
-                lei_value: 100,
-                score_value: 10,
-                base_x: x,
-                d,
-                phase,
-                speed_downhill: 0.0,
-                weave_amp: 0.0,
-                tumbled: false,
-                vel: Vec3::ZERO,
-                ang_vel: Vec3::ZERO,
-            },
+            bystanders::Bystander::new(kind, x, d, phase, 100),
         ))
         .id()
 }
@@ -153,6 +143,72 @@ fn passenger(app: &mut App) -> Option<(&CaughtGuest, &Transform)> {
     let first = guests.next();
     assert!(guests.next().is_none());
     first
+}
+
+#[test]
+fn small_guests_tumble_clear_and_pay_double_once_even_on_landings() {
+    use bystanders::{Bystander, BystanderKind::*, GuestSize::*};
+    for role in [Skier, Walker, Onlooker, IndoorTourist] {
+        for landing in [false, true] {
+            let score = |size| {
+                let mut app = headless_game(GameMode::Direct, 60.0);
+                clear_the_piste(&mut app);
+                // The second combo step exposes rounding errors in the size bonus.
+                app.world_mut()
+                    .resource_mut::<RunStats>()
+                    .record_property("Fence", 0, 0);
+                if landing {
+                    let mut ball = ball(&mut app);
+                    ball.grounded = false;
+                    ball.slamming = true;
+                    ball.airborne_time = 0.5;
+                    ball.vy = -34.0;
+                }
+                let guest = place_guest(&mut app, role(size), 0.0, 0.0);
+                app.update();
+                assert!(app.world().get::<Bystander>(guest).unwrap().tumbled);
+                if size == Small {
+                    assert!(passenger(&mut app).is_none());
+                    assert_ne!(
+                        app.world().get::<Visibility>(guest),
+                        Some(&Visibility::Hidden)
+                    );
+                } else {
+                    assert_eq!(passenger(&mut app).unwrap().0.legs_out, landing);
+                }
+                app.update();
+                let stats = app.world().resource::<RunStats>();
+                assert_eq!(
+                    (stats.combo, stats.bystanders_tumbled, stats.total_lei),
+                    (2, 1, 100)
+                );
+                stats.score
+            };
+            let regular = score(Big);
+            assert!(regular > 0);
+            assert_eq!(score(Small), regular * 2);
+        }
+    }
+}
+
+#[test]
+fn a_small_guest_never_takes_the_eligible_passengers_slot() {
+    use bystanders::{BystanderKind::*, GuestSize::*};
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    clear_the_piste(&mut app);
+    let small = place_guest(&mut app, Walker(Small), -0.5, 0.0);
+    let big = place_guest(&mut app, Walker(Big), 0.5, 0.0);
+    app.update();
+    assert!(passenger(&mut app).is_some());
+    assert_ne!(
+        app.world().get::<Visibility>(small),
+        Some(&Visibility::Hidden)
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(big),
+        Some(&Visibility::Hidden)
+    );
+    assert_eq!(app.world().resource::<RunStats>().bystanders_tumbled, 2);
 }
 
 #[test]

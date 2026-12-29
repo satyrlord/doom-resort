@@ -1,4 +1,4 @@
-"""Trees, street furniture, bystanders and trophies."""
+"""Trees, street furniture and trophies."""
 
 import math
 import random
@@ -126,40 +126,6 @@ def build_props(mats):
 
     build_bb(mats["sign_welcome"], "prop_billboard.glb")
     build_bb(mats["sign_congres"], "prop_billboard_congres.glb")
-
-
-def build_bystander(mats, parka_mat, ski_mat, skin_mat, fur_mat, is_skier, filename):
-    b = AssetBuilder("bystander")
-    # Boots + chunky 80s ski pants
-    for sx in (-0.14, 0.14):
-        b.box((0.18, 0.28, 0.16), (sx, -0.04, 0.08), mats["concrete_dark"], bevel=0.03, name="boot")
-        b.cyl(0.11, 0.125, 0.64, (sx, 0, 0.46), mats["pants_navy"], segs=10, name="leg")
-    # Puffy retro parka torso
-    b.sphere(0.32, (0, 0, 1.04), parka_mat, segs=12, rings=8, scale=(1.05, 0.80, 1.18), name="torso")
-    # Cozy wool scarf
-    b.cyl(0.19, 0.20, 0.12, (0, 0, 1.38), mats["scarf_white"], segs=12, name="scarf")
-    # Head + face + goggles
-    b.sphere(0.19, (0, 0, 1.56), skin_mat, segs=12, rings=8, name="head")
-    if is_skier:
-        b.box((0.28, 0.10, 0.10), (0, -0.16, 1.59), mats["neon_gold"], bevel=0.02, name="goggles")
-    # Tall furry Eastern-Bloc caciula / ushanka hat!
-    b.cyl(0.20, 0.17, 0.26, (0, 0.01, 1.76), fur_mat, segs=12, name="hat")
-    # Arms
-    if is_skier:
-        for sx in (-0.36, 0.36):
-            b.cyl(0.08, 0.07, 0.56, (sx, -0.08, 1.06), parka_mat, segs=8, rot=(0.45, -sx * 0.6, 0), name="arm")
-            # Ski pole
-            b.cyl(0.018, 0.018, 1.22, (sx * 1.32, 0.18, 0.58), mats["steel"], segs=6, rot=(-0.38, 0, 0), name="pole")
-        # Retro wooden skis under boots
-        for sx in (-0.14, 0.14):
-            b.box((0.12, 1.78, 0.035), (sx, -0.08, 0.02), ski_mat, bevel=0.01, name="ski")
-            b.box((0.12, 0.24, 0.035), (sx, -1.04, 0.08), ski_mat, rot=(-0.48, 0, 0), name="skitip")
-    else:
-        # Tourist with a raised arm and a mulled-wine mug
-        b.cyl(0.08, 0.07, 0.54, (-0.36, -0.06, 1.12), parka_mat, segs=8, rot=(0.6, 0.35, 0), name="arml")
-        b.cyl(0.08, 0.07, 0.52, (0.36, -0.10, 1.26), parka_mat, segs=8, rot=(0.5, -0.8, 0), name="armr")
-        b.cyl(0.075, 0.07, 0.16, (-0.42, -0.28, 1.08), mats["crimson"], segs=10, name="mug")
-    b.export(filename)
 
 
 def build_trophies(mats):

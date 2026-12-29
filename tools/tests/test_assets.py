@@ -140,6 +140,28 @@ class ModelTests(unittest.TestCase):
                 digit_widths = {advances[cmap[ord(ch)]] for ch in "0123456789"}
                 self.assertEqual(len(digit_widths), 1)
 
+    def test_the_ball_has_its_own_snow_maps(self):
+        for channel in ("albedo", "normal"):
+            ball = TEXTURES / f"ball_{channel}.png"
+            piste = TEXTURES / f"snow_{channel}.png"
+            self.assertEqual(read_png_size(ball), (512, 512))
+            self.assertNotEqual(ball.read_bytes(), piste.read_bytes())
+
+    def test_guest_sizes_share_ground_level_and_small_guests_have_yellow_trim(self):
+        def height(name):
+            model = read_model(MODELS / f"{name}.glb")
+            parts = model["meshes"][0]["primitives"]
+            positions = [model["accessors"][p["attributes"]["POSITION"]] for p in parts]
+            self.assertAlmostEqual(min(a["min"][1] for a in positions), 0.0, places=4)
+            if name.endswith("_small"):
+                self.assertIn("ParkaMustard", {m["name"] for m in model["materials"]})
+            return max(a["max"][1] for a in positions)
+
+        for role in ("skier", "walker", "onlooker", "indoor_tourist"):
+            self.assertAlmostEqual(height(f"{role}_small") / height(f"{role}_big"), 0.68, places=3)
+        for role in ("sledder", "bobsledder", "cop"):
+            self.assertGreater(height(role), 1.0)
+
     def test_resort_sign_textures_match_their_panel_dimensions(self):
         expected = {
             "sign_arch.png": (1024, 252),

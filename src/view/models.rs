@@ -2,10 +2,14 @@
 
 use crate::preview::RequiredAssets;
 use bevy::prelude::*;
+use doom_resort::bystanders::{
+    BystanderKind::*,
+    GuestSize::{Big, Small},
+};
 use doom_resort::world_gen::{Cable, LampLight, Model};
 use std::collections::HashMap;
 
-const MODELS: [(Model, &str); 43] = [
+const MODELS: [(Model, &str); 49] = [
     (Model::DaciaCream, "dacia_cream.glb"),
     (Model::DaciaBlue, "dacia_blue.glb"),
     (Model::DaciaRed, "dacia_red.glb"),
@@ -44,11 +48,20 @@ const MODELS: [(Model, &str); 43] = [
     (Model::Ramp, "prop_ramp.glb"),
     (Model::Billboard, "prop_billboard.glb"),
     (Model::BillboardCongres, "prop_billboard_congres.glb"),
-    (Model::SkierRed, "skier_red.glb"),
-    (Model::SkierTeal, "skier_teal.glb"),
-    (Model::SkierMustard, "skier_mustard.glb"),
-    (Model::TouristPlum, "tourist_plum.glb"),
-    (Model::TouristOlive, "tourist_olive.glb"),
+    (Model::Person(Skier(Big)), "skier_big.glb"),
+    (Model::Person(Skier(Small)), "skier_small.glb"),
+    (Model::Person(Sledder), "sledder.glb"),
+    (Model::Person(Bobsledder), "bobsledder.glb"),
+    (Model::Person(Cop), "cop.glb"),
+    (Model::Person(Walker(Big)), "walker_big.glb"),
+    (Model::Person(Walker(Small)), "walker_small.glb"),
+    (Model::Person(Onlooker(Big)), "onlooker_big.glb"),
+    (Model::Person(Onlooker(Small)), "onlooker_small.glb"),
+    (Model::Person(IndoorTourist(Big)), "indoor_tourist_big.glb"),
+    (
+        Model::Person(IndoorTourist(Small)),
+        "indoor_tourist_small.glb",
+    ),
 ];
 
 #[derive(Resource)]

@@ -1,6 +1,6 @@
 //! Features are positioned by downhill distance and signed offset from the route.
 use super::catalog::property;
-use super::spawn::{spawn_property, spawn_skier, spawn_tourist};
+use super::spawn::{spawn_crowd, spawn_property, spawn_riders};
 use super::*;
 use crate::routes::District;
 use crate::state::ItemCategory;
@@ -45,7 +45,10 @@ impl Placer<'_, '_, '_> {
                 self.object(model, d, offset, yaw, 1.0);
             }
             Kind::Lift => self.lift(d),
-            Kind::School | Kind::Skiers | Kind::Guests => self.people(site, district),
+            Kind::School | Kind::Skiers | Kind::Sledders | Kind::Bobsledders => {
+                spawn_riders(self.commands, self.terrain, site, self.rng);
+            }
+            Kind::Guests => spawn_crowd(self.commands, self.terrain, site, district, self.rng),
             Kind::Parking | Kind::Orchard | Kind::FenceLine => {
                 for i in 0..count {
                     let model = self.row_item(site.kind);
@@ -66,43 +69,6 @@ impl Placer<'_, '_, '_> {
             Kind::Parking => cars[self.rng.gen_range(0..cars.len())],
             Kind::Orchard => AppleTree,
             _ => Fence,
-        }
-    }
-
-    fn people(&mut self, site: &Site, district: District) {
-        let d = f32::from(site.at);
-        let offset = f32::from(site.x);
-        let (label, value) = match district {
-            District::Summit => ("Summit Visitor", 35_000),
-            District::Village => ("Cabana Guest", 55_000),
-            District::Boulevard => ("Hotel Tourist", 75_000),
-            District::Congress => ("Congress Delegate", 120_000),
-            District::Town => ("Local Resident", 80_000),
-        };
-        for i in 0..site.count {
-            let at = d + f32::from(i) * 2.8;
-            let x = self.terrain.center_x(at) + offset;
-            if site.kind == Kind::Guests {
-                let pos = (
-                    self.terrain.center_x(d) + offset + self.rng.gen_range(-3.2..3.2),
-                    d + self.rng.gen_range(-3.0..3.0),
-                );
-                spawn_tourist(self.commands, self.terrain, pos, label, value, self.rng);
-            } else {
-                let (kind, spread) = if site.kind == Kind::School {
-                    (BystanderKind::SkiSchool, 1.3)
-                } else {
-                    (BystanderKind::Skier, 8.0)
-                };
-                spawn_skier(
-                    self.commands,
-                    self.terrain,
-                    x + self.rng.gen_range(-spread..spread),
-                    at,
-                    kind,
-                    self.rng,
-                );
-            }
         }
     }
 

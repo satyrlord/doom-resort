@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn snow_surfaces_have_a_tangent_frame_for_every_vertex() {
+    use bevy::render::mesh::VertexAttributeValues;
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    let world = app.world_mut();
+    let ball_mesh = world
+        .query_filtered::<&Mesh3d, With<Snowball>>()
+        .single(world);
+    let meshes = world.resource::<Assets<Mesh>>();
+    let chunks = &world.resource::<TerrainVisuals>().chunks;
+    assert!(!chunks.is_empty());
+    let snow = chunks.values().map(|&id| world.get::<Mesh3d>(id).unwrap());
+    for handle in snow.chain([ball_mesh]) {
+        let mesh = meshes.get(handle.id()).unwrap();
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let Some(VertexAttributeValues::Float32x4(tangents)) =
+            mesh.attribute(Mesh::ATTRIBUTE_TANGENT)
+        else {
+            panic!("missing snow tangents")
+        };
+        assert_eq!(tangents.len(), mesh.count_vertices());
+        for (&normal, &tangent) in normals.iter().zip(tangents) {
+            let tangent = Vec4::from(tangent);
+            assert_eq!(tangent.w, -1.0);
+            assert!(tangent.truncate().is_normalized());
+            assert!(tangent.truncate().dot(Vec3::from(normal)).abs() < 0.0001);
+        }
+    }
+}
+
+#[test]
 fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
     let mut app = headless_game(GameMode::Extended, 60.0);
     let initial_segments = app.world().resource::<WorldDirector>().seg_count;
@@ -81,9 +115,9 @@ fn all_spawned_ui_text_fits_the_embedded_fonts() {
         }
         for guest in world.query::<&bystanders::Bystander>().iter(world) {
             assert!(
-                guest.label.chars().all(ui::type_face::has_glyph),
+                guest.label().chars().all(ui::type_face::has_glyph),
                 "Missing glyph in guest label: {:?}",
-                guest.label
+                guest.label()
             );
         }
     }
@@ -421,6 +455,32 @@ fn the_2d_spray_tracks_the_contact_through_a_jump_and_resolution_changes() {
     app.update();
     app.update();
     assert_eq!(visible(&mut app), 0);
+}
+
+#[test]
+fn braking_into_a_hard_turn_keeps_the_whole_ball_in_a_four_by_three_view() {
+    for (mode, turn) in [
+        (GameMode::Standard, KeyCode::KeyD),
+        (GameMode::Scenic, KeyCode::KeyA),
+    ] {
+        let mut app = headless_game(mode, 60.0);
+        clear_the_piste(&mut app);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyS);
+        keys.press(turn);
+        for _ in 0..180 {
+            app.update();
+            let world = app.world_mut();
+            let camera = *world
+                .query_filtered::<&Transform, With<Camera3d>>()
+                .single(world);
+            let ball = world.query::<&Snowball>().single(world);
+            let local = camera.rotation.inverse() * (ball.pos() - camera.translation);
+            let half_angle = ((view::camera::CHASE_FOV * 0.5).tan() * 4.0 / 3.0).atan();
+            let clearance = -local.z * half_angle.sin() - local.x.abs() * half_angle.cos();
+            assert!(clearance > ball.radius, "{mode:?} at {} m", ball.d);
+        }
+    }
 }
 
 #[test]

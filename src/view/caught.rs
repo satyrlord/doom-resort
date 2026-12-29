@@ -48,6 +48,16 @@ fn large_ball_front_hits_are_not_landings() {
     }
 }
 
+fn ride_pose(guest: &Bystander, ball: &Snowball, offset: Vec3) -> Option<bool> {
+    if guest.kind.is_small() || offset.xz().length() > ball.radius + guest.kind.contact_radius() {
+        return None;
+    }
+    let legs_out = landing(ball, offset);
+    // The guest's seeded phase keeps the gag independent of gameplay random draws.
+    let occasional = guest.phase < std::f32::consts::FRAC_PI_2;
+    (legs_out || occasional).then_some(legs_out)
+}
+
 pub fn catch_guest(
     mut commands: Commands,
     mut hits: EventReader<BystanderReactionEvent>,
@@ -66,13 +76,8 @@ pub fn catch_guest(
         .filter_map(|hit| {
             let (guest, pose, scene) = guests.get(hit.entity).ok()?;
             let offset = pose.translation - hit.impact_origin;
-            if offset.xz().length() > ball.radius + Bystander::CONTACT_RADIUS {
-                return None;
-            }
-            let legs_out = landing(ball, offset);
-            // Use the guest's seeded phase so the gag never changes gameplay random draws.
-            let occasional = guest.phase < std::f32::consts::FRAC_PI_2;
-            (legs_out || occasional).then_some((legs_out, hit.entity, offset, scene))
+            let legs_out = ride_pose(guest, ball, offset)?;
+            Some((legs_out, hit.entity, offset, scene))
         })
         .max_by_key(|candidate| candidate.0);
     let Some((legs_out, entity, offset, scene)) = candidate else {
