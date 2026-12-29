@@ -5,6 +5,7 @@ use crate::bystanders::{
     BystanderKind::*,
     GuestSize::{Big, Small},
 };
+use crate::hosts::HostKind;
 use crate::routes::District;
 use bevy::prelude::*;
 use rand::{Rng, rngs::StdRng};
@@ -105,8 +106,12 @@ pub(crate) fn release_tourists(
     half: Vec3,
 ) {
     let value = match model {
-        Some(Model::CabanaLodge | Model::Chalet) => visitor_value(District::Village),
-        Some(Model::HotelPanelak | Model::SpaHotel) => visitor_value(District::Boulevard),
+        Some(Model::HotelPanelak | Model::SpaHotel | Model::Host(HostKind::Hotel, _)) => {
+            visitor_value(District::Boulevard)
+        }
+        Some(Model::CabanaLodge | Model::Chalet | Model::Host(..)) => {
+            visitor_value(District::Village)
+        }
         _ => return,
     };
     let turn = building.rotation.inverse();

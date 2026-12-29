@@ -1,6 +1,6 @@
 """
 Generate Doom Resort models and textures with Blender 5.3.1.
-See README.md for the command. Output goes to the assets folder next to tools.
+See README.md for the command. Output goes to the assets folder and src/view/sign_glyphs.json.
 
 Coordinate convention:
   - Origin at bottom-center (0, 0, 0) resting on Z = 0 in Blender (Y = 0 in Bevy).
@@ -17,7 +17,7 @@ import bpy
 
 # Blender does not put the directory of a --python script on its module path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from resort_assets import MODELS_DIR, TEX_DIR, buildings, people, props, spruce, town, treeline, vehicles
+from resort_assets import ASSETS, MODELS_DIR, TEX_DIR, buildings, hosts, people, props, spruce, town, treeline, vehicles
 from resort_assets.materials import build_materials
 from resort_assets.textures import generate_textures
 
@@ -59,6 +59,13 @@ def main():
     people.build_people(mats)
     props.build_trophies(mats)
     treeline.bake()
+
+    # The host builder replaces every scene in the file, so it runs last.
+    hosts.build_hosts(mats)
+    hosts.build_glyphs(
+        str(ASSETS.parent / "src" / "ui" / "fonts" / "DoomResort-Slogan.ttf"),
+        ASSETS.parent / "src" / "view" / "sign_glyphs.json",
+    )
 
     print("[done] Export complete.")
 

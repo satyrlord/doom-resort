@@ -1,4 +1,5 @@
 //! Editable scenery and populations, independent of fixed route geometry.
+use crate::hosts::HostKind;
 use crate::routes::{District, GameMode};
 use crate::world_gen::Model;
 use bevy::prelude::*;
@@ -38,6 +39,8 @@ pub enum Kind {
     Orchard,
     FenceLine,
     #[serde(untagged)]
+    Host(HostKind),
+    #[serde(untagged)]
     Object(Model),
 }
 
@@ -51,6 +54,9 @@ pub struct Site {
     pub yaw: i16,
     #[serde(default = "one")]
     pub count: u8,
+    /// Quality of a tourist host. Other sites have no stars.
+    #[serde(default)]
+    pub stars: u8,
 }
 
 fn one() -> u8 {
@@ -199,7 +205,8 @@ impl Site {
         let valid = (start..end).contains(&self.at)
             && (-34..=34).contains(&self.x)
             && (1..=self.kind.max_count()).contains(&self.count)
-            && (-180..=180).contains(&self.yaw);
+            && (-180..=180).contains(&self.yaw)
+            && self.stars_fit();
         if !valid || !self.fits_zone(start, end) {
             return Err(format!(
                 "Check the site at {} m in the zone from {start} to {end} m.",
@@ -207,6 +214,13 @@ impl Site {
             ));
         }
         Ok(())
+    }
+
+    fn stars_fit(&self) -> bool {
+        match self.kind {
+            Kind::Host(_) => (1..=HostKind::MAX_STARS).contains(&self.stars),
+            _ => self.stars == 0,
+        }
     }
 
     fn row_fits(&self, intervals: f32, start: u16, end: u16) -> bool {
@@ -238,7 +252,7 @@ impl Site {
 impl Kind {
     fn max_count(self) -> u8 {
         match self {
-            Kind::Object(_) | Kind::Lift => 1,
+            Kind::Object(_) | Kind::Host(_) | Kind::Lift => 1,
             Kind::Parking | Kind::FenceLine => 9,
             Kind::Orchard => 12,
             _ => 24,
@@ -303,6 +317,26 @@ mod tests {
     }
 
     #[test]
+    fn every_map_has_all_host_types_and_no_repeated_name() {
+        let maps = MapBook::default();
+        for mode in GameMode::ALL {
+            for kind in HostKind::ALL {
+                let count = maps
+                    .zones(mode)
+                    .iter()
+                    .flat_map(|z| &z.sites)
+                    .filter(|s| s.kind == Kind::Host(kind))
+                    .count();
+                let names = (0..count)
+                    .map(|i| kind.name(i))
+                    .collect::<std::collections::HashSet<_>>();
+                assert!(count > 0, "{mode:?} has no {kind:?}");
+                assert_eq!(names.len(), count, "{mode:?} repeats a {kind:?}");
+            }
+        }
+    }
+
+    #[test]
     fn reject_invalid_scenery_without_changing_the_route() {
         let map = GameMode::Direct;
         let original: serde_json::Value = serde_json::from_str(FILES[map as usize].1).unwrap();
@@ -326,6 +360,10 @@ mod tests {
             serde_json::json!({"at":0,"kind":"fence_line","x":0,"count":4,"yaw":15}),
             serde_json::json!({"at":60,"kind":"town_hall","x":0}),
             serde_json::json!({"at":60,"kind":"ramp","x":0}),
+            serde_json::json!({"at":60,"kind":"hotel","x":0}),
+            serde_json::json!({"at":60,"kind":"motel","x":0,"stars":6}),
+            serde_json::json!({"at":60,"kind":"hostel","x":0,"stars":3,"count":2}),
+            serde_json::json!({"at":60,"kind":"pine","x":0,"stars":3}),
         ] {
             let mut data = original.clone();
             data[0]["sites"][0] = site;

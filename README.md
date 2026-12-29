@@ -38,7 +38,7 @@ and keeps its speed and size.
 
 Watch for skiers, sledders and bobsledders on the piste. Walkers and onlookers
 gather beside the road. Traffic cops wave their paddles. Smash a cabana,
-chalet or hotel to reveal the indoor tourists.
+chalet, hotel, hostel, motel or pensiune to reveal the indoor tourists.
 
 **Yellow hats and stripes mean double points.** Small skiers, walkers,
 onlookers and indoor tourists move faster and are harder to hit.
@@ -247,10 +247,10 @@ The load timeout is eight seconds.
 
 ### Regenerate Blender Assets
 
-The [generator](tools/generate_assets.py) writes to `assets/models/` and
-`assets/textures/` relative to the project root. It replaces existing files
-with the same names. For a comparison, use a separate copy of the script and
-the [asset builders](tools/resort_assets/). Keep the same folder structure.
+The [generator](tools/generate_assets.py) writes to `assets/models/`,
+`assets/textures/`, and `src/view/sign_glyphs.json` relative to the project root.
+It replaces existing files with the same names. For a comparison, use a separate copy
+of the script and the [asset builders](tools/resort_assets/). Keep the same folder structure.
 
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python tools/generate_assets.py

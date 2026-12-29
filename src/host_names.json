@@ -1,0 +1,30 @@
+{
+  "hotel": [
+    "Ultima Ședere", "Fără Retur", "Avalanșa", "Veșnicia", "La Pămînt",
+    "Praf și Stele", "Somn de Veci", "Odihna Veșnică", "Fisura", "Prăbușirea",
+    "Steaua Căzătoare", "Spulberat", "La Revedere", "Adio", "Sfîrșit de Sezon",
+    "Paradis Pierdut", "Tavan Fals", "Epava", "Risipa", "Faliment",
+    "Cutremur", "Zero Absolut", "Dezastru", "Țurțurele", "Grandoman"
+  ],
+  "hostel": [
+    "Ostil", "La Grămadă", "Zece în Pat", "Ploșnița", "Șosete Ude",
+    "Fără Perne", "Sardina", "Patul lui Procust", "Cearșaf Comun", "Rucsacul Pierdut",
+    "Nu Respira", "Dușul Rece", "Sforăitul", "Igrasia", "Păduchele Vesel",
+    "Tinerețe Frîntă", "Ultimul Etaj", "Strînge Rîndul", "Somnul Rațiunii", "Cot la Cot",
+    "Adăpostul", "Șoricelul", "Paturi Căzute", "Coada la Baie", "Prosop Pierdut"
+  ],
+  "motel": [
+    "Mortal", "Stop Cardiac", "Frîna Ruptă", "Capăt de Drum", "Fundătura",
+    "Drum Închis", "Derapaj", "Ultima Curbă", "Somn la Volan", "Pana Prostului",
+    "Roata de Rezervă", "Fără Frîne", "Șanțul", "Cedează Trecerea", "Drum Bun",
+    "Sens Unic", "Psihoza", "Tractare Gratis", "Radiator Spart", "Zăpada Neagră",
+    "Nu Opri", "Accidentul", "Pietonul Distrat", "Ocolul", "Parbriz Spart"
+  ],
+  "pensiune": [
+    "Patru Scînduri", "Loc de Veci", "Coliva Dulce", "Pomana", "Ultimul Colac",
+    "Buturuga Mică", "Mămăliga Rece", "Văduva Veselă", "Ursul Flămînd", "Lupul Paznic",
+    "Vai de Noi", "Casa Căzută", "Grinda Slabă", "Coliba Strîmbă", "Liniște Deplină",
+    "Somn Ușor", "Fum și Scrum", "Vatra Stinsă", "Ghinionul", "Colțul Rece",
+    "Sub Zăpadă", "Bulgărele", "Ce-a Rămas", "La Pensie", "Urma Urmei"
+  ]
+}

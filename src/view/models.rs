@@ -6,6 +6,7 @@ use doom_resort::bystanders::{
     BystanderKind::*,
     GuestSize::{Big, Small},
 };
+use doom_resort::hosts::HostKind;
 use doom_resort::world_gen::{Cable, LampLight, Model};
 use std::collections::HashMap;
 
@@ -64,14 +65,32 @@ const MODELS: [(Model, &str); 49] = [
     ),
 ];
 
+/// The scenes for one to five stars, type by type, and then one empty sign for each type.
+const HOSTS: &str = "models/hosts.glb";
+const HOST_COUNT: usize = HostKind::ALL.len() * HostKind::MAX_STARS as usize;
+
+fn host_scenes() -> impl Iterator<Item = (Model, usize)> {
+    HostKind::ALL
+        .into_iter()
+        .flat_map(|kind| (1..=HostKind::MAX_STARS).map(move |stars| Model::Host(kind, stars)))
+        .zip(0..)
+}
+
 #[derive(Resource)]
 pub struct ResortAssets {
     scenes: HashMap<Model, Handle<Scene>>,
+    signs: [Handle<Scene>; HostKind::ALL.len()],
     point_lights: bool,
     cable: Handle<Mesh>,
     steel: Handle<StandardMaterial>,
     block: Handle<Mesh>,
     stone: Handle<StandardMaterial>,
+}
+
+impl ResortAssets {
+    pub fn sign(&self, kind: HostKind) -> Handle<Scene> {
+        self.signs[kind as usize].clone()
+    }
 }
 
 pub fn load_resort_assets(
@@ -82,17 +101,20 @@ pub fn load_resort_assets(
     mut required: ResMut<RequiredAssets>,
     software: Option<Res<crate::display::SoftwareRenderer>>,
 ) {
-    let scenes = MODELS
+    let mut load = |path: String, index: usize| {
+        let scene = asset_server.load(GltfAssetLabel::Scene(index).from_asset(path));
+        required.track(&scene);
+        scene
+    };
+    let mut scenes = MODELS
         .into_iter()
-        .map(|(model, name)| {
-            let scene =
-                asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{name}")));
-            required.track(&scene);
-            (model, scene)
-        })
-        .collect();
+        .map(|(model, name)| (model, load(format!("models/{name}"), 0)))
+        .collect::<HashMap<_, _>>();
+    scenes.extend(host_scenes().map(|(model, index)| (model, load(HOSTS.into(), index))));
+    let signs = HostKind::ALL.map(|kind| load(HOSTS.into(), HOST_COUNT + kind as usize));
     commands.insert_resource(ResortAssets {
         scenes,
+        signs,
         point_lights: software.is_none(),
         block: meshes.add(Cuboid::default()),
         stone: materials.add(Color::srgb(0.42, 0.40, 0.38)),
@@ -157,6 +179,14 @@ pub fn attach_resort_scenes(
             continue;
         }
         object.insert(SceneRoot(assets.scenes[model].clone()));
+        if *model == Model::SpaHotel {
+            // Mirror Hotel Crăpați by placing the enamel plate opposite the rooftop penthouse.
+            object.with_child((
+                Name::new("Sign"),
+                Transform::from_xyz(3.4, 17.55, 5.45).with_scale(Vec3::splat(1.25)),
+                Visibility::default(),
+            ));
+        }
         if let Some(light) = light.filter(|_| assets.point_lights) {
             let (color, intensity, range, y) = match light {
                 LampLight::Iron => (Color::srgb(1.0, 0.64, 0.29), 190_000.0, 19.0, 4.0),
@@ -194,4 +224,28 @@ fn resort_models_have_distinct_files_in_the_package() {
             "{name}"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn host_scenes_have_the_order_that_the_package_uses() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join(HOSTS);
+    let bytes = std::fs::read(path).unwrap();
+    let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let gltf: serde_json::Value = serde_json::from_slice(&bytes[20..20 + length]).unwrap();
+    let label = |kind: HostKind| format!("{kind:?}").to_lowercase();
+    let mut expected = host_scenes()
+        .map(|(model, index)| match model {
+            Model::Host(kind, stars) => format!("{index:02}_{}_{stars}", label(kind)),
+            other => panic!("{other:?} is not a host"),
+        })
+        .collect::<Vec<_>>();
+    expected.extend(
+        HostKind::ALL.map(|kind| format!("{}_sign_{}", HOST_COUNT + kind as usize, label(kind))),
+    );
+    let scenes = gltf["scenes"].as_array().unwrap();
+    let names = scenes.iter().map(|s| s["name"].as_str().unwrap());
+    assert_eq!(names.collect::<Vec<_>>(), expected);
 }

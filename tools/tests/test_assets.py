@@ -80,12 +80,77 @@ def read_png_size(path: Path):
     return struct.unpack(">II", header[16:24])
 
 
-def read_model(path):
+def read_glb(path):
     with path.open("rb") as model:
         magic, version, size, length, kind = struct.unpack("<4sIII4s", model.read(20))
         if (magic, version, kind) != (b"glTF", 2, b"JSON") or path.stat().st_size != size:
             raise ValueError(f"Invalid GLB header in {path.name}.")
-        return json.loads(model.read(length))
+        data = json.loads(model.read(length))
+        bin_len, bin_kind = struct.unpack("<I4s", model.read(8))
+        if bin_kind != b"BIN\x00":
+            raise ValueError(f"Invalid BIN chunk in {path.name}.")
+        return data, model.read(bin_len)
+
+
+def read_model(path):
+    return read_glb(path)[0]
+
+
+def read_accessor(gltf, blob, index):
+    acc = gltf["accessors"][index]
+    view = gltf["bufferViews"][acc["bufferView"]]
+    offset = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+    fmt = {5126: "f", 5123: "H", 5125: "I", 5121: "B"}[acc["componentType"]]
+    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[acc["type"]]
+    stride = view.get("byteStride", struct.calcsize(fmt) * width)
+    unpack = struct.Struct(f"<{width}{fmt}").unpack_from
+    return [unpack(blob, offset + i * stride) if width > 1 else unpack(blob, offset + i * stride)[0] for i in range(acc["count"])]
+
+
+def inv_rotate(quat, point):
+    qx, qy, qz, qw = -quat[0], -quat[1], -quat[2], quat[3]
+    tx = 2.0 * (qy * point[2] - qz * point[1])
+    ty = 2.0 * (qz * point[0] - qx * point[2])
+    tz = 2.0 * (qx * point[1] - qy * point[0])
+    return (
+        point[0] + qw * tx + (qy * tz - qz * ty),
+        point[1] + qw * ty + (qz * tx - qx * tz),
+        point[2] + qw * tz + (qx * ty - qy * tx),
+    )
+
+
+def triangle_hits_box(v0, v1, v2, low, high):
+    center = [(low[i] + high[i]) * 0.5 for i in range(3)]
+    half = [(high[i] - low[i]) * 0.5 for i in range(3)]
+    u0 = [v0[i] - center[i] for i in range(3)]
+    u1 = [v1[i] - center[i] for i in range(3)]
+    u2 = [v2[i] - center[i] for i in range(3)]
+    for i in range(3):
+        if max(u0[i], u1[i], u2[i]) < -half[i] or min(u0[i], u1[i], u2[i]) > half[i]:
+            return False
+    edges = (
+        [u1[i] - u0[i] for i in range(3)],
+        [u2[i] - u1[i] for i in range(3)],
+        [u0[i] - u2[i] for i in range(3)],
+    )
+    normal = [
+        edges[0][1] * edges[1][2] - edges[0][2] * edges[1][1],
+        edges[0][2] * edges[1][0] - edges[0][0] * edges[1][2],
+        edges[0][0] * edges[1][1] - edges[0][1] * edges[1][0],
+    ]
+    if abs(sum(normal[i] * u0[i] for i in range(3))) > sum(half[i] * abs(normal[i]) for i in range(3)):
+        return False
+    for edge in edges:
+        for axis in ((0.0, -edge[2], edge[1]), (edge[2], 0.0, -edge[0]), (-edge[1], edge[0], 0.0)):
+            proj = (
+                axis[0] * u0[0] + axis[1] * u0[1] + axis[2] * u0[2],
+                axis[0] * u1[0] + axis[1] * u1[1] + axis[2] * u1[2],
+                axis[0] * u2[0] + axis[1] * u2[1] + axis[2] * u2[2],
+            )
+            radius = half[0] * abs(axis[0]) + half[1] * abs(axis[1]) + half[2] * abs(axis[2])
+            if max(proj) < -radius or min(proj) > radius:
+                return False
+    return True
 
 
 class ModelTests(unittest.TestCase):
@@ -160,6 +225,74 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(missing, set())
                 digit_widths = {advances[cmap[ord(ch)]] for ch in "0123456789"}
                 self.assertEqual(len(digit_widths), 1)
+
+    def test_each_host_building_has_one_sign_anchor_and_a_small_budget(self):
+        data = read_model(MODELS / "hosts.glb")
+        self.assertEqual(len(data["scenes"]), 24)
+        self.assertLessEqual(len(data["materials"]), 8)
+
+        def branch(index):
+            node = data["nodes"][index]
+            return [node] + [n for child in node.get("children", []) for n in branch(child)]
+
+        for scene in data["scenes"]:
+            nodes = [n for root in scene["nodes"] for n in branch(root)]
+            anchors = [n for n in nodes if n["name"].startswith("Sign")]
+            self.assertEqual(len(anchors), 0 if "_sign_" in scene["name"] else 1, scene["name"])
+            triangles = sum(
+                data["accessors"][part["indices"]]["count"] // 3
+                for n in nodes
+                if "mesh" in n
+                for part in data["meshes"][n["mesh"]]["primitives"]
+            )
+            self.assertLessEqual(triangles, 4_500, scene["name"])
+
+    def test_host_signs_stay_clear_of_their_buildings_and_rest_on_both_posts(self):
+        data, blob = read_glb(MODELS / "hosts.glb")
+        panels = {
+            "hotel": ([-3.35, -0.10, -0.08], [3.35, 2.20, 0.14]),
+            "hostel": ([-3.35, -0.08, -0.08], [3.35, 2.15, 0.12]),
+            "motel": ([-3.45, -0.24, -0.08], [4.16, 2.34, 0.10]),
+            "pensiune": ([-3.40, -0.10, -0.07], [3.40, 2.20, 0.17]),
+        }
+        for scene in data["scenes"]:
+            if "_sign_" in scene["name"]:
+                continue
+            kind = scene["name"].split("_")[1]
+            nodes = [data["nodes"][index] for index in scene["nodes"]]
+            anchor = next(node for node in nodes if node["name"].startswith("Sign"))
+            body = next(node for node in nodes if "mesh" in node)
+            origin = anchor.get("translation", [0.0, 0.0, 0.0])
+            rotation = anchor.get("rotation", [0.0, 0.0, 0.0, 1.0])
+            panel_low, panel_high = panels[kind]
+            posts = [False, False]
+            for part in data["meshes"][body["mesh"]]["primitives"]:
+                positions = read_accessor(data, blob, part["attributes"]["POSITION"])
+                indices = read_accessor(data, blob, part["indices"])
+                for i in range(0, len(indices), 3):
+                    tri = [
+                        inv_rotate(
+                            rotation,
+                            (
+                                positions[indices[i + k]][0] - origin[0],
+                                positions[indices[i + k]][1] - origin[1],
+                                positions[indices[i + k]][2] - origin[2],
+                            ),
+                        )
+                        for k in range(3)
+                    ]
+                    self.assertFalse(
+                        triangle_hits_box(*tri, panel_low, panel_high),
+                        f"{scene['name']} clips its sign panel",
+                    )
+                    self.assertFalse(
+                        triangle_hits_box(*tri, [-3.0, 0.05, 0.08], [3.0, 2.05, 0.50]),
+                        f"{scene['name']} blocks its sign lettering",
+                    )
+                    for idx, px in enumerate((-2.4, 2.4)):
+                        if triangle_hits_box(*tri, [px - 0.08, -0.95, -0.15], [px + 0.08, 0.95, -0.01]):
+                            posts[idx] = True
+            self.assertEqual(posts, [True, True], f"{scene['name']} sign post lacks support")
 
     def test_treeline_contains_two_rows_of_four_rgba_sprites(self):
         atlas = TEXTURES / "treeline.png"

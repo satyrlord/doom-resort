@@ -41,7 +41,7 @@ fn every_route_has_all_the_outdoor_guests_and_occupied_lodging() {
                     Model::Person(kind) => {
                         people.insert(kind);
                     }
-                    Model::CabanaLodge | Model::Chalet => lodging = true,
+                    Model::Host(..) => lodging = true,
                     _ => {}
                 }
             }
@@ -804,6 +804,82 @@ fn each_map_has_distinct_scenery_and_a_crushable_town() {
                 .enumerate()
                 .all(|(j, other)| i == j || !other.contains(m))),
             "no signature asset on map {i}"
+        );
+    }
+}
+
+#[test]
+fn host_names_depend_on_the_run_seed_and_crushing_hosts_reveals_indoor_guests() {
+    use crate::bystanders::{Bystander, BystanderKind::IndoorTourist};
+    use crate::hosts::{HostKind, HostSign};
+    use crate::world_gen::Model;
+
+    let collect_hotels = |seed: u32| {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            SimulationPlugin { seed: Some(seed) },
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        app.update();
+        app.world_mut()
+            .send_event(RunCommand::Start(GameMode::Standard));
+        app.update();
+        app.update();
+        let mut seen = Vec::new();
+        for d in (0..GameMode::Standard.distance() as u32).step_by(200) {
+            ball(&mut app).d = d as f32;
+            app.update();
+            let world = app.world_mut();
+            let mut entries: Vec<_> = world
+                .query::<(&HostSign, &destructibles::Destructible, &Transform)>()
+                .iter(world)
+                .filter(|(sign, _, _)| sign.kind == HostKind::Hotel)
+                .map(|(sign, prop, tf)| {
+                    assert_eq!(sign.name, prop.name);
+                    (-tf.translation.z, sign.name)
+                })
+                .collect();
+            entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, name) in entries {
+                if !seen.contains(&name) {
+                    seen.push(name);
+                }
+            }
+        }
+        seen
+    };
+    let first = collect_hotels(1984);
+    let second = collect_hotels(1985);
+    assert!(first.len() >= 4);
+    assert_ne!(first, second);
+
+    for (kind, expected_lei) in [(HostKind::Hotel, 75_000), (HostKind::Motel, 55_000)] {
+        let mut app = headless_game(GameMode::Direct, 60.0);
+        clear_the_piste(&mut app);
+        ball(&mut app).radius = 5.0;
+        let pos = ball(&mut app).pos() - Vec3::Z * 4.0;
+        app.world_mut().spawn((
+            Model::Host(kind, 2),
+            Transform::from_translation(pos),
+            WorldEntity { spawn_d: -pos.z },
+            kind.property(2, "Test Host"),
+        ));
+        app.update();
+        let world = app.world_mut();
+        let guests: Vec<_> = world
+            .query::<&Bystander>()
+            .iter(world)
+            .map(|guest| (guest.kind, guest.lei_value))
+            .collect();
+        assert_eq!(guests.len(), 2);
+        assert!(
+            guests
+                .iter()
+                .all(|(g, lei)| matches!(g, IndoorTourist(_)) && *lei == expected_lei)
         );
     }
 }

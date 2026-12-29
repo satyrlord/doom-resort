@@ -6,6 +6,7 @@ use crate::bystanders::{Bystander, BystanderKind};
 use crate::config::{DESPAWN_BEHIND, MENU_SEED, SPAWN_AHEAD};
 use crate::content::{Biome, Kind, MapBook, Site, Zone};
 use crate::destructibles::{Arch, Destructible, GondolaCableCar, WorldEntity};
+use crate::hosts::{HostKind, HostSign};
 use crate::snowball::Snowball;
 use crate::state::AppState;
 use crate::terrain::MountainTerrain;
@@ -66,6 +67,9 @@ pub enum Model {
     BillboardCongres,
     #[serde(skip)]
     Person(BystanderKind),
+    /// A tourist host with its number of stars.
+    #[serde(skip)]
+    Host(HostKind, u8),
 }
 
 impl Model {
@@ -106,6 +110,7 @@ pub struct WorldDirector {
     pub next_d: f32,
     pub seg_count: u32,
     rng: StdRng,
+    seed: u32,
 }
 
 impl Default for WorldDirector {
@@ -120,6 +125,7 @@ impl WorldDirector {
             next_d: 0.0,
             seg_count: 0,
             rng: StdRng::seed_from_u64(u64::from(seed)),
+            seed,
         }
     }
 
@@ -136,6 +142,7 @@ impl WorldDirector {
             terrain,
             zones: book.zones(map),
             rng: &mut self.rng,
+            seed: self.seed,
         };
         while self.next_d < (player + SPAWN_AHEAD).min(map.distance()) {
             let from = self.next_d;

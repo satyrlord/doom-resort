@@ -214,6 +214,15 @@ fn bounce_cutaway(tf: &Transform, half: Vec3, canopy_radius: f32, ball: &Snowbal
     (trunk_z + ball.scoop_radius() * 1.35).min(canopy_radius)
 }
 
+fn sightline_size(prop: &Destructible, model: Option<&Model>, scale: Vec3) -> Vec3 {
+    let mut size = prop.half_extents * scale;
+    if matches!(model, Some(Model::Host(..) | Model::SpaHotel)) {
+        // Rooftop host signs rise up to ~2.8 m above the main building box.
+        size.y += 1.4 * scale.y;
+    }
+    size
+}
+
 /// Cut away scenery only while it blocks the chase view. Its collision and score stay in the simulation.
 pub fn clear_sightline(
     ball: Single<&Snowball>,
@@ -238,7 +247,7 @@ pub fn clear_sightline(
                 let trunk = bounce_cutaway(tf, prop.half_extents * scale, radius, &ball);
                 behind_branches(eye, delta, radius, h * scale.y, trunk)
             }
-            None => blocks_sightline(eye, delta, prop.half_extents * scale),
+            None => blocks_sightline(eye, delta, sightline_size(prop, model, scale)),
         };
         let visibility = if blocked {
             Visibility::Hidden
@@ -315,6 +324,33 @@ fn chase_view_keeps_the_ball_in_frame_on_bends_and_terraces() {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn low_motel_rooftop_signs_clear_the_chase_sightline() {
+    use doom_resort::hosts::HostKind;
+    use doom_resort::state::{ItemCategory, SmashSfxKind};
+    let eye = Vec3::new(0.0, 9.2, 15.8);
+    let delta = Vec3::new(0.0, 0.0, 8.0);
+    let prop = Destructible {
+        name: "Motel Mortal",
+        category: ItemCategory::Building,
+        lei_value: 320_000,
+        score_value: 720,
+        required_tier: 3,
+        half_extents: Vec3::new(5.7, 1.7, 3.2),
+        material_sfx: SmashSfxKind::Wood,
+        mass_gain: 0.15,
+        is_town_hall: false,
+    };
+    let motel = Model::Host(HostKind::Motel, 1);
+    assert!(!blocks_sightline(eye, delta, prop.half_extents));
+    assert!(blocks_sightline(
+        eye,
+        delta,
+        sightline_size(&prop, Some(&motel), Vec3::ONE)
+    ));
 }
 
 #[cfg(test)]

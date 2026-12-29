@@ -3,6 +3,7 @@ pub(crate) mod avalanche;
 pub mod camera;
 pub(crate) mod caught;
 pub mod debris;
+mod host_signs;
 mod landscape;
 mod models;
 pub(crate) mod powder;
@@ -51,6 +52,7 @@ impl Plugin for ResortViewPlugin {
                     setup_particles,
                     setup_debris_pool,
                     load_resort_assets,
+                    host_signs::setup,
                     spruce::setup,
                 ),
             )
@@ -68,6 +70,7 @@ impl Plugin for ResortViewPlugin {
                         support_buildings,
                         (
                             attach_resort_scenes,
+                            host_signs::attach_host_signs,
                             clear_sightline.after(update_camera_rig),
                         )
                             .chain(),

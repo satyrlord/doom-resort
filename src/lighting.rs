@@ -309,3 +309,10 @@ fn shadows_cover_the_largest_ball_and_keep_the_distant_splits() {
     assert!((c.bounds[2] - 260.0).abs() < 0.001);
     assert!(c.bounds.windows(2).all(|pair| pair[0] < pair[1]));
 }
+
+#[cfg(test)]
+#[test]
+fn software_shader_preserves_unlit_materials() {
+    let source = include_str!("software.wgsl");
+    assert!(source.contains("STANDARD_MATERIAL_FLAGS_UNLIT_BIT"));
+}

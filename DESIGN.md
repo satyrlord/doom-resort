@@ -373,6 +373,8 @@ panel, so the letters do not stretch.
 - **Palace:** one yellow slogan on red.
 - **Kiosk:** black Bevan on yellow between two red bands.
 - **Hotel:** wide cream letters on a blue enamel plate.
+- **Tourist hosts:** the [game](src/view/host_signs.rs) letters four empty panels. Slogan capitals show
+  the type and the name on the first line. Gold stars show the quality on the second line.
 
 ## Do's and Don'ts
 

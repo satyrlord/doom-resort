@@ -103,6 +103,20 @@ The active CPU adapter selects a [simpler lighting shader](../src/software.wgsl)
 This shader uses sunlight, ambient light, fog and emissive colors.
 The CPU renderer omits bloom and point lights. It uses one 512×512 shadow map when shadows are on.
 
+### Tourist hosts
+
+A [host](../src/hosts.rs) is a hotel, hostel, motel or pensiune with one to five stars.
+A map site gives the type and the stars, for example `"kind": "motel", "stars": 2`.
+The [name lists](../src/host_names.json) supply the names. The run seed selects the first
+name of each type. The subsequent hosts on the route take the subsequent names. To add a name, edit
+the list. A test measures each name against the panel and checks its glyphs.
+
+One [model file](../assets/models/hosts.glb) contains the 20 buildings and four empty signs.
+Each building has an empty `Sign` node. The [sign system](../src/view/host_signs.rs) puts the shared
+panel at this node and adds one mesh for the name and the stars. All lettering shares one material.
+[Blender](../tools/resort_assets/hosts.py) writes the glyph outlines to
+[sign_glyphs.json](../src/view/sign_glyphs.json).
+
 ### Mountain scenery
 
 The [terrain renderer](../src/view/terrain.rs) builds 60 m sections out to the panorama.

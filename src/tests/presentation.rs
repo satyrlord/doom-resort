@@ -868,3 +868,44 @@ fn the_crest_rolls_up_each_bank_and_stays_clear_of_the_scenery() {
         assert!(reached_bank);
     }
 }
+
+#[test]
+fn centru_de_agrement_gets_a_rooftop_sign_panel_and_lettering() {
+    use doom_resort::hosts::HostSign;
+    use doom_resort::world_gen::Model;
+
+    let mut app = headless_game(GameMode::Scenic, 60.0);
+    ball(&mut app).d = 3400.0;
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    let (spa, sign, prop) = world
+        .query::<(Entity, &Model, &HostSign, &destructibles::Destructible)>()
+        .iter(world)
+        .find_map(|(entity, model, sign, prop)| {
+            (*model == Model::SpaHotel).then_some((entity, *sign, prop.name))
+        })
+        .expect("Scenic boulevard must include Centru de Agrement Cristal with a sign");
+    assert_eq!(prop, "Centru de Agrement Cristal");
+    assert_eq!(sign.name, "Centru de Agrement\nCristal");
+    assert_eq!(sign.stars, 0);
+    let anchor = world
+        .get::<Children>(spa)
+        .unwrap()
+        .iter()
+        .copied()
+        .find(|&child| {
+            world
+                .get::<Name>(child)
+                .is_some_and(|name| name.as_str() == "Sign")
+        })
+        .expect("SpaHotel must spawn a rooftop Sign anchor");
+    assert_eq!(
+        world.get::<Visibility>(anchor),
+        Some(&Visibility::Inherited)
+    );
+    let parts = world.get::<Children>(anchor).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert!(world.get::<SceneRoot>(parts[0]).is_some());
+    assert!(world.get::<Mesh3d>(parts[1]).is_some());
+}

@@ -8,6 +8,7 @@ pub mod bystanders;
 pub mod config;
 pub mod content;
 pub mod destructibles;
+pub mod hosts;
 pub mod routes;
 pub mod scores;
 pub mod snowball;

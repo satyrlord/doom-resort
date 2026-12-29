@@ -15,6 +15,7 @@ pub(super) struct Placer<'a, 'w, 's> {
     pub terrain: &'a MountainTerrain,
     pub zones: &'a [Zone],
     pub rng: &'a mut StdRng,
+    pub seed: u32,
 }
 
 impl Placer<'_, '_, '_> {
@@ -49,6 +50,7 @@ impl Placer<'_, '_, '_> {
             Kind::Object(model) => {
                 self.object(model, d, offset, yaw, 1.0);
             }
+            Kind::Host(kind) => self.host(site, kind),
             Kind::Lift => self.lift(d),
             Kind::School | Kind::Skiers | Kind::Sledders | Kind::Bobsledders => {
                 spawn_riders(self.commands, self.terrain, site, self.rng);
@@ -65,6 +67,34 @@ impl Placer<'_, '_, '_> {
                 }
             }
         }
+    }
+
+    /// The seed selects the first name, so the names change between runs. The hosts of one
+    /// type use the subsequent names in downhill order.
+    fn host(&mut self, site: &Site, kind: HostKind) {
+        let earlier = self
+            .zones
+            .iter()
+            .flat_map(|zone| &zone.sites)
+            .take_while(|other| !std::ptr::eq(*other, site))
+            .filter(|other| other.kind == Kind::Host(kind))
+            .count();
+        let name = kind.name(self.seed as usize % 1024 + earlier);
+        let d = f32::from(site.at);
+        let x = self.terrain.center_x(d) + f32::from(site.x);
+        let entity = spawn_property(
+            self.commands,
+            Model::Host(kind, site.stars),
+            Vec3::new(x, self.terrain.height_at(x, d), -d),
+            f32::from(site.yaw).to_radians(),
+            1.0,
+            kind.property(site.stars, name),
+        );
+        self.commands.entity(entity).insert(HostSign {
+            kind,
+            stars: site.stars,
+            name,
+        });
     }
 
     fn row_item(&mut self, kind: Kind) -> Model {
@@ -91,6 +121,11 @@ impl Placer<'_, '_, '_> {
             self.terrain.height_at(x, d) - depth
         };
         let entity = spawn_property(self.commands, model, Vec3::new(x, y, -d), yaw, scale, prop);
+        self.attach_markers(entity, model);
+        entity
+    }
+
+    fn attach_markers(&mut self, entity: Entity, model: Model) {
         match model {
             Model::GrandArch => {
                 self.commands.entity(entity).insert(Arch);
@@ -101,9 +136,15 @@ impl Placer<'_, '_, '_> {
             Model::IronLamp => {
                 self.commands.entity(entity).insert(LampLight::Iron);
             }
+            Model::SpaHotel => {
+                self.commands.entity(entity).insert(HostSign {
+                    kind: HostKind::Hotel,
+                    stars: 0,
+                    name: "Centru de Agrement\nCristal",
+                });
+            }
             _ => {}
         }
-        entity
     }
 
     // The two posts are five metres apart. On a slope, seat the lower

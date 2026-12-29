@@ -201,7 +201,7 @@ const CATALOG: &[Property] = &[
     ),
     Property(
         SpaHotel,
-        "Cristal Spa",
+        "Centru de Agrement Cristal",
         Building,
         Concrete,
         [10.4, 8.4, 5.9],
