@@ -14,12 +14,13 @@ struct Hint {
     button: &'static str,
 }
 
-const HINTS: [Hint; 7] = [
+const HINTS: [Hint; 8] = [
     Hint::new("Steer", &["A", "D"], "LS"),
     Hint::new("Ram", &["W"], "RT"),
     Hint::new("Brake", &["S"], "LT"),
     Hint::new("Hop, slam", &["Space"], "A"),
     Hint::new("Drift", &["Shift"], "B"),
+    Hint::new("Avalanche", &["E"], "X"),
     Hint::new("Music", &["M"], "View"),
     Hint::new("Pause", &["Esc"], "Menu"),
 ];

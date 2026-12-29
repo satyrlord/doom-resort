@@ -168,10 +168,7 @@ mod tests {
     #[test]
     fn long_or_unsupported_titles_fit_the_pause_menu_font() {
         assert_eq!(track_label(Path::new("one track.wav"), 0), "one track");
-        assert_eq!(
-            track_label(Path::new("Poiana Brașov.mp3"), 0),
-            "Poiana Brașov"
-        );
+        assert_eq!(track_label(Path::new("Piscu Roșu.mp3"), 0), "Piscu Roșu");
         assert_eq!(track_label(Path::new("Снежок.mp3"), 1), "Custom Track 2");
         let long = track_label(Path::new(&"Ș".repeat(150)), 2);
         assert!(long.chars().count() <= 32 && long.ends_with('…'));

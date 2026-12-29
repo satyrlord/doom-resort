@@ -13,7 +13,8 @@ use super::{
 use crate::audio::AudioSettings;
 use crate::ui::{COL_BLUE, COL_INK, COL_PAPER, COL_PAPER_SHADE, COL_RED, COL_YELLOW};
 use doom_resort::config::{
-    COMBO_TIMEOUT, CRUSH_TIERS, CrushTierSpec, RAM_MAX_STAMINA, base_crush_tier,
+    AVALANCHE_RECHARGE_M, AVALANCHE_RECOVERY_M, AVALANCHE_SECS, COMBO_TIMEOUT, CRUSH_TIERS,
+    CrushTierSpec, RAM_MAX_STAMINA, base_crush_tier,
 };
 use doom_resort::content::MapBook;
 use doom_resort::snowball::Snowball;
@@ -34,7 +35,9 @@ enum HudLabel {
 enum PlayStatus {
     Zone,
     Diameter,
-    Ram,
+    Boost,
+    AvalanchePhase,
+    Avalanche,
     Speed,
     Music,
 }
@@ -45,23 +48,24 @@ enum HudBar {
     Zone,
     Diameter,
     Ram,
+    Avalanche,
 }
 
 /// The ink in the box of one tier. Its height shows the state without color.
 #[derive(Component)]
-struct TierBox {
+pub(crate) struct TierBox {
     spec: &'static CrushTierSpec,
     state: TierState,
 }
 
 /// The foot band of the crush meter. It shows only while there is a badge.
 #[derive(Component)]
-struct RamBand;
+struct BoostBand;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TierState {
     Locked,
-    Ram,
+    Temporary,
     Reached,
 }
 
@@ -70,7 +74,7 @@ impl TierState {
         if tier <= base_crush_tier(ball.radius) {
             Self::Reached
         } else if tier <= ball.effective_tier() {
-            Self::Ram
+            Self::Temporary
         } else {
             Self::Locked
         }
@@ -80,7 +84,7 @@ impl TierState {
     fn fill(self) -> Val {
         Val::Percent(match self {
             Self::Locked => 0.0,
-            Self::Ram => 50.0,
+            Self::Temporary => 50.0,
             Self::Reached => 100.0,
         })
     }
@@ -334,13 +338,13 @@ fn spawn_crush_meter(root: &mut ChildBuilder) {
                         ..default()
                     },
                 ),
-                RamBand,
+                BoostBand,
             ))
             .with_child((
                 Text::new(""),
                 slogan(20.0),
                 TextColor(COL_YELLOW),
-                HudLabel::Status(PlayStatus::Ram),
+                HudLabel::Status(PlayStatus::Boost),
             ));
     });
 }
@@ -407,6 +411,27 @@ fn spawn_speed_panel(root: &mut ChildBuilder) {
                 ram.spawn((Text::new("Ram"), text(SMALL), TextColor(COL_INK)));
                 spawn_meter(ram, Val::Px(158.0), 10.0, COL_RED, HudBar::Ram);
             });
+            body.spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                margin: UiRect::top(Val::Px(4.0)),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new("Avalanche"),
+                    text(SMALL),
+                    TextColor(COL_INK),
+                    HudLabel::Status(PlayStatus::AvalanchePhase),
+                ));
+                row.spawn((
+                    Text::default(),
+                    slogan(19.0),
+                    TextColor(COL_BLUE),
+                    HudLabel::Status(PlayStatus::Avalanche),
+                ));
+            });
+            spawn_meter(body, Val::Percent(100.0), 8.0, COL_BLUE, HudBar::Avalanche);
         });
         plate.spawn(band(COL_INK, Node::default())).with_child((
             Text::new("Resort Soundtrack [M]"),
@@ -418,8 +443,8 @@ fn spawn_speed_panel(root: &mut ChildBuilder) {
 }
 
 type TierFilter = (Without<HudRoot>, Without<HudBar>);
-type RamBandFilter = (
-    With<RamBand>,
+type BoostBandFilter = (
+    With<BoostBand>,
     Without<HudRoot>,
     Without<HudBar>,
     Without<TierBox>,
@@ -432,7 +457,7 @@ pub struct Hud<'w, 's> {
     bars: Query<'w, 's, (&'static HudBar, &'static mut Node), Without<HudRoot>>,
     labels: Query<'w, 's, (&'static HudLabel, &'static mut Text)>,
     tiers: Query<'w, 's, (&'static mut TierBox, &'static mut Node), TierFilter>,
-    ram_band: Query<'w, 's, &'static mut Node, RamBandFilter>,
+    boost_band: Query<'w, 's, &'static mut Node, BoostBandFilter>,
 }
 
 /// Only the rounded numbers and badges can change the visible text.
@@ -445,8 +470,57 @@ pub struct Readout {
     zone: usize,
     mode: GameMode,
     diameter_tenths: i32,
-    ram: &'static str,
+    boost: &'static str,
+    avalanche: AvalancheStatus,
     speed: i32,
+}
+
+#[derive(PartialEq)]
+enum AvalancheStatus {
+    Ready,
+    Active(u8),
+    Recovering(u16),
+    Charging(u16),
+}
+
+impl AvalancheStatus {
+    fn new(ball: &Snowball) -> Self {
+        if let Some(wave) = ball.avalanche() {
+            Self::Active((wave.remaining() * 10.0).ceil() as u8)
+        } else if let Some(distance) = ball.recovery_metres() {
+            Self::Recovering(distance.ceil() as u16)
+        } else if ball.avalanche_ready() {
+            Self::Ready
+        } else {
+            Self::Charging(ball.recharge_metres().ceil() as u16)
+        }
+    }
+
+    fn fraction(ball: &Snowball) -> f32 {
+        if let Some(wave) = ball.avalanche() {
+            wave.remaining() / AVALANCHE_SECS
+        } else if let Some(metres) = ball.recovery_metres() {
+            1.0 - metres / AVALANCHE_RECOVERY_M
+        } else {
+            1.0 - ball.recharge_metres() / AVALANCHE_RECHARGE_M
+        }
+    }
+
+    fn phase(&self) -> &'static str {
+        match self {
+            Self::Recovering(_) => "Ball recovery",
+            Self::Charging(_) => "Recharge",
+            _ => "Avalanche",
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Ready => "READY  [E] / X".into(),
+            Self::Active(tenths) => format!("{:.1} s", f32::from(*tenths) / 10.0),
+            Self::Recovering(metres) | Self::Charging(metres) => format!("{metres} m"),
+        }
+    }
 }
 
 impl Readout {
@@ -485,7 +559,8 @@ impl Readout {
             zone: session.mode.zone_index(ball.d),
             mode: session.mode,
             diameter_tenths: (ball.radius * 20.0).round_ties_even() as i32,
-            ram: ram_badge(ball),
+            boost: boost_badge(ball),
+            avalanche: AvalancheStatus::new(ball),
             speed: ball.speed.round_ties_even() as i32,
         }
     }
@@ -529,8 +604,8 @@ impl Hud<'_, '_> {
             };
             set_text(&mut text, &value);
         }
-        for mut band in &mut self.ram_band {
-            let display = if values.ram.is_empty() {
+        for mut band in &mut self.boost_band {
+            let display = if values.boost.is_empty() {
                 Display::None
             } else {
                 Display::Flex
@@ -541,13 +616,7 @@ impl Hud<'_, '_> {
 
     fn display_bars(&mut self, stats: &RunStats, ball: &Snowball, mode: GameMode) {
         for (bar, mut node) in &mut self.bars {
-            let percent = match bar {
-                HudBar::Combo => stats.combo_timer / COMBO_TIMEOUT,
-                HudBar::Zone => mode.progress(ball.d),
-                HudBar::Diameter => ((ball.radius - 0.9) / (5.6 - 0.9)).max(0.05),
-                HudBar::Ram => ball.ram_stamina / RAM_MAX_STAMINA,
-            };
-            let fill = Val::Percent((percent * 100.0).clamp(0.0, 100.0));
+            let fill = bar.fill(stats, ball, mode);
             if matches!(bar, HudBar::Diameter) {
                 if node.height != fill {
                     node.height = fill;
@@ -569,20 +638,37 @@ impl Hud<'_, '_> {
     }
 }
 
+impl HudBar {
+    fn fill(&self, stats: &RunStats, ball: &Snowball, mode: GameMode) -> Val {
+        let fraction = match self {
+            Self::Combo => stats.combo_timer / COMBO_TIMEOUT,
+            Self::Zone => mode.progress(ball.d),
+            Self::Diameter => ((ball.radius - 0.9) / (5.6 - 0.9)).max(0.05),
+            Self::Ram => ball.ram_stamina / RAM_MAX_STAMINA,
+            Self::Avalanche => AvalancheStatus::fraction(ball),
+        };
+        Val::Percent((fraction * 100.0).clamp(0.0, 100.0))
+    }
+}
+
 impl PlayStatus {
     fn text(&self, values: &Readout, audio: &AudioSettings, maps: &MapBook) -> String {
         match self {
             Self::Zone => values.zone_label(maps),
             Self::Diameter => format!("{:.1} m", values.diameter_tenths as f32 * 0.1),
-            Self::Ram => values.ram.to_string(),
+            Self::Boost => values.boost.to_string(),
+            Self::AvalanchePhase => values.avalanche.phase().into(),
+            Self::Avalanche => values.avalanche.label(),
             Self::Speed => format!("{} m/s", values.speed),
             Self::Music => Readout::music_label(audio),
         }
     }
 }
 
-fn ram_badge(ball: &Snowball) -> &'static str {
-    if ball.ramming {
+fn boost_badge(ball: &Snowball) -> &'static str {
+    if ball.avalanche().is_some() {
+        "AVALANCHE: ALL TIERS"
+    } else if ball.ramming {
         "RAM: +1 TIER"
     } else if ball.scooping {
         "SCOOP-DRIFT: WIDE"
@@ -621,7 +707,7 @@ fn hud_updates_the_score_zone_and_stamina_independently() {
     assert!(
         labels
             .iter(world)
-            .any(|text| text.0 == "EXTENDED   3/5   BULEVARDUL CARPAȚI")
+            .any(|text| text.0 == "EXTENDED   3/5   BULEVARDUL CRĂPAȚI")
     );
     let mut bars = world.query::<(&HudBar, &Node)>();
     assert!(

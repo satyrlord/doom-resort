@@ -72,7 +72,7 @@ pub fn catch_guest(
     let (parent, ball, transform) = *player;
     let candidate = hits
         .read()
-        .filter(|hit| !hit.is_slam)
+        .filter(|hit| !hit.is_wave)
         .filter_map(|hit| {
             let (guest, pose, scene) = guests.get(hit.entity).ok()?;
             let offset = pose.translation - hit.impact_origin;

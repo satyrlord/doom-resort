@@ -90,6 +90,7 @@ fn keyboard_and_controller_combine_held_controls_without_repeating_presses() {
     let mut gp = Gamepad::default();
     gp.digital_mut().press(GamepadButton::East);
     gp.digital_mut().press(GamepadButton::Start);
+    gp.digital_mut().press(GamepadButton::West);
     gp.analog_mut().set(GamepadButton::LeftTrigger2, 0.4);
     gp.analog_mut().set(GamepadAxis::LeftStickX, 0.57);
     let gamepad = app.world_mut().spawn(gp).id();
@@ -102,6 +103,7 @@ fn keyboard_and_controller_combine_held_controls_without_repeating_presses() {
     let drive = app.world().resource::<DriveInput>();
     assert!(input.menu_up && input.menu_left && input.menu_back && input.menu_confirm);
     assert!(drive.hop_pressed && drive.scoop_held && input.pause_pressed);
+    assert!(drive.avalanche_pressed);
 
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -116,6 +118,7 @@ fn keyboard_and_controller_combine_held_controls_without_repeating_presses() {
     let drive = app.world().resource::<DriveInput>();
     assert!(!input.menu_up && !input.menu_left && !input.menu_back && !input.menu_confirm);
     assert!(!drive.hop_pressed && drive.scoop_held && !input.pause_pressed);
+    assert!(!drive.avalanche_pressed);
     assert!((drive.steer + 0.5).abs() < 1e-6);
     assert_eq!((drive.ram, drive.brake), (1.0, 0.4));
 }

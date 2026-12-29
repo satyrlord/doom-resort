@@ -2,7 +2,7 @@
 //! anisotropy off keeps trilinear filtering for distant surfaces.
 
 use super::{Anisotropy, VideoSettings};
-use crate::view::track::SnowSurface;
+use crate::view::{track::SnowSurface, treeline::Treeline};
 use bevy::image::{ImageFilterMode, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::{
@@ -49,6 +49,7 @@ fn refresh_material_bindings(
     surfaces: Res<Assets<SnowSurface>>,
     mut bindings: EventWriter<AssetEvent<StandardMaterial>>,
     mut ground: EventWriter<AssetEvent<SnowSurface>>,
+    (trees, mut foliage): (Res<Assets<Treeline>>, EventWriter<AssetEvent<Treeline>>),
     mut update: Local<FilterUpdate>,
 ) {
     if !update.changed(&settings) {
@@ -67,6 +68,9 @@ fn refresh_material_bindings(
     }
     for (id, _) in surfaces.iter() {
         ground.send(AssetEvent::Modified { id });
+    }
+    for (id, _) in trees.iter() {
+        foliage.send(AssetEvent::Modified { id });
     }
 }
 
@@ -273,6 +277,8 @@ mod tests {
         app.init_resource::<VideoSettings>()
             .init_resource::<Assets<StandardMaterial>>()
             .init_resource::<Assets<SnowSurface>>()
+            .init_resource::<Assets<Treeline>>()
+            .add_event::<AssetEvent<Treeline>>()
             .add_event::<AssetEvent<SnowSurface>>()
             .add_event::<AssetEvent<StandardMaterial>>()
             .add_event::<AssetEvent<Image>>()
@@ -286,6 +292,10 @@ mod tests {
             metallic_roughness_texture: Some(default()),
             ..default()
         });
+        let trees = app
+            .world_mut()
+            .resource_mut::<Assets<Treeline>>()
+            .add(Treeline { atlas: default() });
         let piste = app
             .world_mut()
             .resource_mut::<Assets<SnowSurface>>()
@@ -298,6 +308,13 @@ mod tests {
             app.world_mut().resource_mut::<VideoSettings>().anisotropy = filter;
             app.update();
             let world = app.world_mut();
+            assert_eq!(
+                world
+                    .resource_mut::<Events<AssetEvent<Treeline>>>()
+                    .drain()
+                    .collect::<Vec<_>>(),
+                vec![AssetEvent::Modified { id: trees.id() }]
+            );
             assert_eq!(
                 world
                     .resource_mut::<Events<AssetEvent<SnowSurface>>>()

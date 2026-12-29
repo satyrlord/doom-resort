@@ -1,3 +1,6 @@
+mod avalanche;
+mod piste;
+
 use super::common::*;
 use crate::*;
 use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
@@ -201,7 +204,7 @@ fn ski_school_bonus_applies_only_to_the_seventh_pupil_in_a_run() {
             entity,
             impact_origin: Vec3::ZERO,
             impact_velocity: Vec3::ZERO,
-            is_slam: false,
+            is_wave: false,
         });
         app.update();
         total += lei;
@@ -423,7 +426,7 @@ fn the_same_seed_repeats_a_tumble_even_after_a_long_pause() {
             entity,
             impact_origin: Vec3::ZERO,
             impact_velocity: -Vec3::Z,
-            is_slam: false,
+            is_wave: false,
         };
         world.send_event(hit.clone());
         world.send_event(hit);

@@ -190,6 +190,7 @@ fn printed_text_stays_readable_on_every_ink() {
         (COL_GREY, COL_PAPER),
         (COL_RED, COL_PAPER),
         (COL_PAPER, COL_RED),
+        (COL_BLUE, COL_PAPER),
         (COL_PAPER, COL_BLUE),
         (COL_PAPER, COL_INK),
         (COL_YELLOW, COL_INK),

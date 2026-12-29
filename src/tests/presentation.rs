@@ -464,53 +464,66 @@ fn check_spruces(software: bool) {
 }
 
 #[test]
-fn the_2d_spray_tracks_the_contact_through_a_jump_and_resolution_changes() {
-    use bevy::render::camera::{CameraUpdateSystem, ManualTextureViews, camera_system};
-    use bevy::window::{PrimaryWindow, WindowCreated, WindowResized, WindowScaleFactorChanged};
+fn spray_lingers_after_takeoff_then_resumes_on_landing_and_freezes_in_pause() {
+    use bevy::pbr::NotShadowCaster;
+    use view::powder::Puff;
     let mut app = headless_game(GameMode::Extended, 60.0);
     clear_the_piste(&mut app);
-    app.world_mut().spawn((Window::default(), PrimaryWindow));
-    app.init_resource::<ManualTextureViews>()
-        .add_event::<WindowCreated>()
-        .add_event::<WindowResized>()
-        .add_event::<WindowScaleFactorChanged>()
-        .add_systems(
-            PostUpdate,
-            camera_system::<Projection>.in_set(CameraUpdateSystem),
-        );
     let visible = |app: &mut App| {
         let world = app.world_mut();
         world
-            .query_filtered::<&Node, (With<ImageNode>, Without<Mesh3d>)>()
+            .query_filtered::<(&Transform, &Visibility), (
+                With<Puff>,
+                With<Mesh3d>,
+                With<NotShadowCaster>,
+                Without<Node>,
+            )>()
             .iter(world)
-            .filter(|node| node.display == Display::Flex)
-            .count()
+            .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+            .map(|(pose, _)| *pose)
+            .collect::<Vec<_>>()
     };
-    app.update();
-    assert_eq!(visible(&mut app), 24);
+    for _ in 0..30 {
+        app.update();
+    }
+    let fan = visible(&mut app);
+    assert!(!fan.is_empty());
+    let center = ball(&mut app).pos();
+    for side in [-1.0, 1.0] {
+        assert!(
+            fan.iter()
+                .any(|pose| (pose.translation.x - center.x) * side > 0.6)
+        );
+    }
     tap(&mut app, KeyCode::Space);
     assert!(!ball(&mut app).grounded);
-    assert_eq!(visible(&mut app), 0);
+    assert!(!visible(&mut app).is_empty());
+    for _ in 0..30 {
+        app.update();
+    }
+    assert!(visible(&mut app).is_empty());
     for _ in 0..180 {
         app.update();
         if ball(&mut app).grounded {
             break;
         }
     }
-    assert_eq!(visible(&mut app), 24);
+    app.update();
+    assert!(!visible(&mut app).is_empty());
     tap(&mut app, KeyCode::Escape);
     app.update();
+    let paused = visible(&mut app);
     for scale in [display::RenderScale::Half, display::RenderScale::Full] {
         app.world_mut()
             .resource_mut::<display::VideoSettings>()
             .scale = scale;
         app.update();
-        assert_eq!(visible(&mut app), 24);
+        assert_eq!(visible(&mut app), paused);
     }
     app.world_mut().send_event(RunCommand::MainMenu);
     app.update();
     app.update();
-    assert_eq!(visible(&mut app), 0);
+    assert!(visible(&mut app).is_empty());
 }
 
 #[test]
@@ -681,7 +694,7 @@ fn bouncing_off_a_tall_conifer_hides_its_overhanging_branches_immediately() {
                 Visibility::Inherited,
                 WorldEntity { spawn_d: d + 8.0 },
                 destructibles::Destructible {
-                    name: "Carpathian Spruce",
+                    name: "Crapathian Spruce",
                     category: ItemCategory::Nature,
                     lei_value: 20_000,
                     score_value: 150,
@@ -736,4 +749,122 @@ fn menu_sweep_keeps_terrain_chunks_past_the_panorama_radius() {
         "chunk edge at {farthest_d} m stopped inside panorama at {} m",
         cam_d + 580.0
     );
+}
+
+#[test]
+fn the_avalanche_mesh_stays_on_the_slope_and_disappears_on_restart() {
+    use view::avalanche::Crest;
+    for software in [false, true] {
+        let mut app = desktop_fixture(60.0, software);
+        app.world_mut()
+            .send_event(RunCommand::Start(GameMode::Scenic));
+        app.update();
+        app.update();
+        clear_the_piste(&mut app);
+        let id = {
+            let world = app.world_mut();
+            world.query_filtered::<Entity, With<Crest>>().single(world)
+        };
+        let visible = |app: &App| *app.world().get::<Visibility>(id).unwrap() != Visibility::Hidden;
+        assert!(!visible(&app));
+        tap(&mut app, KeyCode::KeyE);
+        tap(&mut app, KeyCode::Space);
+        for _ in 0..28 {
+            app.update();
+        }
+        assert!(visible(&app));
+        let player = ball(&mut app);
+        assert!(!player.grounded);
+        let reach = player.avalanche().unwrap().reach();
+        let pos = player.pos();
+        let world = app.world();
+        let crest = world.get::<Transform>(id).unwrap().translation;
+        assert_eq!(crest.xz(), pos.xz());
+        assert!(crest.y < pos.y - 2.0);
+        let handle = world.get::<Mesh3d>(id).unwrap().id();
+        let mesh = |app: &App| {
+            let mesh = app.world().resource::<Assets<Mesh>>().get(handle).unwrap();
+            let normals = mesh
+                .attribute(Mesh::ATTRIBUTE_NORMAL)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            assert!(normals.iter().all(|n| Vec3::from_array(*n).is_normalized()));
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+                .to_vec()
+        };
+        let shape = mesh(&app);
+        let extent = shape
+            .iter()
+            .map(|p| Vec3::from_array(*p).xz().length())
+            .fold(0.0, f32::max);
+        assert!((reach..reach * 1.07).contains(&extent));
+        tap(&mut app, KeyCode::Escape);
+        app.update();
+        let fov = |world: &mut World| {
+            let Projection::Perspective(lens) = world
+                .query_filtered::<&Projection, With<Camera3d>>()
+                .single(world)
+            else {
+                panic!("Perspective camera")
+            };
+            lens.fov
+        };
+        assert!(fov(app.world_mut()) > view::camera::CHASE_FOV);
+        let frozen = mesh(&app);
+        assert_ne!(shape, frozen);
+        for _ in 0..6 {
+            app.update();
+        }
+        assert_eq!(mesh(&app), frozen);
+        assert!(visible(&app));
+        app.world_mut().send_event(RunCommand::Restart);
+        app.update();
+        assert!(!visible(&app));
+        assert_eq!(fov(app.world_mut()), view::camera::CHASE_FOV);
+        app.update();
+        assert!(ball(&mut app).avalanche_ready());
+        assert!(!visible(&app));
+    }
+}
+
+#[test]
+fn the_crest_rolls_up_each_bank_and_stays_clear_of_the_scenery() {
+    use doom_resort::terrain::MountainTerrain;
+    use view::avalanche::Crest;
+    for side in [-1.0, 1.0] {
+        let mut app = headless_game(GameMode::Extended, 60.0);
+        clear_the_piste(&mut app);
+        let terrain = app.world().resource::<MountainTerrain>();
+        let d = 230.0;
+        let x = terrain.center_x(d) + side * (config::PISTE_HALF_WIDTH - config::MAX_RADIUS);
+        let y = terrain.height_at(x, d);
+        ball(&mut app).stage(GameMode::Extended, x, y, d, config::MAX_RADIUS);
+        tap(&mut app, KeyCode::KeyE);
+        for _ in 0..30 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let (pose, handle) = world
+            .query_filtered::<(&Transform, &Mesh3d), With<Crest>>()
+            .single(world);
+        let terrain = world.resource::<MountainTerrain>();
+        let mesh = world.resource::<Assets<Mesh>>().get(handle.id()).unwrap();
+        let vertices = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let mut reached_bank = false;
+        for &vertex in vertices {
+            let p = pose.transform_point(vertex.into());
+            let across = p.x - terrain.center_x(-p.z);
+            assert!(across.abs() <= config::PISTE_HALF_WIDTH + 2.0);
+            reached_bank |= side * across > config::PISTE_HALF_WIDTH;
+        }
+        assert!(reached_bank);
+    }
 }

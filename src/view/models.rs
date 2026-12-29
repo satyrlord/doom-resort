@@ -9,7 +9,7 @@ use doom_resort::bystanders::{
 use doom_resort::world_gen::{Cable, LampLight, Model};
 use std::collections::HashMap;
 
-const MODELS: [(Model, &str); 47] = [
+const MODELS: [(Model, &str); 49] = [
     (Model::DaciaCream, "dacia_cream.glb"),
     (Model::DaciaBlue, "dacia_blue.glb"),
     (Model::DaciaRed, "dacia_red.glb"),
@@ -45,6 +45,8 @@ const MODELS: [(Model, &str); 47] = [
     (Model::Fence, "prop_fence.glb"),
     (Model::Ramp, "prop_ramp.glb"),
     (Model::Billboard, "prop_billboard.glb"),
+    (Model::BillboardProst, "prop_billboard_prost.glb"),
+    (Model::BillboardAterizat, "prop_billboard_aterizat.glb"),
     (Model::BillboardCongres, "prop_billboard_congres.glb"),
     (Model::Person(Skier(Big)), "skier_big.glb"),
     (Model::Person(Skier(Small)), "skier_small.glb"),

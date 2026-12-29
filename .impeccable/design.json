@@ -232,7 +232,7 @@
       "name": "Damage Report",
       "kind": "card",
       "description": "The signature paper form. It has no shadow today, and it is the only surface that is permitted one.",
-      "html": "<div class=\"ds-report\"><div class=\"ds-report-head\"><span>PROCES-VERBAL DE DAUNE</span><b>NR. 1984</b></div><div class=\"ds-report-body\"><div class=\"ds-report-row\"><span>1 × Hotel</span><span>12,000 LEI</span></div><div class=\"ds-report-row\"><span>1 × Bench</span><span>400 LEI</span></div><div class=\"ds-report-total\"><span>Total damage</span><b>12,400 LEI</b></div><div class=\"ds-report-stamp\">AVIZ FAVORABIL!</div></div></div>",
+      "html": "<div class=\"ds-report\"><div class=\"ds-report-head\"><span>PROCES-VERBAL DE DAUNE</span><b>NR. 113-1984</b></div><div class=\"ds-report-body\"><div class=\"ds-report-row\"><span>1 × Hotel</span><span>12,000 LEI</span></div><div class=\"ds-report-row\"><span>1 × Bench</span><span>400 LEI</span></div><div class=\"ds-report-total\"><span>Total damage</span><b>12,400 LEI</b></div><div class=\"ds-report-stamp\">AVIZ FAVORABIL!</div></div></div>",
       "css": ".ds-report{box-sizing:border-box;font-family:'DoomResort Text',Archivo,sans-serif;font-stretch:90%;font-weight:600;font-size:18px;line-height:1.2;max-width:940px;background:#efe6cd;color:#1a1714;border:2px solid #1a1714}.ds-report-head{font-family:'DoomResort Slab',Bevan,serif;font-weight:400;font-size:34px;line-height:1.2;display:flex;justify-content:space-between;padding:8px 24px;background:#bf1f26;color:#efe6cd}.ds-report-head b{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:30px;line-height:1.2;}.ds-report-body{display:flex;flex-direction:column;gap:4px;padding:14px 24px}.ds-report-row,.ds-report-total{display:flex;justify-content:space-between;align-items:center}.ds-report-total{margin-top:4px;border-top:2px solid #1a1714}.ds-report-total b{font-family:'DoomResort Slogan',Archivo,sans-serif;font-stretch:62%;font-weight:850;font-size:42px;line-height:1.2;color:#bf1f26}.ds-report-stamp{font-family:'DoomResort Slab',Bevan,serif;font-weight:400;font-size:22px;line-height:1.2;align-self:center;margin-top:14px;padding:4px 14px;border:3px solid #bf1f26;color:#bf1f26;transform:rotate(-3deg)}",
       "refersTo": "damage-report"
     }
@@ -322,6 +322,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "4290b0152567272811c91095998acc3876a16bdf37d9ce1a6bb0dbf66a479d12"
+    "digest": "145599e5c2131a698bf5bbe8585a2c275ea30c5cf70cdba303a429e076dd813f"
   }
 }

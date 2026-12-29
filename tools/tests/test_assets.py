@@ -161,6 +161,11 @@ class ModelTests(unittest.TestCase):
                 digit_widths = {advances[cmap[ord(ch)]] for ch in "0123456789"}
                 self.assertEqual(len(digit_widths), 1)
 
+    def test_treeline_contains_two_rows_of_four_rgba_sprites(self):
+        atlas = TEXTURES / "treeline.png"
+        self.assertEqual(read_png_size(atlas), (4 * 512, 2 * 768))
+        self.assertEqual(atlas.read_bytes()[24:26], bytes([8, 6]))
+
     def test_the_ball_has_its_own_snow_maps(self):
         for channel in ("albedo", "normal"):
             ball = TEXTURES / f"ball_{channel}.png"
@@ -183,10 +188,28 @@ class ModelTests(unittest.TestCase):
         for role in ("sledder", "bobsledder", "cop"):
             self.assertGreater(height(role), 1.0)
 
+    def test_visitors_share_one_vertex_coloured_cloth_per_model(self):
+        names = ["cop", "sledder", "bobsledder"]
+        for role in ("skier", "walker", "onlooker", "indoor_tourist"):
+            names.extend([f"{role}_big", f"{role}_small"])
+        total = 0
+        for name in names:
+            model = read_model(MODELS / f"{name}.glb")
+            materials = model["materials"]
+            total += len(materials)
+            parts = model["meshes"][0]["primitives"]
+            cloth = [part for part in parts if materials[part["material"]]["name"] == "WinterCloth"]
+            self.assertEqual(len(cloth), 1, name)
+            self.assertIn("COLOR_0", cloth[0]["attributes"], name)
+        # Each StandardMaterial consumes six slots in the D3D12 sampler heap.
+        self.assertLessEqual(total, 46)
+
     def test_resort_sign_textures_match_their_panel_dimensions(self):
         expected = {
             "sign_arch.png": (1024, 252),
             "sign_welcome.png": (768, 360),
+            "sign_prost.png": (768, 360),
+            "sign_aterizat.png": (768, 360),
             "sign_congres.png": (768, 360),
             "sign_palat.png": (1024, 248),
             "sign_mici.png": (768, 210),

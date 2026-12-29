@@ -1,7 +1,7 @@
 [
   {
     "district": "summit",
-    "name": "SUBTELEFERIC",
+    "name": "CALEA TELEFRICILOR",
     "biome": "ridge",
     "season": "winter",
     "hour": 8,
@@ -18,7 +18,6 @@
       {"at": 74, "x": -5, "kind": "school", "count": 11},
       {"at": 77, "x": -25, "kind": "outcrop", "yaw": 72},
       {"at": 88, "x": -26, "kind": "spruce_tall"},
-      {"at": 99, "x": 19, "kind": "billboard", "yaw": -24},
       {"at": 101, "x": -32, "kind": "outcrop", "yaw": 86},
       {"at": 105, "x": -16, "kind": "spruce_tall"},
       {"at": 121, "x": 23, "kind": "spruce_tall"},
@@ -74,7 +73,7 @@
       {"at": 655, "x": -23, "kind": "outcrop"},
       {"at": 673, "x": -23, "kind": "spruce_small"},
       {"at": 674, "x": 25, "kind": "outcrop"},
-      {"at": 690, "x": -21, "kind": "billboard", "yaw": 20},
+      {"at": 690, "x": -21, "kind": "billboard_aterizat", "yaw": 20},
       {"at": 697, "x": 28, "kind": "spruce_tall"},
       {"at": 707, "x": -26, "kind": "outcrop"},
       {"at": 718, "x": 25, "kind": "outcrop", "yaw": -90},
@@ -126,7 +125,6 @@
       {"at": 1305, "x": 25, "kind": "spruce_small"},
       {"at": 1309, "x": -9, "kind": "fence_line", "count": 4, "yaw": -16},
       {"at": 1331, "x": 8, "kind": "skiers", "count": 9},
-      {"at": 1360, "x": 23, "kind": "billboard"},
       {"at": 1360, "x": -22, "kind": "outcrop"},
       {"at": 1402, "x": -13, "kind": "guests", "count": 6},
       {"at": 1422, "x": 14, "kind": "lamp"},

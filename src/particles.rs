@@ -2,6 +2,7 @@
 
 use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::render::primitives::Aabb;
 use rand::Rng;
 
 use doom_resort::config::MAX_PARTICLES;
@@ -33,6 +34,8 @@ pub struct SlamRing {
 
 #[derive(Resource)]
 pub struct ParticleAssets {
+    snow_mesh: Handle<Mesh>,
+    paper_mesh: Handle<Mesh>,
     pub ring_mesh: Handle<Mesh>,
     pub snow_mat: Handle<StandardMaterial>,
     pub ring_mat: Handle<StandardMaterial>,
@@ -50,7 +53,8 @@ pub fn setup_particles(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let cube_mesh = meshes.add(Cuboid::new(0.45, 0.45, 0.45));
+    let snow_mesh = meshes.add(Sphere::new(0.20).mesh().ico(0).expect("icosahedron"));
+    let paper_mesh = meshes.add(Cuboid::new(0.37, 0.018, 0.16));
     let ring_mesh = meshes.add(slam_torus());
     let snow_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.96, 0.98, 1.0),
@@ -87,10 +91,12 @@ pub fn setup_particles(
         let e = commands
             .spawn((
                 NotShadowCaster,
-                Mesh3d(cube_mesh.clone()),
+                Mesh3d(snow_mesh.clone()),
                 MeshMaterial3d(snow_mat.clone()),
                 Transform::from_xyz(0.0, -500.0, 0.0),
                 Visibility::Hidden,
+                // Bevy retains the first bounds when a pool slot changes between snow and confetti.
+                Aabb::from_min_max(Vec3::splat(-0.20), Vec3::splat(0.20)),
                 Particle {
                     vel: Vec3::ZERO,
                     life: 0.0,
@@ -106,6 +112,8 @@ pub fn setup_particles(
 
     spawn_snowfall(&mut commands);
     commands.insert_resource(ParticleAssets {
+        snow_mesh,
+        paper_mesh,
         ring_mesh,
         snow_mat,
         ring_mat,
@@ -122,6 +130,7 @@ pub fn spawn_snow_bursts(
         &mut Transform,
         &mut Visibility,
         &mut Particle,
+        &mut Mesh3d,
         &mut MeshMaterial3d<StandardMaterial>,
     )>,
 ) {
@@ -131,7 +140,7 @@ pub fn spawn_snow_bursts(
             let slot = assets.next_slot;
             assets.next_slot = (assets.next_slot + 1) % assets.pool.len();
             let ent = assets.pool[slot];
-            if let Ok((mut tf, mut vis, mut p, mut mat)) = q.get_mut(ent) {
+            if let Ok((mut tf, mut vis, mut p, mut mesh, mut mat)) = q.get_mut(ent) {
                 let offset = Vec3::new(
                     rng.gen_range(-ev.spread * 0.4..ev.spread * 0.4),
                     rng.gen_range(0.0..ev.spread * 0.25),
@@ -145,11 +154,14 @@ pub fn spawn_snow_bursts(
                 };
                 tf.scale = Vec3::splat(s);
                 *vis = Visibility::Visible;
-                mat.0 = if ev.confetti {
-                    assets.confetti_mats[rng.gen_range(0..assets.confetti_mats.len())].clone()
+                if ev.confetti {
+                    mesh.0 = assets.paper_mesh.clone();
+                    mat.0 =
+                        assets.confetti_mats[rng.gen_range(0..assets.confetti_mats.len())].clone();
                 } else {
-                    assets.snow_mat.clone()
-                };
+                    mesh.0 = assets.snow_mesh.clone();
+                    mat.0 = assets.snow_mat.clone();
+                }
                 p.vel = ev.velocity
                     + Vec3::new(
                         rng.gen_range(-ev.spread..ev.spread),
@@ -312,4 +324,36 @@ fn slam_ring_has_a_valid_tube_and_unit_outer_radius() {
     let ring = slam_torus();
     assert!(ring.minor_radius > 0.0 && ring.inner_radius() > 0.0);
     assert_eq!(ring.outer_radius(), 1.0);
+}
+
+#[cfg(test)]
+#[test]
+fn particle_pool_bounds_enclose_both_snow_and_confetti_meshes() {
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Startup, setup_particles);
+    app.update();
+    let world = app.world();
+    let assets = world.resource::<ParticleAssets>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let bounds = world.get::<Aabb>(assets.pool[0]).unwrap();
+    let half = Vec3::from(bounds.half_extents);
+    for handle in [&assets.snow_mesh, &assets.paper_mesh] {
+        let points = meshes
+            .get(handle)
+            .unwrap()
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        for &point in points {
+            assert!(
+                Vec3::from_array(point)
+                    .abs()
+                    .cmple(half + Vec3::splat(1e-5))
+                    .all()
+            );
+        }
+    }
 }

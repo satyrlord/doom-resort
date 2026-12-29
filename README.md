@@ -15,7 +15,7 @@ the desktop plugins, and the tests for each.
 
 ## Features
 
-Choose a descent from Postăvaru into the fictional town of Piscu Roșu.
+Choose a descent from Blănaru into the fictional town of Piscu Roșu.
 The times are estimates. Brake for a tight turn or use Ram to get there sooner.
 
 | Map | Distance | Time | Route |
@@ -29,6 +29,12 @@ Each zone picks up speed. On Extended, you can flatten the sports palace
 and keep rolling into town. Smash houses, garages, orchards and parked Dacias.
 Crush **Primăria** (town hall) for a bonus and a celebration at the finish line.
 If you miss, you still finish at the same distance.
+
+Aim for fences, benches, streetlamps and bus shelters to keep the combo alive.
+A tree pays a flat 10 points and adds 2,000 or 4,000 lei to the damage report.
+It gives you no growth, Ram stamina or combo time.
+Trees beyond the edges of the 80 m piste are scenery. The ball slides along each edge
+and keeps its speed and size.
 
 Watch for skiers, sledders and bobsledders on the piste. Walkers and onlookers
 gather beside the road. Traffic cops wave their paddles. Smash a cabana,
@@ -55,6 +61,7 @@ They count once towards the combo. The damage in lei stays the same.
 | Ram (`+1` Crush Tier) | `RT` (analog) | `W` / Up |
 | Hop / Mid-Air Ground-Slam | `A` | `Space` |
 | Wide Scoop-Drift | `B` | `Shift` |
+| Avalanche | `X` | `E` |
 | Pause Menu | `Start` | `Esc` |
 | Switch Music Source | `Select` | `M` |
 | Move menu focus | Left Stick / D-Pad | `W` / `A` / `S` / `D` or arrow keys |
@@ -67,6 +74,24 @@ dual-motor rumble.
 Press Hop once to jump. Press it again in the air to slam.
 If Ram stamina is empty, release the trigger or key. Press it again after some stamina
 returns.
+
+A bounce off an oversized object costs up to 6% of your radius.
+A bounce cannot reduce the radius below 0.95 m.
+
+### Avalanche
+
+Each run starts with one avalanche ready. Press `E` or Xbox `X` to release it.
+Steer as usual. For four seconds, the wave crushes every tier in reach, including **Primăria**.
+The snow follows the ground even when you jump. Guests tumble clear.
+
+The wave takes 40% of the ball’s radius. The blue meter shows the time left.
+Each hit counts once and pays the usual points. Small guests still pay double.
+
+1. **Ball recovery** returns the snow gradually over the next 500 m.
+   Ordinary growth stops during the wave and recovery.
+   If you bounce during recovery, you keep the size penalty.
+2. **Recharge** takes another 500 m. The ball grows normally again.
+3. When the meter shows **READY**, press the button again for another avalanche.
 
 ### Video options
 

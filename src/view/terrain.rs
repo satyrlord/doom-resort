@@ -28,6 +28,7 @@ pub struct AlpineRing {
 pub struct TerrainVisuals {
     pub snow_material: Handle<SnowSurface>,
     pub scenery: Handle<StandardMaterial>,
+    pub treeline: Handle<super::treeline::Treeline>,
     pub limestone: Handle<StandardMaterial>,
     pub software: bool,
     pub chunks: HashMap<i32, Entity>,
@@ -191,7 +192,7 @@ fn surface_color(zone: &Zone, u: f32, d: f32, junction: f32, plaza: f32) -> [f32
     };
     let road = color.lerp(Vec3::new(0.52, 0.54, 0.57), junction * (1.0 - edge));
     let stone = Vec3::new(0.61, 0.63, 0.68) + ripples * 0.07;
-    let color = road.lerp(stone, plaza * (1.0 - edge));
+    let color = road.lerp(stone, plaza * (1.0 - edge)) - landscape::forest_shade(zone, u, d);
     Color::srgb(color.x, color.y, color.z)
         .to_linear()
         .to_f32_array()
@@ -335,7 +336,7 @@ impl AlpineRing {
     }
 }
 
-fn append_grid_row(indices: &mut Vec<u32>, row: usize, stride: usize) {
+pub(super) fn append_grid_row(indices: &mut Vec<u32>, row: usize, stride: usize) {
     for column in 0..stride - 1 {
         let a = (row * stride + column) as u32;
         let b = a + 1;
@@ -406,21 +407,20 @@ fn spawn_chunk(
         MeshMaterial3d(visuals.limestone.clone()),
         bevy::pbr::NotShadowCaster,
     ));
-    // Both levels must fade from the same world origin. Bevy measures the
-    // shader's distance from the transform, not from individual vertices.
-    let d = start + CHUNK_LENGTH * 0.5;
-    let (x, y) = terrain.mode.route().position(d);
-    let origin = Vec3::new(x, y, -d);
     entity.with_children(|root| {
-        for (trees, range) in banks.trees {
+        for grove in banks.trees {
             let mut forest = root.spawn((
-                Mesh3d(meshes.add(trees.translated_by(-origin))),
-                MeshMaterial3d(visuals.scenery.clone()),
-                Transform::from_translation(origin),
-                range,
+                Mesh3d(meshes.add(grove.mesh)),
+                MeshMaterial3d(visuals.treeline.clone()),
+                grove.bounds,
+                bevy::pbr::NotShadowCaster,
             ));
             if visuals.software {
-                forest.insert(bevy::pbr::NotShadowCaster);
+                forest.insert(bevy::render::view::visibility::VisibilityRange {
+                    start_margin: 0.0..0.0,
+                    end_margin: 420.0..465.0,
+                    use_aabb: true,
+                });
             }
         }
     });

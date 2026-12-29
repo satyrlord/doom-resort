@@ -1,7 +1,7 @@
 [
   {
     "district": "summit",
-    "name": "PÂRTIA SULINAR",
+    "name": "PÎRTIA BULĂNAR",
     "biome": "fir_wood",
     "season": "winter",
     "hour": 10,
@@ -22,7 +22,6 @@
       {"at": 128, "x": 14, "kind": "fence_line", "count": 3, "yaw": 32},
       {"at": 132, "x": -26, "kind": "snow_fir"},
       {"at": 154, "x": -8, "kind": "skiers", "count": 5},
-      {"at": 176, "x": -22, "kind": "billboard", "yaw": 35},
       {"at": 207, "x": 16, "kind": "spruce_tall"},
       {"at": 230, "x": 0, "kind": "lift"},
       {"at": 252, "x": -18, "kind": "guests", "count": 4},
@@ -65,8 +64,8 @@
       {"at": 700, "x": 18, "kind": "snow_fir"},
       {"at": 713, "x": -8, "kind": "fence_line", "count": 4, "yaw": 15},
       {"at": 721, "x": 20, "kind": "snow_fir"},
-      {"at": 728, "x": -16, "kind": "snow_fir"},
-      {"at": 747, "x": -19, "kind": "billboard", "yaw": 18},
+      {"at": 728, "x": -28, "kind": "snow_fir"},
+      {"at": 747, "x": -19, "kind": "billboard_aterizat", "yaw": 18},
       {"at": 748, "x": 18, "kind": "snow_fir"},
       {"at": 758, "x": -17, "kind": "snow_fir"},
       {"at": 770, "x": 17, "kind": "snow_fir"},
@@ -122,7 +121,6 @@
       {"at": 1384, "x": -19, "kind": "spruce_tall"},
       {"at": 1396, "x": 18, "kind": "spruce_tall"},
       {"at": 1403, "x": -22, "kind": "spruce_tall"},
-      {"at": 1418, "x": -12, "kind": "billboard"},
       {"at": 1418, "x": 16, "kind": "snow_fir"},
       {"at": 1427, "x": -19, "kind": "snow_fir"},
       {"at": 1434, "x": -9, "kind": "guests", "count": 6},
@@ -132,7 +130,8 @@
       {"at": 1457, "x": 11, "kind": "skirack"},
       {"at": 1478, "x": -7, "kind": "lada_niva", "yaw": 22},
       {"at": 1496, "x": 17, "kind": "fence_line", "count": 4},
-      {"at": 1514, "x": -17, "kind": "spruce_tall"}
+      {"at": 1514, "x": -17, "kind": "spruce_tall"},
+      {"at": 1532, "x": -12, "kind": "billboard_prost", "yaw": 16}
     ]
   },
   {
@@ -281,7 +280,6 @@
       {"at": 2448, "x": -10, "kind": "bench"},
       {"at": 2459, "x": 13, "kind": "lada_niva", "yaw": 176},
       {"at": 2462, "x": 27, "kind": "garage", "yaw": -18},
-      {"at": 2467, "x": -22, "kind": "billboard", "yaw": 30},
       {"at": 2468, "x": -9, "kind": "lada_niva", "yaw": 176},
       {"at": 2483, "x": -28, "kind": "cabana_lodge", "yaw": 55},
       {"at": 2484, "x": 8, "kind": "guests", "count": 4},

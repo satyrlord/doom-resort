@@ -78,6 +78,8 @@ def build_props(mats):
         bb.export(fname)
 
     build_bb(mats["sign_welcome"], "prop_billboard.glb")
+    build_bb(mats["sign_prost"], "prop_billboard_prost.glb")
+    build_bb(mats["sign_aterizat"], "prop_billboard_aterizat.glb")
     build_bb(mats["sign_congres"], "prop_billboard_congres.glb")
 
 

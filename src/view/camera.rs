@@ -64,9 +64,12 @@ fn finish_view(ball: &Snowball, remaining: f32, position: Vec3, look: Vec3) -> (
 }
 
 pub(crate) fn chase_view(terrain: &MountainTerrain, ball: &Snowball) -> (Vec3, Vec3) {
-    let back = 6.0 + ball.radius * 4.9;
-    let up = 2.8 + ball.radius * 2.35;
-    let ahead = 22.0 + ball.radius * 2.8;
+    // Keep the crest and the smaller ball in view as snow moves between them.
+    let surge = ball.avalanche().map_or(0.0, |wave| wave.strength());
+    let radius = ball.radius + (ball.full_radius() - ball.radius) * surge;
+    let back = 6.0 + radius * 4.9 + surge * 3.0;
+    let up = 2.8 + radius * 2.35 + surge * 3.8;
+    let ahead = 22.0 + radius * 2.8;
     let center = terrain.center_x(ball.d);
     let lateral = ball.x - center;
     // Follow the bend without swinging the camera towards the opposite bank
@@ -76,7 +79,7 @@ pub(crate) fn chase_view(terrain: &MountainTerrain, ball: &Snowball) -> (Vec3, V
     let eye = Vec3::new(eye_x, eye_y, -ball.d + back);
     let look_d = ball.d + ahead;
     let look_x = terrain.center_x(look_d) + lateral * 0.92;
-    let look_y = terrain.height_at(look_x, look_d) + 1.7 + ball.radius * 0.85;
+    let look_y = terrain.height_at(look_x, look_d) + 1.7 + radius * 0.85;
     (eye, Vec3::new(look_x, look_y, -look_d))
 }
 
@@ -99,6 +102,14 @@ fn frame_ball(camera: &mut Transform, target: Vec3, ball: &Snowball) {
     let arc = (ball.radius / local.yz().length()).min(1.0).asin();
     let bottom = (-local.y).atan2(-local.z) + arc;
     camera.rotate_local_x((CHASE_FOV * 0.42 - bottom).min(0.0));
+}
+
+fn chase_fov(ball: &Snowball) -> f32 {
+    if ball.ramming || ball.avalanche().is_some() {
+        58.0_f32.to_radians()
+    } else {
+        CHASE_FOV
+    }
 }
 
 pub fn update_camera_rig(
@@ -135,6 +146,11 @@ pub fn update_camera_rig(
     let (eye, look) = chase_view(&terrain, ball);
     let (target_pos, target_look) = finish_view(ball, session.finale_timer, eye, look);
 
+    let zoom = if rig.initialized {
+        1.0 - (-5.0 * dt).exp()
+    } else {
+        1.0
+    };
     if !rig.initialized {
         rig.pos = target_pos;
         rig.look = target_look;
@@ -164,12 +180,7 @@ pub fn update_camera_rig(
     frame_ball(&mut tf, rig.look + shake_offset * 0.3, ball);
 
     if let Projection::Perspective(ref mut p) = *proj {
-        let desired_fov = if ball.ramming {
-            58.0_f32.to_radians()
-        } else {
-            CHASE_FOV
-        };
-        p.fov += (desired_fov - p.fov) * (1.0 - (-5.0 * dt).exp());
+        p.fov += (chase_fov(ball) - p.fov) * zoom;
     }
 }
 
@@ -182,18 +193,7 @@ fn blocks_sightline(eye: Vec3, delta: Vec3, size: Vec3) -> bool {
     (ray.x - delta.x).abs() < width + 1.0 && ray.y < delta.y + 2.0 * size.y + 1.0
 }
 
-// The collision box covers the trunk. Use the outer branches for the camera,
-// including when the view cuts diagonally across a tree after a tight turn.
-fn canopy(model: Option<&Model>) -> Option<(f32, f32)> {
-    match model? {
-        Model::SpruceSmall => Some((1.92, 5.78)),
-        Model::SpruceTall => Some((3.78, 12.08)),
-        Model::Pine => Some((4.54, 12.2)),
-        Model::SnowFir => Some((2.68, 10.1)),
-        _ => None,
-    }
-}
-
+// Use the full branch width when the view cuts across a tree in a turn.
 fn behind_branches(eye: Vec3, delta: Vec3, radius: f32, height: f32, trunk: f32) -> bool {
     if eye.z <= 0.0 || delta.z <= -trunk {
         return false;
@@ -232,7 +232,7 @@ pub fn clear_sightline(
     for (tf, prop, model, mut visible) in &mut objects {
         let delta = tf.translation - origin;
         let scale = tf.scale.abs();
-        let blocked = match canopy(model) {
+        let blocked = match model.and_then(Model::canopy) {
             Some((r, h)) => {
                 let radius = r * scale.x.max(scale.z);
                 let trunk = bounce_cutaway(tf, prop.half_extents * scale, radius, &ball);
@@ -253,7 +253,7 @@ pub fn clear_sightline(
 #[test]
 fn wide_branches_clear_the_view_on_a_bounce_and_after_a_pass() {
     let eye = Vec3::new(4.0, 6.0, 11.0);
-    let (r, h) = canopy(Some(&Model::SpruceTall)).unwrap();
+    let (r, h) = Model::SpruceTall.canopy().unwrap();
     let blocked = |delta, trunk| behind_branches(eye, delta, r, h, trunk);
     assert!(blocked(Vec3::new(-1.6, -1.0, 6.0), 0.0));
     let contact = Vec3::new(0.0, -1.0, -1.0);

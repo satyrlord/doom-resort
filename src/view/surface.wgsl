@@ -8,9 +8,12 @@
 @fragment
 fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     var surface = pbr_input_from_standard_material(input, front);
-    // Keep the grazing sun from turning the shallow grooming marks into stripes.
-    surface.N = normalize(mix(surface.world_normal, surface.N, 0.24));
+    let mark = imprint(input.world_position.xyz);
+    // Packed snow loses the grooming marks and has a smoother, icy surface.
+    let groomed = mix(surface.world_normal, surface.N, 0.24 * (1.0 - mark.compaction));
+    surface.N = track_normal(groomed, mark);
+    surface.material.base_color *= vec4(mark.tint, 1.0);
+    surface.material.perceptual_roughness = mix(surface.material.perceptual_roughness, 0.39, mark.compaction);
     let light = apply_pbr_lighting(surface);
-    let color = imprint(input.world_position.xyz, light.rgb);
-    return main_pass_post_lighting_processing(surface, vec4(color, light.a));
+    return main_pass_post_lighting_processing(surface, light);
 }

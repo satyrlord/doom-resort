@@ -259,7 +259,7 @@ def build_hottub(mats):
 
 def build_palace_finale(mats):
     b = AssetBuilder("palace_finale")
-    # Monumental 36m wide x 28m deep x 20m tall Palatul Sporturilor de Iarna '84
+    # Monumental 36m wide x 28m deep x 20m tall Palatul Sporturilor
     # Sweeping ceremonial entrance plinth & steps facing -Y
     b.box((36.0, 26.0, 2.4), (0, 1.0, 1.2), mats["concrete_dark"], bevel=0.10, uv_scale=0.14, name="plinth")
     for s in range(5):

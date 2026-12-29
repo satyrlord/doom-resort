@@ -3,12 +3,9 @@
 mod forest;
 mod ridges;
 
-use bevy::{
-    prelude::*,
-    render::{mesh::PrimitiveTopology, view::visibility::VisibilityRange},
-};
+use bevy::{prelude::*, render::mesh::PrimitiveTopology};
 use doom_resort::{
-    config::{CHUNK_LENGTH, TERRAIN_HALF_WIDTH},
+    config::{CHUNK_LENGTH, PISTE_HALF_WIDTH, TERRAIN_HALF_WIDTH},
     content::{Biome, MapBook, Season, Zone},
     terrain::MountainTerrain,
 };
@@ -155,9 +152,16 @@ fn crags(
     }
 }
 
+/// Cool the snow under dense stands without a second shadow pass.
+pub(super) fn forest_shade(zone: &Zone, u: f32, d: f32) -> Vec3 {
+    let edge = ((u.abs() - PISTE_HALF_WIDTH) / 12.0).clamp(0.0, 1.0);
+    let density = forest::density(u, d) * f32::from(zone.trees_per_100m) / 40.0;
+    Vec3::new(0.16, 0.12, 0.06) * edge * density
+}
+
 pub(super) struct Landscape {
     pub stone: Mesh,
-    pub trees: Vec<(Mesh, VisibilityRange)>,
+    pub trees: Vec<forest::Grove>,
 }
 
 pub(super) fn banks(
@@ -167,17 +171,16 @@ pub(super) fn banks(
     software: bool,
 ) -> Landscape {
     let mut mesh = Facets::default();
-    let mut trees = forest::Woods {
-        near: (!software).then(Facets::default),
-        far: Facets::default(),
-    };
+    let mut trees = Vec::with_capacity(2);
     let mut uv = Vec::new();
-    let mut rng = StdRng::seed_from_u64(u64::from(start.to_bits()) + terrain.mode as u64);
+    let seed = u64::from(start.to_bits()) + terrain.mode as u64;
+    let mut rng = StdRng::seed_from_u64(seed);
     for side in [-1.0, 1.0] {
+        let mut woods = forest::Woods::default();
         let first = mesh.positions.len();
         crags(&mut mesh, terrain, maps, &mut rng, start, side);
         let ridge = mesh.positions.len();
-        ridges::build(&mut mesh, terrain, maps, start, side, software);
+        ridges::build(&mut mesh, &mut woods, terrain, maps, start, side, software);
         // Project the beds uphill on both sides. High peaks use finer grain.
         for (i, &[x, y, z]) in mesh.positions.iter().enumerate().skip(first) {
             let scale = if i < ridge { 24.0 } else { 13.0 };
@@ -186,15 +189,23 @@ pub(super) fn banks(
                 (0.12 * z - y - side * x * 0.68) / scale,
             ]);
         }
-        forest::grove(&mut trees, terrain, maps, &mut rng, start, side);
+        // Forest detail must not change the rocks on the opposite bank.
+        let mut plants = StdRng::seed_from_u64(seed ^ (u64::from(side.to_bits()) << 32));
+        forest::grove(
+            &mut woods,
+            terrain,
+            maps,
+            &mut plants,
+            start,
+            side,
+            software,
+        );
+        trees.extend(woods.finish());
     }
     let stone = mesh
         .mesh()
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-    Landscape {
-        stone,
-        trees: trees.meshes(),
-    }
+    Landscape { stone, trees }
 }
 
 #[cfg(test)]
@@ -210,26 +221,45 @@ mod tests {
     }
 
     #[test]
-    fn simpler_forests_keep_the_same_trunks_and_outer_tips() {
+    fn each_bank_uses_one_sprite_batch_with_four_triangles_per_tree() {
+        use bevy::render::mesh::VertexAttributeValues;
         let terrain = MountainTerrain::new(GameMode::Extended);
         let maps = MapBook::default();
-        let woods = banks(&terrain, &maps, 240.0, false).trees;
-        let cpu = banks(&terrain, &maps, 240.0, true).trees;
-        assert_eq!((woods.len(), cpu.len()), (2, 1));
-        assert_eq!(woods[0].1.end_margin, woods[1].1.start_margin);
-        assert_eq!(cpu[0].1.start_margin, 0.0..0.0);
-        let points = |tree: &Mesh| {
-            positions(tree)
-                .iter()
-                .map(|&p| p.map(f32::to_bits))
-                .collect::<std::collections::HashSet<_>>()
-        };
-        let near = points(&woods[0].0);
-        let far = points(&woods[1].0);
-        assert!(far.is_subset(&near));
-        assert!(points(&cpu[0].0).is_subset(&far));
-        assert!(woods[1].0.count_vertices() < woods[0].0.count_vertices());
-        assert!(cpu[0].0.count_vertices() < woods[1].0.count_vertices());
+        for cpu in [false, true] {
+            let woods = banks(&terrain, &maps, 240.0, cpu).trees;
+            assert_eq!(woods.len(), 2);
+            for grove in woods {
+                let mesh = grove.mesh;
+                let p = positions(&mesh);
+                assert_eq!(p.len() % 6, 0);
+                assert_eq!(mesh.indices().unwrap().len(), p.len() * 2);
+                for part in p.as_chunks::<6>().0 {
+                    assert!(
+                        part.iter()
+                            .all(|v| v[0] == part[0][0] && v[2] == part[0][2])
+                    );
+                    assert!(part[4][1] > part[0][1]);
+                }
+                let Some(VertexAttributeValues::Float32x2(uv)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+                else {
+                    panic!("missing atlas coordinates")
+                };
+                assert!(uv.iter().flatten().all(|n| (0.0..=1.0).contains(n)));
+                let Some(VertexAttributeValues::Float32x2(offsets)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+                else {
+                    panic!("missing card offsets")
+                };
+                for (&point, &[offset, _]) in p.iter().zip(offsets) {
+                    let center = Vec3::from(grove.bounds.center);
+                    let extent = Vec3::from(grove.bounds.half_extents);
+                    let delta = (Vec3::from_array(point) - center).abs()
+                        + Vec3::new(offset.abs(), 0.0, offset.abs());
+                    assert!(delta.cmple(extent + Vec3::splat(1e-4)).all());
+                }
+            }
+        }
     }
 
     #[test]
@@ -262,15 +292,25 @@ mod tests {
             for chunk in 0..=(mode.distance() / CHUNK_LENGTH).ceil() as i32 {
                 let Landscape { stone, trees } =
                     banks(&terrain, &maps, chunk as f32 * CHUNK_LENGTH, false);
-                for mesh in [stone]
-                    .into_iter()
-                    .chain(trees.into_iter().map(|(mesh, _)| mesh))
-                {
-                    for &[x, y, z] in positions(&mesh) {
-                        assert!(
-                            y.is_finite() && (x - terrain.center_x(-z)).abs() > 52.0,
-                            "{mode:?} at {x}, {z}"
-                        );
+                for &[x, y, z] in positions(&stone) {
+                    assert!(y.is_finite() && (x - terrain.center_x(-z)).abs() > 52.0);
+                }
+                for grove in trees {
+                    use bevy::render::mesh::VertexAttributeValues;
+                    let Some(VertexAttributeValues::Float32x2(offsets)) =
+                        grove.mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+                    else {
+                        panic!("missing card offsets")
+                    };
+                    for (&[x, y, z], &[width, _]) in positions(&grove.mesh).iter().zip(offsets) {
+                        for dz in [-width.abs(), 0.0, width.abs()] {
+                            assert!(
+                                y.is_finite()
+                                    && (x - terrain.center_x(-z + dz)).abs() - width.abs()
+                                        > doom_resort::config::PISTE_HALF_WIDTH,
+                                "{mode:?} at {x}, {z}"
+                            );
+                        }
                     }
                 }
             }

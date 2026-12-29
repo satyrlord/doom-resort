@@ -15,6 +15,10 @@ pub const RAM_MAX_STAMINA: f32 = 4.0;
 pub const RAM_RECHARGE_RATE: f32 = 1.65;
 pub const RAM_DRAIN_RATE: f32 = 1.0;
 
+pub const AVALANCHE_SECS: f32 = 4.0;
+pub const AVALANCHE_RECOVERY_M: f32 = 500.0;
+pub const AVALANCHE_RECHARGE_M: f32 = 500.0;
+
 pub const START_RADIUS: f32 = 0.98;
 pub const MAX_RADIUS: f32 = 6.2;
 
@@ -76,7 +80,8 @@ pub fn effective_crush_tier(radius: f32, ramming: bool) -> u8 {
 }
 
 pub fn oversize_bounce_radius(radius: f32) -> f32 {
-    (radius * 0.94).max(0.95)
+    // A recovering ball can already be smaller than the bounce floor.
+    (radius * 0.94).max(0.95).min(radius)
 }
 
 #[cfg(test)]

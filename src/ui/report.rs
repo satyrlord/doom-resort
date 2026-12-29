@@ -78,7 +78,11 @@ pub fn spawn_report_ui(mut commands: Commands) {
                                 slab(34.0),
                                 TextColor(COL_PAPER),
                             ));
-                            head.spawn((Text::new("NR. 1984"), slogan(30.0), TextColor(COL_PAPER)));
+                            head.spawn((
+                                Text::new("NR. 113-1984"),
+                                slogan(30.0),
+                                TextColor(COL_PAPER),
+                            ));
                         });
 
                     paper.spawn((

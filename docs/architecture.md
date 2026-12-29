@@ -28,7 +28,7 @@ input devices, interface, renderer and sound.
 The `GameSet` sequence orders the Bevy systems in `Update`.
 
 1. **Input** maps physical controls to `DriveInput` and `MenuInput`.
-   Hop is a single press. Steering, brake, Ram and Scoop-Drift are held inputs.
+   Hop and Avalanche fire once per press. Hold the controls for steering, brake, Ram and Scoop-Drift.
 2. **Controls** reads the active screen and sends `RunCommand` or `AudioAction`.
    Screenshot capture disables this set.
 3. **Reset** advances the game clock and processes the run command.
@@ -48,6 +48,19 @@ Crossing the line takes priority over Pause in the same frame.
 A town hall hit sets a flag. At the line, the flag starts a 3.5-second celebration.
 The score clock stops at the line. A miss goes directly to Report.
 The sports palace is a regular landmark on Extended.
+
+The [avalanche](../src/snowball/avalanche.rs) uses the game clock and the distance along the route.
+It stores the initial radius and suspends growth from rolling, impacts and guest reactions.
+The property system checks the wave against each rotated footprint.
+Direct hits, slams and the wave share one collision pass per target.
+The passenger system skips guests that a wave sweeps away.
+A slam outside the crest still uses the normal tier, including the Ram bonus.
+
+After four seconds of play, the ball recovers the displaced snow over 500 m.
+Bounces during recovery reduce the target radius by the actual impact loss.
+Ordinary growth resumes during the next 500 m of recharge.
+The finish line and Finish Run both return any remaining snow.
+A reset clears the wave and restores the charge.
 Bevy applies the next state at the next state transition.
 
 On entry to Report, `ScoreSet` records the run and attempts the save.
@@ -98,10 +111,22 @@ each side of the centre line. Beyond that point, the renderer adds snowdrifts an
 limestone ledges. The [ridges](../src/view/landscape/ridges.rs) stay fixed as the
 panorama follows the camera. The renderer retains the last stretch of valley for the finish orbit.
 
-Each section groups the [outer forest](../src/view/landscape/forest.rs) into one mesh
-per detail level. The graphics card blends the two levels between 194 and 218 m.
-The CPU draws simpler crowns and fewer ridge segments. It omits the outer forest
-from the shadow map. Decorative scenery has no collision shapes and uses a separate random stream.
+The ball stays inside the 40 m boundaries on either side of the centre line.
+The simulation checks the radius after movement and growth. Contact with the
+boundary cancels outward motion. The downhill speed and radius stay the same.
+
+Each bank batches the [outer forest](../src/view/landscape/forest.rs) into one mesh per section.
+[Blender](../tools/resort_assets/treeline.py) renders four spruces with and without snow.
+The [tree shader](../src/view/treeline.wgsl) turns each sprite around its trunk to face the camera.
+Each sprite uses four triangles. Both renderers use depth testing, sunlight, and fog.
+These trees have no collision shapes and do not cast shadows. The CPU also uses fewer ridge segments.
+
+The [placement code](../src/world_gen/placement.rs) samples each tree before it checks the boundary.
+This keeps the random sequence for later placements intact. A tree on the piste pays a flat 10 points.
+It adds damage to the report and does not start or extend a combo. It gives no growth or Ram stamina.
+Each billboard design appears at most once per map, at a landing, entrance, junction or gazebo.
+The lower post sits 20 cm below the snow. The placement code keeps random trees clear of
+the 22 m approach in front of the sign.
 
 The [spruces on the piste](../src/view/spruce.rs) keep their collision shapes at all distances.
 The [Blender generator](../tools/resort_assets/spruce.py) uses one branch layout for
@@ -119,13 +144,27 @@ If the branches block the view of the ball, the renderer temporarily hides the c
 
 ### Snow and effects
 
-Both renderers draw [ambient snow](../src/particles.rs) and [powder spray](../src/view/powder.rs)
-as 2D layers below the HUD. Impacts and debris stay in the 3D scene.
+Both renderers draw [ambient snow](../src/particles.rs) below the HUD.
+The [powder spray](../src/view/powder.rs) uses the depth of the 3D scene.
+Each puff starts at ground contact and continues along its path when the ball turns or jumps.
+The [avalanche crest](../src/view/avalanche.rs) follows the terrain at the current wave radius.
+The CPU uses fewer vertices and particles.
+
+The [debris pool](../src/view/debris.rs) reuses meshes for broken wood, branches, masonry,
+glass, body panels and tyres. Each type of fragment has its own drag and rebound.
+Vertex colours match the paint on the struck vehicle. The fragments share three materials
+to limit sampler use on DirectX 12.
+
+The [guest builder](../tools/resort_assets/people.py) stores fabric colours on the vertices.
+Each guest has one cloth material. The yellow trim, goggles and metal parts keep separate materials.
+The eleven models use 46 material slots in total.
+
 The [texture generator](../tools/resort_assets/textures.py) makes separate colour and
 normal maps for the ball and the groomed piste. The graphics card uses mesh tangents
 to orient these normal maps. Terrain chunks share the same tangent at each common vertex.
 The [snow track](../src/view/track.rs) records ground contact every half metre.
-The [surface shader](../src/view/track.wgsl) reads this fixed-size history to shade the track.
+The [surface shader](../src/view/track.wgsl) uses this history to tilt the normals along each ridge.
+The graphics card also reduces the roughness of the packed centre.
 
 ## Change a screen
 

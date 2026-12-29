@@ -132,6 +132,13 @@ impl Plugin for SimulationPlugin {
             .add_systems(PostUpdate, finish_run)
             .add_systems(OnEnter(AppState::FinaleClimax), celebrate)
             .add_systems(
+                OnEnter(AppState::Report),
+                |mut ball: Single<&mut Snowball>, terrain: Res<MountainTerrain>| {
+                    // Finish Run can cut a paused wave short.
+                    ball.finish_avalanche(&terrain);
+                },
+            )
+            .add_systems(
                 Update,
                 celebration_bursts
                     .in_set(GameSet::Simulate)

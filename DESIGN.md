@@ -162,7 +162,8 @@ on paper.
 ### Primary
 
 - **Poster Red** (#bf1f26): the focus band, the head of the menu poster, Pause, Options, and the
-  damage report, the score, the total damage, the stamp, and the fill of each meter.
+  damage report, the score, the total damage, the stamp, and the fill of the score, zone, diameter,
+  and Ram meters.
 
 ### Secondary
 
@@ -171,8 +172,8 @@ on paper.
 
 ### Tertiary
 
-- **Notice Blue** (#1f4f7d): the zone plate and the head of High Scores. It marks information about
-  the place, not an action.
+- **Notice Blue** (#1f4f7d): the zone plate, the head of High Scores, and the Avalanche status and
+  meter.
 
 ### Neutral
 
@@ -202,7 +203,7 @@ A unit test in [src/ui/mod.rs](src/ui/mod.rs) requires 4.5:1 for each pair excep
 | --- | --- |
 | Printing Ink on Paper | 14.4:1 |
 | Printing Ink on Poster Yellow | 10.5:1 |
-| Paper on Notice Blue | 6.8:1 |
+| Notice Blue on Paper, and Paper on Notice Blue | 6.8:1 |
 | Worn Ink on Paper | 6.0:1 |
 | Poster Red on Paper, and Paper on Poster Red | 4.9:1 |
 | Poster Yellow on Poster Red, title only (116px and more) | 3.6:1 |
@@ -267,7 +268,7 @@ High Scores opens at the top right, and the key table is at the bottom right.
 - Score, lei, guests, and combo: top left
 - Zone, progress, and popups: top center
 - Crush-O-Meter: right edge
-- Speed, Ram stamina, and music: bottom left
+- Speed, Ram stamina, Avalanche, and music: bottom left
 
 **Damage report:** the run figures and the stamp are on the left. The damage and its total are on
 the right. The five best records are below, then the actions, then the issuer line.
@@ -338,8 +339,9 @@ caps separate the devices. It is in the main menu only.
 - **Score notice:** score in red, then lei and guests. The combo is yellow on the black foot band.
 - **Zone plate:** the zone name on blue above a progress meter.
 - **Crush-O-Meter:** a diameter gauge beside the five tiers. The box of a tier is empty for locked,
-  half full for the active Ram tier, and full for reached.
-- **Ram band:** the black foot of the Crush-O-Meter. It appears only during Ram or Scoop-Drift.
+  half full for a temporary Ram or Avalanche tier, and full for reached.
+- **Boost band:** the black foot of the Crush-O-Meter. It appears only during Ram, Scoop-Drift, or
+  Avalanche.
 
 ### Popups
 
@@ -363,7 +365,7 @@ The signature component. It is the punchline, delivered as paperwork.
 
 ### Signs in the resort
 
-[tools/build_signs.py](tools/build_signs.py) draws the six signs. Their inks are darker than the
+[tools/build_signs.py](tools/build_signs.py) draws the nine signs. Their inks are darker than the
 interface inks, because the light on the snow makes them pale. Each image has the proportions of its
 panel, so the letters do not stretch.
 

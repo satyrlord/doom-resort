@@ -172,7 +172,7 @@ def generate_textures():
     tex["awning_albedo"] = save_png(awn, os.path.join(TEX_DIR, "awning_albedo.png"), "sRGB")
 
     # 6. Resort signs from tools/build_signs.py
-    for name in ("sign_arch", "sign_welcome", "sign_congres", "sign_palat", "sign_mici", "sign_hotel", "sign_primaria"):
+    for name in ("sign_arch", "sign_welcome", "sign_prost", "sign_aterizat", "sign_congres", "sign_palat", "sign_mici", "sign_hotel", "sign_primaria"):
         tex[name] = bpy.data.images.load(os.path.join(TEX_DIR, f"{name}.png"))
 
     # 7. Stone Masonry Base texture (256x256)

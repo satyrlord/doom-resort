@@ -2,13 +2,18 @@
 use super::catalog::property;
 use super::spawn::{spawn_crowd, spawn_property, spawn_riders};
 use super::*;
+use crate::config::PISTE_HALF_WIDTH;
 use crate::routes::District;
 use crate::state::ItemCategory;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+const SIGN_HALF_WIDTH: f32 = 3.5;
+const SIGN_APPROACH: f32 = 22.0;
+
 pub(super) struct Placer<'a, 'w, 's> {
     pub commands: &'a mut Commands<'w, 's>,
     pub terrain: &'a MountainTerrain,
+    pub zones: &'a [Zone],
     pub rng: &'a mut StdRng,
 }
 
@@ -74,13 +79,17 @@ impl Placer<'_, '_, '_> {
 
     fn object(&mut self, model: Model, d: f32, offset: f32, yaw: f32, scale: f32) -> Entity {
         let x = self.terrain.center_x(d) + offset;
-        let mut y = self.terrain.height_at(x, d);
         let prop = property(model);
-        if model == Model::Outcrop {
-            y -= 3.8;
-        } else if matches!(prop.category, ItemCategory::Nature) {
-            y -= 0.18 * scale;
-        }
+        let y = if model.is_billboard() {
+            self.billboard_base(x, d, yaw, scale)
+        } else {
+            let depth = match (model, prop.category) {
+                (Model::Outcrop, _) => 3.8,
+                (_, ItemCategory::Nature) => 0.18 * scale,
+                _ => 0.0,
+            };
+            self.terrain.height_at(x, d) - depth
+        };
         let entity = spawn_property(self.commands, model, Vec3::new(x, y, -d), yaw, scale, prop);
         match model {
             Model::GrandArch => {
@@ -95,6 +104,14 @@ impl Placer<'_, '_, '_> {
             _ => {}
         }
         entity
+    }
+
+    // The two posts are five metres apart. On a slope, seat the lower
+    // post below the surface and let the uphill one sit deeper in the snow.
+    fn billboard_base(&self, x: f32, d: f32, yaw: f32, scale: f32) -> f32 {
+        let (sin, cos) = yaw.sin_cos();
+        let ground = |side: f32| self.terrain.height_at(x + side * cos, d + side * sin);
+        ground(-2.5 * scale).min(ground(2.5 * scale)) - 0.2
     }
 
     fn lift(&mut self, d: f32) {
@@ -141,8 +158,54 @@ impl Placer<'_, '_, '_> {
             let x = side * self.rng.gen_range(min + fringe..72.0);
             let yaw = self.rng.gen_range(0.0..TAU);
             let scale = self.rng.gen_range(0.78..1.61);
-            self.object(model, d, x, yaw, scale);
+            // Sample the complete placement before clipping it. Skipping a
+            // backdrop tree must not change the next car, rider or fence.
+            if x.abs() <= PISTE_HALF_WIDTH
+                && !self.blocks_sign(model, scale, d, x)
+                && !self.blocks_ramp(model, scale, d, x)
+            {
+                self.object(model, d, x, yaw, scale);
+            }
         }
+    }
+
+    fn blocks_ramp(&self, model: Model, scale: f32, d: f32, offset: f32) -> bool {
+        let half = property(model).half_extents * scale;
+        let reach = half.x.hypot(half.z);
+        let x = self.terrain.center_x(d) + offset;
+        self.terrain.ramps.iter().any(|r| {
+            d + reach > r.d_start - 3.5
+                && d - reach < r.d_start + r.length + 3.5
+                && (x - r.x).abs() < r.half_w + reach
+        })
+    }
+
+    fn blocks_sign(&self, model: Model, scale: f32, d: f32, offset: f32) -> bool {
+        let radius = model.canopy().map_or(0.0, |(r, _)| r * scale);
+        // Check the whole approach, even if it crosses a zone boundary.
+        let reach = (SIGN_HALF_WIDTH + radius).hypot(SIGN_APPROACH + radius);
+        self.zones.iter().any(|zone| {
+            let first = zone.sites.partition_point(|s| f32::from(s.at) < d - reach);
+            zone.sites[first..]
+                .iter()
+                .take_while(|s| f32::from(s.at) <= d + reach)
+                .any(|s| {
+                    let Kind::Object(board) = s.kind else {
+                        return false;
+                    };
+                    board.is_billboard() && self.in_front_of_board(s, d, offset, radius)
+                })
+        })
+    }
+
+    fn in_front_of_board(&self, site: &Site, d: f32, offset: f32, radius: f32) -> bool {
+        let at = f32::from(site.at);
+        let x = self.terrain.center_x(d) + offset - self.terrain.center_x(at) - f32::from(site.x);
+        let (sin, cos) = f32::from(site.yaw).to_radians().sin_cos();
+        let across = x * cos + (d - at) * sin;
+        let uphill = x * sin - (d - at) * cos;
+        across.abs() < SIGN_HALF_WIDTH + radius
+            && (-radius - 0.5..=SIGN_APPROACH + radius).contains(&uphill)
     }
 
     fn tree(&mut self, biome: Biome) -> (Model, f32) {

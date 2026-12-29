@@ -129,7 +129,7 @@ pub fn update_bystanders_and_collisions(
         }
         b.move_on_slope(&mut tf, &terrain, ball, t, dt);
         let pos = tf.translation;
-        if let Some(is_slam) = b.hit_by(pos, ball, &waves) {
+        if let Some(is_wave) = b.hit_by(pos, ball, &waves) {
             hits.push((
                 crate::Contact {
                     position: pos,
@@ -141,7 +141,7 @@ pub fn update_bystanders_and_collisions(
                     entity: ent,
                     impact_origin: ball.pos(),
                     impact_velocity: Vec3::new(ball.vx, 0.0, -ball.speed),
-                    is_slam,
+                    is_wave,
                 },
             ));
         }
@@ -209,14 +209,19 @@ impl Bystander {
     ) -> Option<bool> {
         let sheltered = std::mem::take(&mut self.sheltered);
         if self.direct_hit(pos, ball) {
-            return Some(false);
+            return Some(ball.avalanche().is_some());
         }
-        (!sheltered
-            && waves.iter().any(|w| {
-                let d2 = Vec2::new(pos.x - w.origin.x, pos.z - w.origin.z).length_squared();
-                d2 < w.max_radius * w.max_radius
-            }))
-        .then_some(true)
+        if sheltered {
+            return None;
+        }
+        let swept = ball.avalanche().is_some_and(|wave| {
+            let reach = wave.reach() + self.kind.contact_radius();
+            pos.xz().distance_squared(ball.pos().xz()) <= reach * reach
+        });
+        let slammed = waves
+            .iter()
+            .any(|w| pos.xz().distance_squared(w.origin.xz()) < w.max_radius * w.max_radius);
+        (swept || slammed).then_some(true)
     }
 
     fn direct_hit(&self, pos: Vec3, ball: &Snowball) -> bool {
@@ -329,7 +334,7 @@ impl Bystander {
         self.tumbled = true;
 
         let side = if x >= ev.impact_origin.x { 1.0 } else { -1.0 };
-        let up_boost = if ev.is_slam {
+        let up_boost = if ev.is_wave {
             13.5
         } else {
             rng.gen_range(8.5..14.0)
@@ -404,7 +409,6 @@ pub(crate) fn handle_bystander_reactions(
     mut progress: RunProgress,
     mut effects: BystanderEffects,
 ) {
-    let max_r = crate::config::MAX_RADIUS;
     for ev in events.read() {
         let Ok((tf, mut b)) = bq.get_mut(ev.entity) else {
             continue;
@@ -426,7 +430,7 @@ pub(crate) fn handle_bystander_reactions(
         );
 
         if let Ok(mut ball) = ball_q.get_single_mut() {
-            ball.radius = (ball.radius + 0.018).min(max_r);
+            ball.collect_snow(0.018);
             ball.ram_stamina = (ball.ram_stamina + 0.14).min(crate::config::RAM_MAX_STAMINA);
         }
 

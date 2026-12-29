@@ -61,6 +61,15 @@ def make_mat(
     return mat
 
 
+def vertex_material(name, roughness):
+    mat = make_mat(name, roughness=roughness)
+    nodes = mat.node_tree.nodes
+    color = nodes.new("ShaderNodeVertexColor")
+    color.layer_name = "Tint"
+    mat.node_tree.links.new(color.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    return mat
+
+
 def build_materials(tex):
     m = {}
     m["snow"] = make_mat(
@@ -185,7 +194,7 @@ def build_materials(tex):
     # The red of tools/build_signs.py, for the frames and the banners.
     m["sign_red"] = make_mat("SignRed", (0.27, 0.003, 0.006), roughness=0.6)
     # The strength of the light behind each sign. Buildings have brighter signs than boards.
-    for name, glow in (("arch", 0.0), ("welcome", 0.0), ("congres", 0.0), ("palat", 0.12), ("mici", 0.12), ("hotel", 0.2), ("primaria", 0.3)):
+    for name, glow in (("arch", 0.0), ("welcome", 0.0), ("prost", 0.0), ("aterizat", 0.0), ("congres", 0.0), ("palat", 0.12), ("mici", 0.12), ("hotel", 0.2), ("primaria", 0.3)):
         m[f"sign_{name}"] = make_mat(
             f"Sign{name.title()}",
             (1, 1, 1),

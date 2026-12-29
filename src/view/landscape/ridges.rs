@@ -1,5 +1,5 @@
 //! Two ranges between the ski run and the panorama.
-use super::{Facets, SNOW, cover};
+use super::{Facets, SNOW, cover, forest::Woods};
 use bevy::prelude::*;
 use doom_resort::{config::CHUNK_LENGTH, content::MapBook, terrain::MountainTerrain};
 use noise::{NoiseFn, Perlin};
@@ -84,17 +84,17 @@ impl Range<'_> {
         mesh.face([a, b, c], tints);
     }
 
-    fn treeline(&self, mesh: &mut Facets, a: &[Sample], b: &[Sample], rng: &mut StdRng) {
+    fn treeline(&self, trees: &mut Woods, a: &[Sample], b: &[Sample], rng: &mut StdRng) {
         for j in 3..10 {
             let d = -(a[j].point.z + b[j].point.z) * 0.5;
             let density = self.maps.zone(self.terrain.mode, d).trees_per_100m;
             if rng.gen_range(0..45) < density && a[j].snow < 0.5 {
-                treetop(mesh, [a[j], a[j + 1], b[j]], rng);
+                treetop(trees, [a[j], a[j + 1], b[j]], rng);
             }
         }
     }
 
-    fn strip(&self, mesh: &mut Facets, start: f32, rng: &mut StdRng) {
+    fn strip(&self, mesh: &mut Facets, trees: &mut Woods, start: f32, rng: &mut StdRng) {
         let rows = match (self.software, self.far) {
             (true, true) => 5,
             (false, false) => 20,
@@ -114,7 +114,7 @@ impl Range<'_> {
                 self.slope(mesh, [a[j + 1], b[j + 1], b[j]]);
             }
             if !self.far && !self.software {
-                self.treeline(mesh, &a, &b, rng);
+                self.treeline(trees, &a, &b, rng);
             }
             row = next;
         }
@@ -122,31 +122,18 @@ impl Range<'_> {
 }
 
 /// Only crowns break the skyline at this distance. Plant them on the actual triangle.
-fn treetop(mesh: &mut Facets, slope: [Sample; 3], rng: &mut StdRng) {
+fn treetop(trees: &mut Woods, slope: [Sample; 3], rng: &mut StdRng) {
     let [a, b, c] = slope.map(|s| s.point);
     let root = a
         .lerp(b, rng.gen_range(0.0..1.0))
         .lerp(c, rng.gen_range(0.0..0.8));
     let height = rng.gen_range(3.0..8.2);
-    let green = Vec3::new(0.089, 0.15, 0.18) * rng.gen_range(0.67..1.18);
-    let cap = green.lerp(SNOW, 0.11 + slope[0].snow * 0.7);
-    for (base, top, radius) in [(-0.30, 0.75, 0.39), (0.32, 1.0, 0.26)] {
-        let tip = root + Vec3::Y * height * top;
-        let branch = |r| root + (Vec3::Y * base + r * radius) * height;
-        let ring = [
-            branch(Vec3::X),
-            branch(Vec3::Z),
-            branch(Vec3::NEG_X),
-            branch(Vec3::NEG_Z),
-        ];
-        for i in 0..4 {
-            mesh.face([ring[i], tip, ring[(i + 1) % 4]], [green, cap, green]);
-        }
-    }
+    trees.plant(root, height, false, 0.11 + slope[0].snow * 0.7, rng);
 }
 
 pub(super) fn build(
     mesh: &mut Facets,
+    trees: &mut Woods,
     terrain: &MountainTerrain,
     maps: &MapBook,
     start: f32,
@@ -164,6 +151,6 @@ pub(super) fn build(
             far,
             software,
         }
-        .strip(mesh, start, &mut rng);
+        .strip(mesh, trees, start, &mut rng);
     }
 }

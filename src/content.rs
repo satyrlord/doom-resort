@@ -215,7 +215,7 @@ impl Site {
         let span = (half * yaw.sin()).abs();
         f32::from(self.at - start) >= span
             && f32::from(end - self.at) > span
-            && f32::from(self.x.abs()) + (half * yaw.cos()).abs() <= 40.0
+            && f32::from(self.x.abs()) + (half * yaw.cos()).abs() <= crate::config::PISTE_HALF_WIDTH
     }
 
     fn fits_zone(&self, start: u16, end: u16) -> bool {
@@ -258,6 +258,50 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shipped_billboards_are_spaced_apart_at_landings_and_destinations() {
+        let maps = MapBook::default();
+        for (mode, budget) in GameMode::ALL.into_iter().zip([1, 2, 3, 4]) {
+            let route = mode.route();
+            let sites = maps
+                .zones(mode)
+                .iter()
+                .flat_map(|z| &z.sites)
+                .collect::<Vec<_>>();
+            let mut seen = std::collections::HashSet::new();
+            let mut previous = 0;
+            for site in &sites {
+                let Kind::Object(model) = site.kind else {
+                    continue;
+                };
+                if !model.is_billboard() {
+                    continue;
+                }
+                assert!(seen.insert(model), "{mode:?} repeats {model:?}");
+                assert!(site.at - previous > 300);
+                previous = site.at;
+                let landing = route
+                    .ramps
+                    .iter()
+                    .any(|&(at, _)| (at + 12..=at + 45).contains(&site.at));
+                let entrance = route
+                    .zones
+                    .iter()
+                    .any(|&(_, end)| end.abs_diff(site.at) <= 60);
+                let junction = route.crossings.iter().any(|at| at.abs_diff(site.at) <= 30);
+                let gazebo = sites
+                    .iter()
+                    .any(|s| s.kind == Kind::Object(Model::Gazebo) && s.at.abs_diff(site.at) <= 10);
+                if model == Model::BillboardAterizat {
+                    assert!(landing);
+                } else {
+                    assert!(entrance || junction || gazebo);
+                }
+            }
+            assert!(seen.len() <= budget);
+        }
+    }
+
     #[test]
     fn reject_invalid_scenery_without_changing_the_route() {
         let map = GameMode::Direct;

@@ -8,6 +8,7 @@ use super::{
 use bevy::prelude::*;
 use doom_resort::{
     config::CRUSH_TIERS,
+    snowball::Snowball,
     state::{AppState, DamageKind, RunNotice, TierUpEvent},
 };
 
@@ -62,6 +63,14 @@ impl From<&RunNotice> for Popup {
 }
 
 impl Popup {
+    fn tier_up(event: &TierUpEvent) -> Self {
+        let tier = event.new_tier;
+        Self::special(
+            format!("TIER {tier} UNLOCKED!"),
+            CRUSH_TIERS[usize::from(tier - 1)].label.into(),
+        )
+    }
+
     fn special(label: String, detail: String) -> Self {
         Self {
             label,
@@ -84,35 +93,40 @@ pub fn spawn_popups(
     mut tier_r: EventReader<TierUpEvent>,
     container_q: Query<Entity, With<PopupContainer>>,
     existing_q: Query<(Entity, &FloatingPopup)>,
+    player: Query<&Snowball>,
 ) {
     let Ok(container) = container_q.get_single() else {
         return;
     };
 
-    const MAX_POPUPS: usize = 4;
-    let mut queued = Vec::new();
-    for ev in tier_r.read() {
-        let tier = ev.new_tier;
-        queued.push(Popup::special(
-            format!("TIER {tier} UNLOCKED!"),
-            CRUSH_TIERS[usize::from(tier - 1)].label.into(),
-        ));
-    }
-    queued.extend(pop_r.read().map(Popup::from));
+    let mut queued: Vec<_> = tier_r
+        .read()
+        .map(Popup::tier_up)
+        .chain(pop_r.read().map(Popup::from))
+        .collect();
     if queued.is_empty() {
         return;
     }
 
+    // A wave can clear an entire street. Leave the downhill view open.
+    let limit = if player
+        .get_single()
+        .is_ok_and(|ball| ball.avalanche().is_some())
+    {
+        2
+    } else {
+        4
+    };
     queued.sort_by_key(|popup| std::cmp::Reverse((popup.gold, popup.big)));
     let mut existing: Vec<_> = existing_q.iter().collect();
-    let excess = (existing.len() + queued.len()).saturating_sub(MAX_POPUPS);
+    let excess = (existing.len() + queued.len()).saturating_sub(limit);
     existing.sort_by(|(_, a), (_, b)| b.age.total_cmp(&a.age));
     for (entity, _) in existing.into_iter().take(excess) {
         commands.entity(entity).despawn_recursive();
     }
 
     commands.entity(container).with_children(|parent| {
-        for popup in queued.into_iter().take(MAX_POPUPS) {
+        for popup in queued.into_iter().take(limit) {
             spawn_popup(parent, popup);
         }
     });

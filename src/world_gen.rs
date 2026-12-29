@@ -61,9 +61,35 @@ pub enum Model {
     #[serde(skip)]
     Ramp,
     Billboard,
+    BillboardProst,
+    BillboardAterizat,
     BillboardCongres,
     #[serde(skip)]
     Person(BystanderKind),
+}
+
+impl Model {
+    /// Branch radius and height at model scale for sign placement and camera visibility.
+    pub fn canopy(&self) -> Option<(f32, f32)> {
+        match self {
+            Self::AppleTree => Some((2.24, 5.25)),
+            Self::SpruceSmall => Some((1.92, 5.78)),
+            Self::SpruceTall => Some((3.78, 12.08)),
+            Self::Pine => Some((4.54, 12.2)),
+            Self::SnowFir => Some((2.68, 10.1)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_billboard(self) -> bool {
+        matches!(
+            self,
+            Self::Billboard
+                | Self::BillboardProst
+                | Self::BillboardAterizat
+                | Self::BillboardCongres
+        )
+    }
 }
 
 #[derive(Component)]
@@ -108,6 +134,7 @@ impl WorldDirector {
         let mut placer = Placer {
             commands,
             terrain,
+            zones: book.zones(map),
             rng: &mut self.rng,
         };
         while self.next_d < (player + SPAWN_AHEAD).min(map.distance()) {

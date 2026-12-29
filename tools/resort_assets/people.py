@@ -5,6 +5,7 @@ import math
 from mathutils import Matrix, Vector
 
 from .geometry import AssetBuilder
+from .materials import vertex_material
 
 
 def link(b, a, end, radius, mat, name):
@@ -139,7 +140,30 @@ def seated(b, m, bob):
     head(b, m, 0.101, 1.035, m["cream" if bob else "parka_teal"], goggles=True, helmet=bob)
 
 
+def export_guest(builder, cloth, textiles):
+    # The eleven models share their clothing colours across body parts.
+    # Bake them before the join to avoid one material binding per colour.
+    for obj in builder.objs:
+        mesh = obj.data
+        # Visitors use solid colours. Remove the unused box projection.
+        for layer in list(mesh.uv_layers):
+            mesh.uv_layers.remove(layer)
+        material = mesh.materials[0]
+        if material not in textiles:
+            continue
+        colour = material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value
+        tint = mesh.color_attributes.new(name="Tint", type="FLOAT_COLOR", domain="POINT")
+        tint.data.foreach_set("color", list(colour) * len(mesh.vertices))
+        mesh.materials[0] = cloth
+    builder.export(builder.name + ".glb")
+
+
 def build_people(mats):
+    cloth = vertex_material("WinterCloth", roughness=0.78)
+    textiles = {mats[name] for name in (
+        "pants_navy", "scarf_white", "parka_plum", "parka_red", "parka_teal", "parka_olive", "fur_brown",
+    )}
+
     # The small variants keep the same ground pivot as their partners.
     for role, big, small in [
         ("skier", "red", "teal"),
@@ -157,11 +181,11 @@ def build_people(mats):
             if little:
                 for obj in b.objs:
                     obj.data.transform(Matrix.Scale(0.68, 4))
-            b.export(name + ".glb")
+            export_guest(b, cloth, textiles)
     b = AssetBuilder("cop")
     standing(b, mats, "cop", mats["pants_navy"], None, False)
-    b.export("cop.glb")
+    export_guest(b, cloth, textiles)
     for name in ("sledder", "bobsledder"):
         b = AssetBuilder(name)
         seated(b, mats, name == "bobsledder")
-        b.export(name + ".glb")
+        export_guest(b, cloth, textiles)

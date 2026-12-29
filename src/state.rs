@@ -83,6 +83,13 @@ impl RunStats {
         self.record_hit(name, lei, base_score, 1)
     }
 
+    /// Trees appear in the report but never start, refresh or multiply a combo.
+    pub(crate) fn record_tree(&mut self, name: &'static str, lei: u64, points: u64) -> u64 {
+        self.add_damage(name, lei);
+        self.score += points;
+        points
+    }
+
     pub(crate) fn record_hit(
         &mut self,
         name: &'static str,
@@ -122,13 +129,14 @@ impl RunStats {
     }
 }
 
-/// Movement controls for one frame. Hop is an edge, all other controls are held.
+/// Movement controls for one frame. Hop and Avalanche fire once per press.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct DriveInput {
     pub steer: f32,
     pub brake: f32,
     pub ram: f32,
     pub hop_pressed: bool,
+    pub avalanche_pressed: bool,
     pub scoop_held: bool,
 }
 
@@ -194,11 +202,12 @@ pub struct BystanderReactionEvent {
     pub entity: Entity,
     pub impact_origin: Vec3,
     pub impact_velocity: Vec3,
-    pub is_slam: bool,
+    pub is_wave: bool,
 }
 
 #[derive(Event, Clone, Debug)]
 pub struct DebrisBurstEvent {
+    pub model: Option<crate::world_gen::Model>,
     pub origin: Vec3,
     pub velocity: Vec3,
     pub count: u32,

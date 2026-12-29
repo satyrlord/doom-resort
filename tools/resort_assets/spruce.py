@@ -7,15 +7,16 @@ import bpy
 from mathutils import Vector
 
 from .geometry import AssetBuilder
-from .materials import make_mat
+from .materials import vertex_material
 
 UP = Vector((0, 0, 1))
 SNOW = Vector((0.82, 0.89, 0.98))
 
 
 class Spruce:
-    def __init__(self, distant):
+    def __init__(self, distant, snow=1.0):
         self.distant = distant
+        self.snow = snow
         self.points = []
         self.tints = []
         self.faces = []
@@ -73,11 +74,13 @@ class Spruce:
                 base, tips = shoots(t)
                 for tip in tips:
                     self.spike(base, tip, width * 0.42, deep * 0.65, tint)
+        if self.snow == 0:
+            return
         self.plume(
             start + deep * 0.63,
-            start.lerp(end, cover) + deep * 0.88,
+            start.lerp(end, cover * self.snow) + deep * 0.88,
             width * 0.89,
-            deep * 0.87,
+            deep * (0.87 * self.snow),
             SNOW * cover,
             5 if self.distant else 7,
         )
@@ -118,9 +121,10 @@ class Spruce:
                     pine * rng.uniform(0.65, 1.35), rng.uniform(0.70, 0.97),
                 )
         self.spike(UP * height * 0.83, UP * height * 1.03, east * 0.061, north * 0.061, pine)
-        self.spike(UP * height * 0.93, UP * height * 1.05, east * 0.042, north * 0.042, SNOW)
+        if self.snow:
+            self.spike(UP * height * 0.93, UP * height * 1.05, east * 0.042, north * 0.042, SNOW)
 
-    def export(self, filename, mat):
+    def object(self, mat):
         mesh = bpy.data.meshes.new("Spruce")
         mesh.from_pydata(self.points, [], self.faces)
         mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
@@ -129,17 +133,16 @@ class Spruce:
         mesh.materials.append(mat)
         obj = bpy.data.objects.new("Spruce", mesh)
         bpy.context.collection.objects.link(obj)
+        return obj
+
+    def export(self, filename, mat):
         builder = AssetBuilder("spruce")
-        builder.objs.append(obj)
+        builder.objs.append(self.object(mat))
         builder.export(filename)
 
 
 def build_spruces():
-    mat = make_mat("Spruce", roughness=0.85)
-    nodes = mat.node_tree.nodes
-    color = nodes.new("ShaderNodeVertexColor")
-    color.layer_name = "Tint"
-    mat.node_tree.links.new(color.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    mat = vertex_material("Spruce", roughness=0.85)
     for size, height, tiers in (("small", 5.5, 5), ("tall", 11.5, 8)):
         for suffix in ("", "_far"):
             tree = Spruce(distant=bool(suffix))

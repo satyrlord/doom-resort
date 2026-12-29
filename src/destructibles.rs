@@ -101,6 +101,7 @@ struct CollisionFrame {
     waves: Vec<GroundSlamWaveEvent>,
     reach: f32,
     tier: u8,
+    slam_tier: u8,
     scoop: f32,
     bottom: f32,
     top: f32,
@@ -112,8 +113,11 @@ impl CollisionFrame {
         let scoop = ball.scoop_radius();
         Self {
             waves,
-            reach: wave_reach.max(scoop + 18.0),
+            reach: wave_reach
+                .max(scoop + 18.0)
+                .max(ball.avalanche().map_or(0.0, |w| w.reach())),
             tier: ball.effective_tier(),
+            slam_tier: crate::config::effective_crush_tier(ball.radius, ball.ramming),
             scoop,
             bottom: ball.y - ball.radius,
             top: ball.y + ball.radius,
@@ -143,16 +147,45 @@ impl CollisionFrame {
         (tf.translation.z + ball.d).abs() <= half.x + half.z + self.reach
     }
 
+    // Measure to the nearest point of the rotated footprint, so a long bus
+    // beside the wave does not break until the snow reaches its side.
+    fn avalanche_hit(
+        ball: &Snowball,
+        tf: &Transform,
+        d: &Destructible,
+        half: Vec3,
+        arch: bool,
+    ) -> bool {
+        if d.category == ItemCategory::Gondola {
+            return false;
+        }
+        let Some(wave) = ball.avalanche() else {
+            return false;
+        };
+        let offset = ball.pos() - tf.translation;
+        let local = tf.rotation.inverse() * Vec3::new(offset.x, 0.0, offset.z);
+        let mut gap = (local.xz().abs() - half.xz()).max(Vec2::ZERO);
+        if arch {
+            gap.x = gap.x.max(9.9 - local.x.abs());
+        }
+        gap.length_squared() <= wave.reach().powi(2)
+    }
+
+    fn slam_hit(&self, pos: Vec3, d: &Destructible, width: f32) -> bool {
+        d.category != ItemCategory::Gondola
+            && d.required_tier <= self.slam_tier
+            && self.waves.iter().any(|w| {
+                let distance = Vec2::new(pos.x - w.origin.x, pos.z - w.origin.z);
+                distance.length_squared() < (w.max_radius + width).powi(2)
+            })
+    }
+
     fn hits(&self, ball: &Snowball, tf: &Transform, d: &Destructible, arch: bool) -> bool {
-        let pos = tf.translation;
         let half = d.half_extents * tf.scale.abs();
         let width = half.x.max(half.z);
-        self.direct_hit(ball, tf, half, arch)
-            || (d.required_tier <= self.tier
-                && self.waves.iter().any(|w| {
-                    let distance = Vec2::new(pos.x - w.origin.x, pos.z - w.origin.z);
-                    distance.length_squared() < (w.max_radius + width).powi(2)
-                }))
+        Self::avalanche_hit(ball, tf, d, half, arch)
+            || self.direct_hit(ball, tf, half, arch)
+            || self.slam_hit(tf.translation, d, width)
     }
 }
 
@@ -209,7 +242,16 @@ impl SmashEffects<'_> {
         }
     }
 
-    fn burst(&mut self, d: &Destructible, ball: &Snowball, pos: Vec3, is_big: bool) {
+    fn burst(
+        &mut self,
+        d: &Destructible,
+        model: Option<&crate::world_gen::Model>,
+        ball: &Snowball,
+        tf: &Transform,
+        is_big: bool,
+    ) {
+        let pos = tf.translation;
+        let half = d.half_extents * tf.scale.abs();
         let burst_count = match d.category {
             ItemCategory::Landmark => 38,
             ItemCategory::Building => 20,
@@ -218,17 +260,18 @@ impl SmashEffects<'_> {
             ItemCategory::Prop => 6,
         };
         self.debris.send(DebrisBurstEvent {
-            origin: pos + Vec3::new(0.0, d.half_extents.y * 0.85, 0.0),
+            model: model.copied(),
+            origin: pos + Vec3::new(0.0, half.y * 0.85, 0.0),
             velocity: Vec3::new(ball.vx * 0.45, 5.5, -ball.speed * 0.72),
             count: burst_count,
             kind: d.material_sfx,
-            scale: d.half_extents.x.max(d.half_extents.z).clamp(0.8, 5.2),
+            scale: half.x.max(half.z).clamp(0.8, 5.2),
         });
         self.feedback.snow.send(SnowBurstEvent {
-            origin: pos + Vec3::new(0.0, d.half_extents.y * 0.6, 0.0),
+            origin: pos + Vec3::new(0.0, half.y * 0.6, 0.0),
             velocity: Vec3::new(ball.vx * 0.3, 4.0, -ball.speed * 0.5),
             count: if is_big { 28 } else { 9 },
-            spread: d.half_extents.x.clamp(2.0, 10.0),
+            spread: half.x.clamp(2.0, 10.0),
             confetti: d.is_town_hall,
         });
     }
@@ -279,7 +322,12 @@ impl SmashEffects<'_> {
 
 impl Destructible {
     fn crush(&self, ball: &mut Snowball, progress: &mut RunProgress) -> u64 {
-        ball.radius = (ball.radius + self.mass_gain).min(crate::config::MAX_RADIUS);
+        if self.category == ItemCategory::Nature {
+            return progress
+                .stats
+                .record_tree(self.name, self.lei_value, self.score_value);
+        }
+        ball.collect_snow(self.mass_gain);
         ball.ram_stamina = (ball.ram_stamina + 0.55).min(RAM_MAX_STAMINA);
         let gained = progress
             .stats
@@ -301,10 +349,7 @@ impl Destructible {
         // Flying remnants stay visible but no longer participate in collisions.
         if matches!(
             self.category,
-            ItemCategory::Vehicle
-                | ItemCategory::Prop
-                | ItemCategory::Nature
-                | ItemCategory::Gondola
+            ItemCategory::Vehicle | ItemCategory::Prop | ItemCategory::Gondola
         ) {
             let side = if pos.x >= ball.x { 1.0 } else { -1.0 };
             commands
@@ -389,10 +434,13 @@ pub(crate) fn resolve_destructible_collisions(
             ItemCategory::Building | ItemCategory::Landmark | ItemCategory::Gondola
         ) || d.lei_value >= 300_000;
         effects.play_sound(d, is_big);
-        effects.burst(d, &ball, pos, is_big);
+        let model = models.get(ent).ok();
+        effects.burst(d, model, &ball, tf, is_big);
         effects.shake_on_impact(d, is_big);
-        effects.reward(d, is_big, gained);
-        crate::world_gen::release_tourists(&mut commands, models.get(ent).ok(), tf, d.half_extents);
+        if d.category != ItemCategory::Nature {
+            effects.reward(d, is_big, gained);
+        }
+        crate::world_gen::release_tourists(&mut commands, model, tf, d.half_extents);
         d.remove(&mut commands, ent, pos, &ball, &mut effects.rng.0);
     }
 }

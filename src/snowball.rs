@@ -1,4 +1,8 @@
 //! Roll, steer, jump, slam, and process tier changes.
+mod avalanche;
+pub use avalanche::Avalanche;
+use avalanche::Cycle;
+
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
@@ -32,6 +36,7 @@ pub struct Snowball {
     pub braking: bool,
     pub bounce_cooldown: f32,
     ram_needs_release: bool,
+    cycle: Cycle,
 }
 
 impl Default for Snowball {
@@ -54,6 +59,7 @@ impl Default for Snowball {
             braking: false,
             bounce_cooldown: 0.0,
             ram_needs_release: false,
+            cycle: Cycle::Charging { ready_at: 0.0 },
         }
     }
 }
@@ -77,7 +83,17 @@ impl Snowball {
     }
 
     pub fn effective_tier(&self) -> u8 {
-        effective_crush_tier(self.radius, self.ramming)
+        if self.avalanche().is_some() {
+            5
+        } else {
+            effective_crush_tier(self.radius, self.ramming)
+        }
+    }
+
+    pub(crate) fn collect_snow(&mut self, amount: f32) {
+        if matches!(self.cycle, Cycle::Charging { .. }) {
+            self.radius = (self.radius + amount).min(MAX_RADIUS);
+        }
     }
 
     pub fn scoop_radius(&self) -> f32 {
@@ -93,7 +109,12 @@ impl Snowball {
     }
 
     pub fn apply_oversize_bounce(&mut self, away_x: f32) {
-        self.radius = oversize_bounce_radius(self.radius);
+        let reduced = oversize_bounce_radius(self.radius);
+        if let Cycle::Recovering { ref mut target, .. } = self.cycle {
+            // Recover only the snow lent to the wave. Keep the impact loss.
+            *target -= self.radius - reduced;
+        }
+        self.radius = reduced;
         self.speed = (self.speed * 0.72).max(BRAKE_MIN_SPEED);
         let dir = if away_x.abs() < 0.05 {
             1.0
@@ -134,7 +155,7 @@ impl RunProgress<'_> {
     fn update(&mut self, ball: &Snowball, dt: f32) {
         let stats = &mut self.stats;
         stats.distance_m = ball.d;
-        stats.max_diameter_m = stats.max_diameter_m.max(ball.radius * 2.0);
+        stats.max_diameter_m = stats.max_diameter_m.max(ball.full_radius() * 2.0);
         stats.elapsed_secs += dt;
         if stats.combo_timer > 0.0 {
             stats.combo_timer = (stats.combo_timer - dt).max(0.0);
@@ -147,7 +168,8 @@ impl RunProgress<'_> {
 
 pub fn update_ball_growth(
     state: Res<State<AppState>>,
-    ball_q: Query<&Snowball>,
+    terrain: Res<MountainTerrain>,
+    mut ball: Single<&mut Snowball>,
     mut progress: RunProgress,
     mut feedback: ImpactFeedback,
     mut tier_w: EventWriter<TierUpEvent>,
@@ -155,13 +177,17 @@ pub fn update_ball_growth(
     if !state.get().in_run() {
         return;
     }
-    let Ok(ball) = ball_q.get_single() else {
-        return;
-    };
-    progress.stats.max_diameter_m = progress.stats.max_diameter_m.max(ball.radius * 2.0);
+    if ball.d >= progress.session.mode.distance() {
+        ball.finish_avalanche(&terrain);
+    } else {
+        ball.advance_cycle();
+        // Growth and the return of borrowed snow can widen a ball at the boundary.
+        ball.seat_inside_piste(&terrain);
+    }
+    progress.stats.max_diameter_m = progress.stats.max_diameter_m.max(ball.full_radius() * 2.0);
 
     // A single frame can cross several tier thresholds.
-    let new_tier = base_crush_tier(ball.radius);
+    let new_tier = base_crush_tier(ball.full_radius());
     if new_tier <= progress.session.last_tier {
         return;
     }
@@ -217,6 +243,7 @@ impl Snowball {
         self.bounce_cooldown = (self.bounce_cooldown - dt).max(0.0);
         self.braking = input.brake > 0.15;
         self.scooping = input.scoop_held;
+        self.step_avalanche(input.avalanche_pressed, dt, effects);
 
         if self.update_ram(input.ram, dt) {
             effects.feedback.sound.send(SoundCue::RamBurst);
@@ -252,11 +279,11 @@ impl Snowball {
         if input.steer.abs() < 0.08 && self.grounded {
             self.vx *= (-4.5 * dt).exp();
         }
-        // Gentle terrain banking pushes back toward the valley center outside |u| > 36m.
+        // The last four metres of the piste gently push the ball inwards.
         let cx = terrain.center_x(self.d);
         let u = self.x - cx;
-        if u.abs() > PISTE_HALF_WIDTH - 4.0 {
-            let excess = u.abs() - (PISTE_HALF_WIDTH - 4.0);
+        let excess = u.abs() + self.radius - (PISTE_HALF_WIDTH - 4.0);
+        if excess > 0.0 {
             self.vx -= u.signum() * (14.0 + excess * 4.5) * dt;
         }
         self.vx = self.vx.clamp(-max_vx, max_vx);
@@ -264,11 +291,42 @@ impl Snowball {
         let next_center = terrain.center_x(self.d);
         // Follow the line of the piste. Steering and bounce change the lateral offset.
         self.x += self.vx * dt + (next_center - cx) * 0.92;
-        let cx = next_center;
-        self.x = self.x.clamp(
-            cx - (PISTE_HALF_WIDTH + 10.0),
-            cx + (PISTE_HALF_WIDTH + 10.0),
-        );
+    }
+
+    /// Slide along the boundary without losing downhill speed, snow or steering away from it.
+    pub(crate) fn stay_on_piste(&mut self, center: f32) -> bool {
+        let offset = self.x - center;
+        let limit = PISTE_HALF_WIDTH - self.radius;
+        if offset.abs() < limit {
+            return false;
+        }
+        self.x = center + offset.signum() * limit;
+        if self.vx * offset > 0.0 {
+            self.vx = 0.0;
+        }
+        true
+    }
+
+    pub(crate) fn seat_inside_piste(&mut self, terrain: &MountainTerrain) {
+        if self.stay_on_piste(terrain.center_x(self.d)) {
+            let floor = terrain.ground_with_ramps(self.x, self.d).0 + self.radius * 0.94;
+            self.y = if self.grounded {
+                floor
+            } else {
+                self.y.max(floor)
+            };
+        }
+    }
+
+    pub(crate) fn finish_avalanche(&mut self, terrain: &MountainTerrain) {
+        self.end_avalanche();
+        let shifted = self.stay_on_piste(terrain.center_x(self.d));
+        let floor = terrain.ground_with_ramps(self.x, self.d).0 + self.radius * 0.94;
+        if self.grounded {
+            self.y = floor;
+        } else if shifted {
+            self.y = self.y.max(floor);
+        }
     }
 
     fn hop_or_slam(&mut self, grade: f32, effects: &mut BallEffects) {
@@ -313,7 +371,7 @@ impl Snowball {
         }
         // Gradual natural snow pickup while rolling
         let growth = 10.08 * self.speed / mode.distance() / self.radius.powf(0.45);
-        self.radius = (self.radius + growth * dt).min(MAX_RADIUS);
+        self.collect_snow(growth * dt);
     }
 
     fn fall(
@@ -389,6 +447,9 @@ pub fn step_snowball_physics(
     ball.apply_controls(&input, dt, &mut effects);
     ball.update_speed(&input, dt, terrain.mode);
     ball.steer(&input, dt, &terrain);
+    ball.recover_snow();
+    let center = terrain.center_x(ball.d);
+    ball.stay_on_piste(center);
     let grade = terrain.grade(ball.d);
     if input.hop_pressed {
         ball.hop_or_slam(grade, &mut effects);

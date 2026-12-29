@@ -1,4 +1,4 @@
-//! Collision boxes use model-local half extents. All points pass through the combo rules.
+//! Collision boxes use model-local half extents. Trees pay a flat award.
 use super::{Arch, Destructible, Model};
 use crate::state::{ItemCategory, SmashSfxKind};
 use bevy::prelude::*;
@@ -19,6 +19,8 @@ struct Property(
     u64,
     f32,
 );
+
+const TREE_POINTS: u64 = 10;
 
 const CATALOG: &[Property] = &[
     Property(
@@ -78,6 +80,28 @@ const CATALOG: &[Property] = &[
     ),
     Property(
         Billboard,
+        "Resort Billboard",
+        Prop,
+        Wood,
+        [3.2, 2.5, 0.5],
+        1,
+        65_000,
+        200,
+        0.05,
+    ),
+    Property(
+        BillboardProst,
+        "Resort Billboard",
+        Prop,
+        Wood,
+        [3.2, 2.5, 0.5],
+        1,
+        65_000,
+        200,
+        0.05,
+    ),
+    Property(
+        BillboardAterizat,
         "Resort Billboard",
         Prop,
         Wood,
@@ -166,7 +190,7 @@ const CATALOG: &[Property] = &[
     ),
     Property(
         HotelPanelak,
-        "Hotel Carpați Wing",
+        "Hotel Crăpați Wing",
         Building,
         Concrete,
         [8.8, 8.2, 5.8],
@@ -188,7 +212,7 @@ const CATALOG: &[Property] = &[
     ),
     Property(
         PalaceFinale,
-        "Palatul Sporturilor ’84",
+        "Palatul Sporturilor",
         Landmark,
         Concrete,
         [16.0, 10.0, 12.0],
@@ -259,9 +283,9 @@ const CATALOG: &[Property] = &[
         Tree,
         [1.25, 2.5, 1.25],
         2,
-        38_000,
-        185,
-        0.05,
+        2_000,
+        TREE_POINTS,
+        0.0,
     ),
     Property(
         SpruceSmall,
@@ -270,20 +294,20 @@ const CATALOG: &[Property] = &[
         Tree,
         [0.9, 2.5, 0.9],
         2,
-        20_000,
-        150,
-        0.035,
+        2_000,
+        TREE_POINTS,
+        0.0,
     ),
     Property(
         SpruceTall,
-        "Carpathian Spruce",
+        "Crapathian Spruce",
         Nature,
         Tree,
         [1.4, 5.2, 1.4],
         3,
-        20_000,
-        150,
-        0.06,
+        4_000,
+        TREE_POINTS,
+        0.0,
     ),
     Property(
         SnowFir,
@@ -292,9 +316,9 @@ const CATALOG: &[Property] = &[
         Tree,
         [1.15, 5.05, 1.15],
         3,
-        22_000,
-        155,
-        0.06,
+        4_000,
+        TREE_POINTS,
+        0.0,
     ),
     Property(
         Pine,
@@ -303,9 +327,9 @@ const CATALOG: &[Property] = &[
         Tree,
         [1.1, 6.1, 1.1],
         3,
-        24_000,
-        160,
-        0.06,
+        4_000,
+        TREE_POINTS,
+        0.0,
     ),
     Property(
         Outcrop,

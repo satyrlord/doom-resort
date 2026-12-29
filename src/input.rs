@@ -90,6 +90,7 @@ impl MenuInput {
             brake: held(down),
             ram: held(up),
             hop_pressed: keys.just_pressed(Space),
+            avalanche_pressed: keys.just_pressed(KeyE),
             scoop_held: keys.any_pressed([ShiftLeft, ShiftRight]),
         };
         let buttons = Self {
@@ -126,6 +127,7 @@ impl MenuInput {
         drive.brake = drive.brake.max(trigger(LeftTrigger2));
         drive.ram = drive.ram.max(trigger(RightTrigger2));
         drive.hop_pressed |= gp.just_pressed(South);
+        drive.avalanche_pressed |= gp.just_pressed(West);
         drive.scoop_held |= gp.pressed(East);
         self.pause_pressed |= gp.just_pressed(Start);
         self.music_toggle_pressed |= gp.just_pressed(Select);

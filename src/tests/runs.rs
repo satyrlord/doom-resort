@@ -414,7 +414,12 @@ fn the_desktop_and_the_simulation_agree_through_a_complete_tour() {
         keys.clear();
         let hop = matches!(frame % 181, 56 | 65);
         let ram = frame % 159 < 60;
-        for (down, key) in [(hop, KeyCode::Space), (ram, KeyCode::KeyW)] {
+        let avalanche = frame % 780 == 95;
+        for (down, key) in [
+            (hop, KeyCode::Space),
+            (ram, KeyCode::KeyW),
+            (avalanche, KeyCode::KeyE),
+        ] {
             if down {
                 keys.press(key);
             } else {
@@ -424,6 +429,7 @@ fn the_desktop_and_the_simulation_agree_through_a_complete_tour() {
         *core.world_mut().resource_mut::<DriveInput>() = DriveInput {
             ram: if ram { 1.0 } else { 0.0 },
             hop_pressed: hop,
+            avalanche_pressed: avalanche,
             ..default()
         };
         core.update();
@@ -434,6 +440,7 @@ fn the_desktop_and_the_simulation_agree_through_a_complete_tour() {
             ball(&mut desktop).pos(),
             "position on frame {frame}"
         );
+        assert_eq!(ball(&mut core).avalanche(), ball(&mut desktop).avalanche());
         let a = core.world().resource::<RunStats>();
         let b = desktop.world().resource::<RunStats>();
         assert_eq!(
@@ -458,4 +465,162 @@ fn the_desktop_and_the_simulation_agree_through_a_complete_tour() {
         }
     }
     panic!("The tour did not end.");
+}
+
+#[test]
+fn avalanche_sweeps_guests_clear_and_an_early_report_restores_the_ball() {
+    use bystanders::{BystanderKind::Onlooker, GuestSize::Small};
+    let mut app = headless_game(GameMode::Standard, 60.0);
+    clear_the_piste(&mut app);
+    let initial = ball(&mut app).radius;
+    place_tourist(&mut app, 0.0, 0.0);
+    place_guest(&mut app, Onlooker(Small), 5.0, 0.0);
+    tap(&mut app, KeyCode::KeyE);
+    for _ in 1..30 {
+        app.update();
+    }
+    assert!(passenger(&mut app).is_none());
+    assert_eq!(app.world().resource::<RunStats>().bystanders_tumbled, 2);
+    assert_eq!(app.world().resource::<RunStats>().score, 194 + 209 * 2);
+    assert!(ball(&mut app).radius < initial);
+    let has_label = |app: &mut App, label: &str| {
+        let world = app.world_mut();
+        world.query::<&Text>().iter(world).any(|t| t.0 == label)
+    };
+    assert!(has_label(&mut app, "AVALANCHE: ALL TIERS"));
+    assert!(has_label(&mut app, "3.5 s"));
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    app.world_mut().send_event(RunCommand::Finish);
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Report);
+    let world = app.world_mut();
+    let (player, pose) = world.query::<(&Snowball, &Transform)>().single(world);
+    assert_eq!(player.radius, initial);
+    assert_eq!(pose.scale, Vec3::splat(initial));
+    assert_eq!(pose.translation, player.pos());
+    assert_eq!(world.resource::<HighScoreStore>().entries.len(), 1);
+    world.send_event(RunCommand::NextMap);
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(app.world().resource::<GameSession>().mode, GameMode::Scenic);
+    assert!(ball(&mut app).avalanche_ready());
+    assert!(has_label(&mut app, "READY  [E] / X"));
+    assert_eq!(app.world().resource::<RunStats>().score, 0);
+}
+
+#[test]
+fn an_avalanche_on_the_finish_frame_misses_town_hall_and_still_records_once() {
+    for mode in GameMode::ALL {
+        let mut app = headless_game(mode, 60.0);
+        clear_the_piste(&mut app);
+        let start = ball(&mut app).radius;
+        ball(&mut app).d = mode.distance() - 0.01;
+        tap(&mut app, KeyCode::KeyE);
+        assert!(ball(&mut app).avalanche().is_none());
+        assert_eq!(ball(&mut app).radius, start);
+        app.update();
+        assert_eq!(state(&app), AppState::Report);
+        assert!(!app.world().resource::<RunStats>().town_hall_crushed);
+        assert_eq!(app.world().resource::<HighScoreStore>().entries.len(), 1);
+    }
+}
+
+#[test]
+fn avalanche_requires_a_fresh_press_after_recovery_and_recharge() {
+    let mut app = headless_game(GameMode::Direct, 20.0);
+    clear_the_piste(&mut app);
+    let status = |app: &mut App, label: &str| {
+        let world = app.world_mut();
+        assert!(
+            world.query::<&Text>().iter(world).any(|t| t.0 == label),
+            "Missing {label}"
+        );
+    };
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::KeyE);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    for _ in 1..80 {
+        app.update();
+    }
+    let after_wave = ball(&mut app).d;
+    status(&mut app, "Ball recovery");
+    status(&mut app, "500 m");
+    assert!(ball(&mut app).radius < config::START_RADIUS);
+    ball(&mut app).d = after_wave + 500.0;
+    app.update();
+    status(&mut app, "Recharge");
+    assert!(ball(&mut app).avalanche().is_none());
+    ball(&mut app).d = after_wave + 1000.0;
+    app.update();
+    app.update();
+    status(&mut app, "READY  [E] / X");
+    assert!(ball(&mut app).avalanche_ready());
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset(KeyCode::KeyE);
+    let mut gamepad = Gamepad::default();
+    gamepad.digital_mut().press(GamepadButton::West);
+    app.world_mut().spawn(gamepad);
+    app.update();
+    assert!(ball(&mut app).avalanche().is_some());
+}
+
+#[test]
+fn the_avalanche_limits_popups_but_every_property_still_scores() {
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    clear_the_piste(&mut app);
+    let pos = ball(&mut app).pos();
+    for x in -2..=2 {
+        app.world_mut().spawn((
+            Transform::from_translation(pos + Vec3::X * x as f32),
+            destructibles::Destructible {
+                name: "Fence",
+                category: ItemCategory::Prop,
+                lei_value: 100,
+                score_value: 100,
+                required_tier: 2,
+                half_extents: Vec3::splat(0.35),
+                material_sfx: SmashSfxKind::Wood,
+                mass_gain: 0.1,
+                is_town_hall: false,
+            },
+        ));
+    }
+    tap(&mut app, KeyCode::KeyE);
+    let world = app.world_mut();
+    let stats = world.resource::<RunStats>();
+    assert_eq!((stats.combo, stats.total_lei, stats.score), (5, 500, 620));
+    assert_eq!(world.query::<&FloatingPopup>().iter(world).count(), 2);
+}
+
+#[test]
+fn the_crush_meter_marks_only_the_shrunken_balls_tiers_as_permanent() {
+    let mut app = headless_game(GameMode::Extended, 30.0);
+    clear_the_piste(&mut app);
+    ball(&mut app).radius = 3.0;
+    tap(&mut app, KeyCode::KeyE);
+    for _ in 1..30 {
+        app.update();
+    }
+    let fills = |app: &mut App, value| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Node, With<ui::hud::TierBox>>()
+            .iter(world)
+            .filter(|node| node.height == Val::Percent(value))
+            .count()
+    };
+    assert_eq!(fills(&mut app, 100.0), 2);
+    assert_eq!(fills(&mut app, 50.0), 3);
+    for _ in 30..120 {
+        app.update();
+    }
+    assert_eq!(fills(&mut app, 100.0), 2);
+    assert_eq!(fills(&mut app, 0.0), 3);
 }

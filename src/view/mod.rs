@@ -1,14 +1,16 @@
 //! Desktop rendering systems for simulation entities.
+pub(crate) mod avalanche;
 pub mod camera;
 pub(crate) mod caught;
 pub mod debris;
 mod landscape;
 mod models;
-mod powder;
+pub(crate) mod powder;
 pub mod snowball;
 mod spruce;
 pub mod terrain;
 pub(crate) mod track;
+pub(crate) mod treeline;
 
 use crate::{lighting::*, particles::*, preview::RequiredAssets};
 use bevy::prelude::*;
@@ -25,9 +27,17 @@ pub struct ResortViewPlugin;
 impl Plugin for ResortViewPlugin {
     fn build(&self, app: &mut App) {
         if app.get_sub_app(bevy::render::RenderApp).is_some() {
-            app.add_plugins(MaterialPlugin::<track::SnowSurface>::default());
+            app.add_plugins((
+                MaterialPlugin::<track::SnowSurface>::default(),
+                MaterialPlugin::<treeline::Treeline> {
+                    prepass_enabled: false,
+                    shadows_enabled: false,
+                    ..default()
+                },
+            ));
         } else {
-            app.init_asset::<track::SnowSurface>();
+            app.init_asset::<track::SnowSurface>()
+                .init_asset::<treeline::Treeline>();
         }
         app.init_resource::<RequiredAssets>()
             .init_resource::<CameraRig>()
@@ -36,26 +46,24 @@ impl Plugin for ResortViewPlugin {
                 (
                     setup_lighting_and_camera,
                     software_lighting.run_if(resource_exists::<crate::display::SoftwareRenderer>),
-                    setup_terrain_visuals,
+                    (setup_terrain_visuals, treeline::setup).chain(),
                     track::setup_track_shader,
                     setup_particles,
-                    powder::setup,
                     setup_debris_pool,
                     load_resort_assets,
                     spruce::setup,
                 ),
             )
-            .add_systems(PostStartup, setup_snowball)
+            .add_systems(PostStartup, (setup_snowball, powder::setup))
             .add_systems(
-                PostUpdate,
-                powder::update
-                    .after(bevy::render::camera::CameraUpdateSystem)
-                    .before(bevy::ui::UiSystem::Layout),
+                OnEnter(doom_resort::state::AppState::FinaleClimax),
+                powder::clear,
             )
+            .add_systems(OnEnter(doom_resort::state::AppState::Report), powder::clear)
             .add_systems(
                 Update,
                 (
-                    (reset_view, clear_run_effects).run_if(on_event::<WorldReset>),
+                    (reset_view, clear_run_effects, powder::clear).run_if(on_event::<WorldReset>),
                     (
                         support_buildings,
                         (
@@ -64,6 +72,8 @@ impl Plugin for ResortViewPlugin {
                         )
                             .chain(),
                         update_snowfall,
+                        powder::update.after(update_camera_rig),
+                        avalanche::update.after(update_camera_rig),
                         roll_snowball,
                         (caught::catch_guest, caught::roll_guest)
                             .chain()

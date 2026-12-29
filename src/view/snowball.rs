@@ -182,10 +182,14 @@ pub fn roll_snowball(
     clock: Res<GameClock>,
     mut player: Single<(&Snowball, &mut Transform)>,
 ) {
+    let (ball, tf) = &mut *player;
     if !state.get().in_run() {
+        if *state.get() == AppState::Report && state.is_changed() {
+            tf.translation = ball.pos();
+            tf.scale = Vec3::splat(ball.radius);
+        }
         return;
     }
-    let (ball, tf) = &mut *player;
     let dt = clock.ball_delta(*state.get());
     let horiz = Vec3::new(ball.vx, 0.0, -ball.speed);
     let dist_step = horiz.length() * dt;
