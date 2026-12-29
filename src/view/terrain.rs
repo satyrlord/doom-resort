@@ -6,14 +6,17 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 use doom_resort::terrain::MountainTerrain;
 use std::collections::HashMap;
 
+use super::landscape;
 use super::track::{SnowSurface, SnowTrack};
 use crate::preview::RequiredAssets;
 use doom_resort::config::{
-    CHUNK_LENGTH, CHUNK_ROWS, DESPAWN_BEHIND, PISTE_HALF_WIDTH, SPAWN_AHEAD, TERRAIN_HALF_WIDTH,
+    CHUNK_LENGTH, CHUNK_ROWS, DESPAWN_BEHIND, PISTE_HALF_WIDTH, TERRAIN_HALF_WIDTH,
 };
 use doom_resort::content::{MapBook, Season, Zone};
 use doom_resort::routes::{District, GameMode};
 use doom_resort::snowball::Snowball;
+
+const PANORAMA_RADIUS: f32 = 580.0;
 
 #[derive(Component)]
 pub struct AlpineRing {
@@ -25,6 +28,8 @@ pub struct AlpineRing {
 pub struct TerrainVisuals {
     pub snow_material: Handle<SnowSurface>,
     pub scenery: Handle<StandardMaterial>,
+    pub limestone: Handle<StandardMaterial>,
+    pub software: bool,
     pub chunks: HashMap<i32, Entity>,
     pub last_track_d: Option<f32>,
 }
@@ -52,6 +57,7 @@ pub fn setup_terrain_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut surfaces: ResMut<Assets<SnowSurface>>,
+    software: Option<Res<crate::display::SoftwareRenderer>>,
 ) {
     let snow_alb = load_repeating_tex(&asset_server, "textures/snow_albedo.png", true);
     let snow_nrm = load_repeating_tex(&asset_server, "textures/snow_normal.png", false);
@@ -59,6 +65,8 @@ pub fn setup_terrain_visuals(
 
     let trench_alb = load_repeating_tex(&asset_server, "textures/trench_albedo.png", true);
     let trench_nrm = load_repeating_tex(&asset_server, "textures/trench_normal.png", false);
+    let limestone = load_repeating_tex(&asset_server, "textures/limestone.png", true);
+    required.track(&limestone);
     for image in [&snow_alb, &snow_nrm, &snow_rgh, &trench_alb, &trench_nrm] {
         required.track(image);
     }
@@ -107,6 +115,13 @@ pub fn setup_terrain_visuals(
 
     commands.insert_resource(TerrainVisuals {
         snow_material,
+        software: software.is_some(),
+        limestone: materials.add(StandardMaterial {
+            base_color_texture: Some(limestone),
+            perceptual_roughness: 0.95,
+            reflectance: 0.2,
+            ..default()
+        }),
         scenery: materials.add(StandardMaterial {
             perceptual_roughness: 0.93,
             ..default()
@@ -149,9 +164,16 @@ const OFFSETS: &[f32] = &[
     40.0,
     46.0,
     52.0,
+    56.0,
     60.0,
-    70.0,
-    82.0,
+    64.0,
+    68.0,
+    72.0,
+    76.0,
+    80.0,
+    84.0,
+    88.0,
+    92.0,
     TERRAIN_HALF_WIDTH,
 ];
 
@@ -221,7 +243,7 @@ fn build_chunk_mesh(terrain: &MountainTerrain, maps: &MapBook, chunk_idx: i32) -
         let fr = r as f32 / rows as f32;
         let d = d_start + fr * CHUNK_LENGTH;
         let cx = terrain.center_x(d);
-        let sample = terrain.surface_row(d);
+        let sample = landscape::snow_row(terrain, d);
         let (zone, next, mix) = maps.transition(terrain.mode, d);
         let junction = terrain
             .mode
@@ -285,7 +307,7 @@ fn build_alpine_ring_mesh() -> Mesh {
         for i in 0..=SAMPLES {
             let u = i as f32 / SAMPLES as f32;
             let (s, c) = (u * std::f32::consts::TAU).sin_cos();
-            positions.push([-580.0 * s, height, 580.0 * c]);
+            positions.push([-PANORAMA_RADIUS * s, height, PANORAMA_RADIUS * c]);
             uvs.push([u, v]);
         }
         if row > 0 {
@@ -378,13 +400,30 @@ fn spawn_chunk(
         Transform::default(),
     ));
     let start = chunk_idx as f32 * CHUNK_LENGTH;
-    if let Some(woods) = super::spruce::tree_line(terrain, maps, start) {
-        entity.with_child((
-            Mesh3d(meshes.add(woods)),
-            MeshMaterial3d(visuals.scenery.clone()),
-            bevy::pbr::NotShadowCaster,
-        ));
-    }
+    let banks = landscape::banks(terrain, maps, start, visuals.software);
+    entity.with_child((
+        Mesh3d(meshes.add(banks.stone)),
+        MeshMaterial3d(visuals.limestone.clone()),
+        bevy::pbr::NotShadowCaster,
+    ));
+    // Both levels must fade from the same world origin. Bevy measures the
+    // shader's distance from the transform, not from individual vertices.
+    let d = start + CHUNK_LENGTH * 0.5;
+    let (x, y) = terrain.mode.route().position(d);
+    let origin = Vec3::new(x, y, -d);
+    entity.with_children(|root| {
+        for (trees, range) in banks.trees {
+            let mut forest = root.spawn((
+                Mesh3d(meshes.add(trees.translated_by(-origin))),
+                MeshMaterial3d(visuals.scenery.clone()),
+                Transform::from_translation(origin),
+                range,
+            ));
+            if visuals.software {
+                forest.insert(bevy::pbr::NotShadowCaster);
+            }
+        }
+    });
     if (start..start + CHUNK_LENGTH).contains(&terrain.mode.distance()) {
         entity.with_child((
             Mesh3d(meshes.add(finish_line(terrain))),
@@ -393,6 +432,17 @@ fn spawn_chunk(
         ));
     }
     visuals.chunks.insert(chunk_idx, entity.id());
+}
+
+fn chunk_window(player_d: f32, cam_d: f32, finish: f32) -> std::ops::RangeInclusive<i32> {
+    // At the finish the camera turns uphill. Retain the last part of the valley
+    // as the player approaches it to avoid rebuilding it during the orbit.
+    let tail = (player_d - DESPAWN_BEHIND).min(finish - PANORAMA_RADIUS);
+    let min_chunk = (tail / CHUNK_LENGTH).floor() as i32 - 1;
+    // Hide the leading edge behind the panorama, including during the menu sweep.
+    let lead = player_d.max(cam_d);
+    let max_chunk = ((lead + PANORAMA_RADIUS) / CHUNK_LENGTH).ceil() as i32;
+    min_chunk..=max_chunk
 }
 
 pub fn stream_terrain_chunks(
@@ -404,11 +454,12 @@ pub fn stream_terrain_chunks(
     mut ring_q: Query<Horizon, Without<Camera3d>>,
     cam_q: Query<&Transform, With<Camera3d>>,
 ) {
-    let player_d = ball_q.get_single().map(|b| b.d).unwrap_or(0.0);
-    let min_chunk = ((player_d - DESPAWN_BEHIND) / CHUNK_LENGTH).floor() as i32 - 1;
-    let max_chunk = ((player_d + SPAWN_AHEAD) / CHUNK_LENGTH).ceil() as i32;
+    let player_d = ball_q.get_single().map_or(0.0, |b| b.d);
+    let cam_tf = cam_q.get_single().ok();
+    let cam_d = cam_tf.map_or(player_d, |tf| -tf.translation.z);
+    let window = chunk_window(player_d, cam_d, terrain.mode.distance());
 
-    for idx in min_chunk..=max_chunk {
+    for idx in window.clone() {
         if !visuals.chunks.contains_key(&idx) {
             spawn_chunk(
                 &mut commands,
@@ -421,7 +472,7 @@ pub fn stream_terrain_chunks(
         }
     }
 
-    let keep = min_chunk - 1..=max_chunk + 2;
+    let keep = *window.start() - 1..=*window.end() + 2;
     visuals.chunks.retain(|idx, entity| {
         if keep.contains(idx) {
             return true;
@@ -430,9 +481,7 @@ pub fn stream_terrain_chunks(
         false
     });
 
-    if let (Ok(cam_tf), Ok((views, mut ring, mut material))) =
-        (cam_q.get_single(), ring_q.get_single_mut())
-    {
+    if let (Some(cam_tf), Ok((views, mut ring, mut material))) = (cam_tf, ring_q.get_single_mut()) {
         let (texture, angle) = views.view(terrain.mode);
         if &material.0 != texture {
             material.0 = texture.clone();

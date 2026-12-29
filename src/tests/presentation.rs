@@ -35,6 +35,45 @@ fn snow_surfaces_have_a_tangent_frame_for_every_vertex() {
 }
 
 #[test]
+fn the_ridges_stay_in_place_as_the_horizon_follows_the_camera() {
+    use view::terrain::AlpineRing;
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    let world = app.world_mut();
+    let horizon = world
+        .query_filtered::<Entity, With<AlpineRing>>()
+        .single(world);
+    let position = |app: &App, id| app.world().get::<Transform>(id).unwrap().translation;
+    let visuals = world.resource::<TerrainVisuals>();
+    let chunk = visuals.chunks[&3];
+    let ridge = world
+        .get::<Children>(chunk)
+        .unwrap()
+        .iter()
+        .copied()
+        .find(|&id| {
+            world
+                .get::<MeshMaterial3d<StandardMaterial>>(id)
+                .is_some_and(|m| m.0 == visuals.limestone)
+        })
+        .unwrap();
+    let before = position(&app, horizon);
+    let rock = position(&app, chunk) + position(&app, ridge);
+    let mesh = app.world().get::<Mesh3d>(ridge).unwrap().id();
+    ball(&mut app).d = 65.0;
+    app.world_mut().resource_mut::<CameraRig>().initialized = false;
+    app.update();
+    assert!(before.z - position(&app, horizon).z > 60.0);
+    assert_eq!(rock, position(&app, chunk) + position(&app, ridge));
+    assert_eq!(mesh, app.world().get::<Mesh3d>(ridge).unwrap().id());
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    app.world_mut().send_event(RunCommand::Restart);
+    app.update();
+    assert!(app.world().get_entity(ridge).is_err());
+}
+
+#[test]
 fn returning_to_menu_restores_opening_chunks_and_resets_the_director() {
     let mut app = headless_game(GameMode::Extended, 60.0);
     let initial_segments = app.world().resource::<WorldDirector>().seg_count;
@@ -372,21 +411,28 @@ fn software_uses_a_single_shadow_cascade_and_a_lightweight_forward_pass() {
 }
 
 #[test]
-fn software_spruces_share_two_meshes_per_size_and_keep_the_same_collision_targets() {
+fn spruces_share_two_meshes_per_size_and_keep_the_same_collision_targets() {
+    for software in [false, true] {
+        check_spruces(software);
+    }
+}
+
+fn check_spruces(software: bool) {
     use bevy::render::view::visibility::VisibilityRange;
     use doom_resort::world_gen::Model;
     use std::collections::HashSet;
-    let mut app = desktop_fixture(60.0, true);
+    let mut app = desktop_fixture(60.0, software);
     let world = app.world_mut();
     let mut trees = world.query::<(&Model, &Children, &destructibles::Destructible)>();
     let meshes = world.resource::<Assets<Mesh>>();
     let mut ids = HashSet::new();
     for (model, children, property) in trees.iter(world) {
-        let (transition, triangles) = match model {
-            Model::SpruceTall => (184.0..230.0, [460, 180]),
-            Model::SpruceSmall => (88.0..110.0, [292, 117]),
+        let (size, gpu, cpu, triangles) = match model {
+            Model::SpruceTall => ("tall", 161.0..184.0, 120.75..138.0, [460, 180]),
+            Model::SpruceSmall => ("small", 77.0..88.0, 57.75..66.0, [292, 117]),
             _ => continue,
         };
+        let transition = if software { cpu } else { gpu };
         assert_eq!(property.category, ItemCategory::Nature);
         assert_eq!(children.len(), 2);
         let near = world.get::<VisibilityRange>(children[0]).unwrap();
@@ -398,6 +444,16 @@ fn software_spruces_share_two_meshes_per_size_and_keep_the_same_collision_target
         for (i, &child) in children.iter().enumerate() {
             let mesh = world.get::<Mesh3d>(child).unwrap();
             ids.insert(mesh.id());
+            if !software {
+                let suffix = ["", "_far"][i];
+                let path = mesh.0.path().unwrap();
+                assert_eq!(
+                    path.path(),
+                    std::path::Path::new(&format!("models/spruce_{size}{suffix}.glb"))
+                );
+                assert_eq!(path.label(), Some("Mesh0/Primitive0"));
+                continue;
+            }
             let mesh = meshes.get(mesh.id()).unwrap();
             assert_eq!(mesh.count_vertices(), triangles[i] * 3);
             assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL));
@@ -591,4 +647,93 @@ fn sightline_cutaway_restores_orbit_scenery_and_shockwave_remnants() {
         }
     }
     panic!("orbit never entered the sideways sightline window");
+}
+
+#[test]
+fn bouncing_off_a_tall_conifer_hides_its_overhanging_branches_immediately() {
+    use doom_resort::world_gen::Model;
+    for yaw in [0.0_f32, std::f32::consts::FRAC_PI_4] {
+        let mut app = headless_game(GameMode::Direct, 60.0);
+        clear_the_piste(&mut app);
+        let d = 120.0;
+        let (x, y, tree_x, tree_y) = {
+            let terrain = app
+                .world()
+                .resource::<doom_resort::terrain::MountainTerrain>();
+            let x = terrain.center_x(d);
+            let tree_x = terrain.center_x(d + 8.0);
+            (
+                x,
+                terrain.height_at(x, d),
+                tree_x,
+                terrain.height_at(tree_x, d + 8.0),
+            )
+        };
+        ball(&mut app).stage(GameMode::Direct, x, y, d, 2.0);
+        app.world_mut().resource_mut::<CameraRig>().initialized = false;
+        let spruce = app
+            .world_mut()
+            .spawn((
+                Model::SpruceTall,
+                Transform::from_xyz(tree_x, tree_y - 0.27, -(d + 8.0))
+                    .with_rotation(Quat::from_rotation_y(yaw))
+                    .with_scale(Vec3::splat(1.5)),
+                Visibility::Inherited,
+                WorldEntity { spawn_d: d + 8.0 },
+                destructibles::Destructible {
+                    name: "Carpathian Spruce",
+                    category: ItemCategory::Nature,
+                    lei_value: 20_000,
+                    score_value: 150,
+                    required_tier: 3,
+                    half_extents: Vec3::new(1.4, 5.2, 1.4),
+                    material_sfx: SmashSfxKind::Tree,
+                    mass_gain: 0.06,
+                    is_town_hall: false,
+                },
+            ))
+            .id();
+
+        let mut bounced = false;
+        for _ in 0..90 {
+            app.update();
+            if ball(&mut app).bounce_cooldown > 0.0 {
+                assert_eq!(
+                    app.world().get::<Visibility>(spruce),
+                    Some(&Visibility::Hidden),
+                    "conifer stayed visible on bounce impact (yaw={yaw})"
+                );
+                bounced = true;
+                break;
+            }
+        }
+        assert!(bounced, "expected an oversize bounce off the spruce");
+    }
+}
+
+#[test]
+fn menu_sweep_keeps_terrain_chunks_past_the_panorama_radius() {
+    let mut app = headless_menu(60.0);
+    // Advance menu_time to peak forward sweep (sin(0.14 * t) == 1 at t ≈ 11.22 s).
+    app.world_mut().resource_mut::<CameraRig>().menu_time = std::f32::consts::FRAC_PI_2 / 0.14;
+    app.update();
+    let world = app.world_mut();
+    let cam_d = -world
+        .query_filtered::<&Transform, With<Camera3d>>()
+        .single(world)
+        .translation
+        .z;
+    assert!(cam_d > 80.0, "expected peak forward sweep, got {cam_d}");
+    let max_idx = *world
+        .resource::<TerrainVisuals>()
+        .chunks
+        .keys()
+        .max()
+        .unwrap();
+    let farthest_d = (max_idx + 1) as f32 * config::CHUNK_LENGTH;
+    assert!(
+        farthest_d > cam_d + 580.0,
+        "chunk edge at {farthest_d} m stopped inside panorama at {} m",
+        cam_d + 580.0
+    );
 }

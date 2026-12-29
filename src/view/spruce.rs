@@ -1,9 +1,10 @@
-//! Snow-covered spruces for the software renderer. Both levels share the
-//! original tree's origin, height and colors, with a single material per tree.
+//! Each spruce has two meshes with the same root, height and branch layout.
 
+use super::landscape::Facets;
+use crate::{display::SoftwareRenderer, preview::RequiredAssets};
 use bevy::ecs::system::EntityCommands;
 use bevy::prelude::*;
-use bevy::render::{mesh::PrimitiveTopology, view::visibility::VisibilityRange};
+use bevy::render::view::visibility::VisibilityRange;
 use doom_resort::world_gen::Model;
 use std::ops::Range;
 
@@ -21,12 +22,31 @@ struct Tree {
 }
 
 impl Tree {
-    fn new(meshes: &mut Assets<Mesh>, height: f32, tiers: usize) -> Self {
+    fn software(meshes: &mut Assets<Mesh>, height: f32, tiers: usize) -> Self {
         Self {
             near: meshes.add(spruce(height, tiers, 14)),
             far: meshes.add(spruce(height, tiers, 7)),
-            // Both sizes change at the same apparent height in the view.
-            transition: height * 16.0..height * 20.0,
+            // At 540p the same apparent tree height occurs at 3/4 of the
+            // distance used by the 720p graphics card profile.
+            transition: height * 10.5..height * 12.0,
+        }
+    }
+
+    fn load(server: &AssetServer, required: &mut RequiredAssets, size: &str, height: f32) -> Self {
+        // The generator bakes the snow and needles into one coloured primitive.
+        let mut mesh = |suffix: &str| {
+            let label = GltfAssetLabel::Primitive {
+                mesh: 0,
+                primitive: 0,
+            };
+            let handle = server.load(label.from_asset(format!("models/spruce_{size}{suffix}.glb")));
+            required.track(&handle);
+            handle
+        };
+        Self {
+            near: mesh(""),
+            far: mesh("_far"),
+            transition: height * 14.0..height * 16.0,
         }
     }
 }
@@ -35,10 +55,24 @@ pub(super) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    server: Res<AssetServer>,
+    mut required: ResMut<RequiredAssets>,
+    software: Option<Res<SoftwareRenderer>>,
+    preview: Option<Res<crate::preview::PreviewCapture>>,
 ) {
+    let mut tree = |size, height, tiers| {
+        if software.is_some() {
+            if preview.is_some() {
+                Tree::load(&server, &mut required, size, height);
+            }
+            Tree::software(&mut meshes, height, tiers)
+        } else {
+            Tree::load(&server, &mut required, size, height)
+        }
+    };
     commands.insert_resource(Spruces {
-        small: Tree::new(&mut meshes, 5.5, 5),
-        tall: Tree::new(&mut meshes, 11.5, 8),
+        small: tree("small", 5.5, 5),
+        tall: tree("tall", 11.5, 8),
         material: materials.add(StandardMaterial {
             perceptual_roughness: 0.85,
             ..default()
@@ -74,24 +108,12 @@ impl Spruces {
     }
 }
 
-const BARK: [f32; 4] = [0.22, 0.14, 0.09, 1.0];
-const PINE: [f32; 4] = [0.09, 0.24, 0.13, 1.0];
-const DARK: [f32; 4] = [0.06, 0.18, 0.10, 1.0];
-const SNOW: [f32; 4] = [0.92, 0.95, 0.99, 1.0];
+const BARK: Vec3 = Vec3::new(0.22, 0.14, 0.09);
+const PINE: Vec3 = Vec3::new(0.09, 0.24, 0.13);
+const DARK: Vec3 = Vec3::new(0.06, 0.18, 0.10);
+const SNOW: Vec3 = Vec3::new(0.92, 0.95, 0.99);
 
-#[derive(Default)]
-struct Branches {
-    positions: Vec<[f32; 3]>,
-    colors: Vec<[f32; 4]>,
-}
-
-impl Branches {
-    fn triangle(&mut self, a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]) {
-        self.positions
-            .extend([a.to_array(), b.to_array(), c.to_array()]);
-        self.colors.extend([color; 3]);
-    }
-
+impl Facets {
     fn tier(&mut self, level: usize, tiers: usize, sides: usize) {
         let step = 0.94 / tiers as f32;
         let y = 0.045 + step * level as f32;
@@ -130,7 +152,7 @@ fn radial(i: usize, sides: usize, angle: f32) -> Vec3 {
 }
 
 fn spruce(height: f32, tiers: usize, sides: usize) -> Mesh {
-    let mut tree = Branches::default();
+    let mut tree = Facets::default();
     for i in 0..6 {
         let a = radial(i, 6, 0.0) * 0.058;
         let b = radial((i + 1) % 6, 6, 0.0) * 0.058;
@@ -140,74 +162,7 @@ fn spruce(height: f32, tiers: usize, sides: usize) -> Mesh {
     for level in 0..tiers {
         tree.tier(level, tiers, sides);
     }
-    for p in &mut tree.positions {
-        *p = p.map(|x| x * height);
-    }
-    Mesh::new(PrimitiveTopology::TriangleList, default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, tree.positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, tree.colors)
-        .with_computed_flat_normals()
-}
-
-/// One combined mesh per chunk for the forest outside the playable banks.
-pub(super) fn tree_line(
-    terrain: &doom_resort::terrain::MountainTerrain,
-    maps: &doom_resort::content::MapBook,
-    start: f32,
-) -> Option<Mesh> {
-    use doom_resort::{config::CHUNK_LENGTH, content::Season};
-    use rand::{Rng, SeedableRng};
-    let mut rng =
-        rand::rngs::StdRng::seed_from_u64(u64::from(start.to_bits()) + terrain.mode as u64);
-    let mut woods = Branches::default();
-    for side in [-1.0, 1.0] {
-        for _ in 0..69 {
-            let d = start + rng.gen_range(0.0..CHUNK_LENGTH);
-            let zone = maps.zone(terrain.mode, d);
-            if rng.gen_range(0..40) >= zone.trees_per_100m {
-                continue;
-            }
-            let edge = 66.0 + (d * 0.021 + side).sin() * 7.0;
-            let x = terrain.center_x(d) + side * rng.gen_range(edge..96.0);
-            let root = Vec3::new(x, terrain.height_at(x, d) - 1.4, -d);
-            let height = rng.gen_range(6.5..15.5);
-            woods.fir(root, height, zone.season == Season::Winter);
-        }
-    }
-    if woods.positions.is_empty() {
-        return None;
-    }
-    Some(
-        Mesh::new(PrimitiveTopology::TriangleList, default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, woods.positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, woods.colors)
-            .with_computed_flat_normals(),
-    )
-}
-
-impl Branches {
-    fn fir(&mut self, root: Vec3, height: f32, snow: bool) {
-        for level in 0..4 {
-            let base = root + Vec3::Y * height * level as f32 * 0.21;
-            let tip = base + Vec3::Y * height * 0.386;
-            let width = height * (0.221 - level as f32 * 0.035);
-            let edge = |i| base + radial(i, 6, level as f32 * 1.14) * width;
-            for i in 0..6 {
-                let (a, b) = (edge(i), edge((i + 1) % 6));
-                let color = if level % 2 == 0 {
-                    [0.026, 0.086, 0.043, 1.0]
-                } else {
-                    [0.013, 0.065, 0.046, 1.0]
-                };
-                self.triangle(a, tip, b, color);
-                if snow {
-                    let top = tip + Vec3::Y * 0.18;
-                    let cap = |p: Vec3| p.lerp(tip, 0.41) + (p - base) * 0.06;
-                    self.triangle(cap(a), top, cap(b), [0.39, 0.48, 0.54, 1.0]);
-                }
-            }
-        }
-    }
+    tree.mesh().scaled_by(Vec3::splat(height))
 }
 
 #[cfg(test)]

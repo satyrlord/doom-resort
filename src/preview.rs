@@ -1,7 +1,7 @@
 //! Capture the menu and one live frame in each zone after the required assets load.
 
 use bevy::app::AppExit;
-use bevy::asset::{LoadState, UntypedAssetId, UntypedAssetLoadFailedEvent};
+use bevy::asset::{LoadState, UntypedAssetLoadFailedEvent, UntypedHandle};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -16,16 +16,18 @@ use doom_resort::state::{AppState, GameMode, GameSession, RunCommand};
 use doom_resort::terrain::MountainTerrain;
 
 #[derive(Resource, Default)]
-pub struct RequiredAssets(Vec<UntypedAssetId>);
+pub struct RequiredAssets(Vec<UntypedHandle>);
 
 impl RequiredAssets {
     pub fn track<A: Asset>(&mut self, handle: &Handle<A>) {
-        self.0.push(handle.id().untyped());
+        // A software preview still validates the packaged graphics card meshes.
+        self.0.push(handle.clone().untyped());
     }
 
     fn ready(&self, server: &AssetServer, elapsed: f32) -> Result<bool, String> {
         let mut pending = None;
-        for &id in &self.0 {
+        for handle in &self.0 {
+            let id = handle.id();
             if let LoadState::Failed(err) = server.load_state(id) {
                 return Err(format!("Cannot load preview asset. {err}"));
             }

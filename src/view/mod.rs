@@ -2,6 +2,7 @@
 pub mod camera;
 pub(crate) mod caught;
 pub mod debris;
+mod landscape;
 mod models;
 mod powder;
 pub mod snowball;
@@ -41,7 +42,7 @@ impl Plugin for ResortViewPlugin {
                     powder::setup,
                     setup_debris_pool,
                     load_resort_assets,
-                    spruce::setup.run_if(resource_exists::<crate::display::SoftwareRenderer>),
+                    spruce::setup,
                 ),
             )
             .add_systems(PostStartup, setup_snowball)

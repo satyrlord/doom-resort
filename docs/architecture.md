@@ -89,9 +89,35 @@ compiles the pipelines synchronously so the first frame includes the piste.
 The active CPU adapter selects a [simpler lighting shader](../src/software.wgsl).
 This shader uses sunlight, ambient light, fog and emissive colors.
 The CPU renderer omits bloom and point lights. It uses one 512×512 shadow map when shadows are on.
-The [software spruce meshes](../src/view/spruce.rs) share the same branch tips and snow lines.
-They crossfade at 88–110 m for small trees and 184–230 m for tall trees.
-Trees fade in from 335 m to 270 m. The collision shape stays the same at all distances.
+
+### Mountain scenery
+
+The [terrain renderer](../src/view/terrain.rs) builds 60 m sections out to the panorama.
+The [outer banks](../src/view/landscape.rs) keep the simulation surface through 52 m on
+each side of the centre line. Beyond that point, the renderer adds snowdrifts and
+limestone ledges. The [ridges](../src/view/landscape/ridges.rs) stay fixed as the
+panorama follows the camera. The renderer retains the last stretch of valley for the finish orbit.
+
+Each section groups the [outer forest](../src/view/landscape/forest.rs) into one mesh
+per detail level. The graphics card blends the two levels between 194 and 218 m.
+The CPU draws simpler crowns and fewer ridge segments. It omits the outer forest
+from the shadow map. Decorative scenery has no collision shapes and uses a separate random stream.
+
+The [spruces on the piste](../src/view/spruce.rs) keep their collision shapes at all distances.
+The [Blender generator](../tools/resort_assets/spruce.py) uses one branch layout for
+both meshes of each size. The CPU builds its own meshes with the same tips at both levels.
+The table gives the camera distances for the change in detail.
+
+| Renderer | Small spruce | Tall spruce |
+| --- | --- | --- |
+| Graphics card | 77–88 m | 161–184 m |
+| CPU | 57.75–66 m | 120.75–138 m |
+
+Both renderers fade these spruces into view from 335 m to 270 m.
+During a bounce or after a pass, the camera checks the width of the branches.
+If the branches block the view of the ball, the renderer temporarily hides the conifer.
+
+### Snow and effects
 
 Both renderers draw [ambient snow](../src/particles.rs) and [powder spray](../src/view/powder.rs)
 as 2D layers below the HUD. Impacts and debris stay in the 3D scene.

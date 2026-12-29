@@ -67,6 +67,21 @@ def height_to_normal(height, strength=3.0):
     return nrm
 
 
+def limestone(res):
+    """Broken beds of limestone. Mesh colours set the tint and snow cover."""
+    fault = tileable_fbm(res, 4, 6, 109)
+    grain = tileable_fbm(res, 29, 4, 110)
+    edge = tileable_fbm(res, 9, 5, 111)
+    y, x = np.mgrid[0:res, 0:res].astype(np.float32) / res
+    beds = (11 * y + x + fault * 2.85 + grain * 0.72) % 1.0
+    cuts = (8 * x - 3 * y + edge * 1.28 + grain * 0.35) % 1.0
+    joints = np.exp(-135 * (cuts - 0.5) ** 2) * np.clip(fault * 2 - 0.43, 0, 1)
+    cracks = np.exp(-85 * (beds - 0.5) ** 2) * edge
+    ledge = np.exp(-45 * (beds - 0.75) ** 2) * grain
+    shade = 0.49 + 0.42 * grain + 0.23 * fault + 0.14 * ledge - 0.29 * joints - 0.46 * cracks
+    return shade[:, :, None] * np.array([1.0, 0.99, 0.98])
+
+
 def generate_textures():
     print("[textures] Generating procedural PBR textures and retro signs...")
     tex = {}
@@ -176,5 +191,6 @@ def generate_textures():
     tex["stone_albedo"] = save_png(stone, os.path.join(TEX_DIR, "stone_albedo.png"), "sRGB")
     st_h = sb * 0.5 - mortar.astype(np.float32) * 0.65
     tex["stone_normal"] = save_png(height_to_normal(st_h, 5.0), os.path.join(TEX_DIR, "stone_normal.png"), "Non-Color")
+    save_png(limestone(512), os.path.join(TEX_DIR, "limestone.png"))
 
     return tex

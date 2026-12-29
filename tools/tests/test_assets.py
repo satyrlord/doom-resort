@@ -120,6 +120,27 @@ class ModelTests(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertLessEqual(triangles(model), limit)
 
+    def test_spruce_levels_keep_one_coloured_mesh_and_a_matching_outline(self):
+        def spruce(name):
+            model = read_model(MODELS / f"{name}.glb")
+            self.assertEqual(len(model["meshes"]), 1)
+            parts = model["meshes"][0]["primitives"]
+            self.assertEqual(len(parts), 1)
+            attributes = parts[0]["attributes"]
+            self.assertIn("NORMAL", attributes)
+            self.assertIn("COLOR_0", attributes)
+            bounds = model["accessors"][attributes["POSITION"]]
+            count = model["accessors"][parts[0]["indices"]]["count"] // 3
+            return count, bounds["min"] + bounds["max"]
+
+        for size, limit in (("small", 2928), ("tall", 4848)):
+            with self.subTest(size=size):
+                near, detailed = spruce(f"spruce_{size}")
+                far, simple = spruce(f"spruce_{size}_far")
+                self.assertLessEqual(near, limit)
+                self.assertLess(far, near / 4)
+                self.assertEqual(simple, detailed)
+
     def test_water_is_visible_above_the_solid_tub(self):
         model = read_model(MODELS / "prop_hottub.glb")
         tops = {}

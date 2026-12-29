@@ -5,6 +5,7 @@ use doom_resort::{
     snowball::Snowball,
     state::{AppState, GameClock, ScreenShakeEvent},
     terrain::MountainTerrain,
+    world_gen::Model,
 };
 
 pub(crate) const CHASE_FOV: f32 = 52.0_f32.to_radians();
@@ -181,11 +182,43 @@ fn blocks_sightline(eye: Vec3, delta: Vec3, size: Vec3) -> bool {
     (ray.x - delta.x).abs() < width + 1.0 && ray.y < delta.y + 2.0 * size.y + 1.0
 }
 
+// The collision box covers the trunk. Use the outer branches for the camera,
+// including when the view cuts diagonally across a tree after a tight turn.
+fn canopy(model: Option<&Model>) -> Option<(f32, f32)> {
+    match model? {
+        Model::SpruceSmall => Some((1.92, 5.78)),
+        Model::SpruceTall => Some((3.78, 12.08)),
+        Model::Pine => Some((4.54, 12.2)),
+        Model::SnowFir => Some((2.68, 10.1)),
+        _ => None,
+    }
+}
+
+fn behind_branches(eye: Vec3, delta: Vec3, radius: f32, height: f32, trunk: f32) -> bool {
+    if eye.z <= 0.0 || delta.z <= -trunk {
+        return false;
+    }
+    let t = (delta.xz().dot(eye.xz()) / eye.xz().length_squared()).clamp(0.0, 1.0);
+    let ray = eye * t;
+    ray.xz().distance_squared(delta.xz()) < (radius + 1.0).powi(2) && ray.y < delta.y + height + 1.0
+}
+
+fn bounce_cutaway(tf: &Transform, half: Vec3, canopy_radius: f32, ball: &Snowball) -> f32 {
+    if ball.bounce_cooldown <= 0.0 {
+        return 0.0;
+    }
+    let trunk_z =
+        (tf.rotation * Vec3::X).z.abs() * half.x + (tf.rotation * Vec3::Z).z.abs() * half.z;
+    // Match the uphill contact distance of a bounce (including trunk yaw and
+    // scoop reach) without hiding trees whose branches do not reach the ball.
+    (trunk_z + ball.scoop_radius() * 1.35).min(canopy_radius)
+}
+
 /// Cut away scenery only while it blocks the chase view. Its collision and score stay in the simulation.
 pub fn clear_sightline(
     ball: Single<&Snowball>,
     rig: Res<CameraRig>,
-    mut objects: Query<(&Transform, &Destructible, &mut Visibility)>,
+    mut objects: Query<(&Transform, &Destructible, Option<&Model>, &mut Visibility)>,
     mut remnants: Query<&mut Visibility, (Added<FlyingRemnant>, Without<Destructible>)>,
 ) {
     for mut visible in &mut remnants {
@@ -196,15 +229,39 @@ pub fn clear_sightline(
     }
     let origin = ball.pos();
     let eye = rig.pos - origin;
-    for (tf, prop, mut visible) in &mut objects {
-        let size = prop.half_extents * tf.scale.abs();
-        let visibility = if blocks_sightline(eye, tf.translation - origin, size) {
+    for (tf, prop, model, mut visible) in &mut objects {
+        let delta = tf.translation - origin;
+        let scale = tf.scale.abs();
+        let blocked = match canopy(model) {
+            Some((r, h)) => {
+                let radius = r * scale.x.max(scale.z);
+                let trunk = bounce_cutaway(tf, prop.half_extents * scale, radius, &ball);
+                behind_branches(eye, delta, radius, h * scale.y, trunk)
+            }
+            None => blocks_sightline(eye, delta, prop.half_extents * scale),
+        };
+        let visibility = if blocked {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
         visible.set_if_neq(visibility);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn wide_branches_clear_the_view_on_a_bounce_and_after_a_pass() {
+    let eye = Vec3::new(4.0, 6.0, 11.0);
+    let (r, h) = canopy(Some(&Model::SpruceTall)).unwrap();
+    let blocked = |delta, trunk| behind_branches(eye, delta, r, h, trunk);
+    assert!(blocked(Vec3::new(-1.6, -1.0, 6.0), 0.0));
+    let contact = Vec3::new(0.0, -1.0, -1.0);
+    assert!(!blocked(contact, 0.0));
+    assert!(blocked(contact, 1.4));
+    assert!(!blocked(Vec3::new(0.0, -1.0, -3.0), 1.4));
+    assert!(!blocked(Vec3::new(-6.0, -1.0, 6.0), 0.0));
+    assert!(!blocked(Vec3::new(1.0, -15.0, 3.0), 0.0));
 }
 
 #[cfg(test)]

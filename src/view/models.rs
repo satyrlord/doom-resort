@@ -9,7 +9,7 @@ use doom_resort::bystanders::{
 use doom_resort::world_gen::{Cable, LampLight, Model};
 use std::collections::HashMap;
 
-const MODELS: [(Model, &str); 49] = [
+const MODELS: [(Model, &str); 47] = [
     (Model::DaciaCream, "dacia_cream.glb"),
     (Model::DaciaBlue, "dacia_blue.glb"),
     (Model::DaciaRed, "dacia_red.glb"),
@@ -26,8 +26,6 @@ const MODELS: [(Model, &str); 49] = [
     (Model::Gazebo, "prop_gazebo.glb"),
     (Model::Hottub, "prop_hottub.glb"),
     (Model::PalaceFinale, "palace_finale.glb"),
-    (Model::SpruceSmall, "spruce_small.glb"),
-    (Model::SpruceTall, "spruce_tall.glb"),
     (Model::Cottage, "cottage.glb"),
     (Model::Villa, "villa.glb"),
     (Model::Garage, "garage.glb"),
@@ -81,14 +79,9 @@ pub fn load_resort_assets(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut required: ResMut<RequiredAssets>,
     software: Option<Res<crate::display::SoftwareRenderer>>,
-    preview: Option<Res<crate::preview::PreviewCapture>>,
 ) {
-    let use_mesh_trees = software.is_some() && preview.is_none();
     let scenes = MODELS
         .into_iter()
-        .filter(|(model, _)| {
-            !use_mesh_trees || !matches!(model, Model::SpruceSmall | Model::SpruceTall)
-        })
         .map(|(model, name)| {
             let scene =
                 asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{name}")));
@@ -147,7 +140,7 @@ pub fn attach_resort_scenes(
     mut commands: Commands,
     assets: Res<ResortAssets>,
     cables: Query<Entity, Added<Cable>>,
-    spruces: Option<Res<super::spruce::Spruces>>,
+    spruces: Res<super::spruce::Spruces>,
     models: Query<(Entity, &Model, Option<&LampLight>), Added<Model>>,
 ) {
     for entity in &cables {
@@ -158,9 +151,7 @@ pub fn attach_resort_scenes(
     }
     for (entity, model, light) in &models {
         let mut object = commands.entity(entity);
-        if let Some(trees) = &spruces
-            && trees.attach(&mut object, *model)
-        {
+        if spruces.attach(&mut object, *model) {
             continue;
         }
         object.insert(SceneRoot(assets.scenes[model].clone()));

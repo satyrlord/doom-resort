@@ -103,7 +103,6 @@ def build_materials(tex):
     m["awning"] = make_mat("Awning", (0.9, 0.2, 0.2), roughness=0.80, albedo_img=tex["awning_albedo"])
     m["bark"] = make_mat("Bark", (0.22, 0.14, 0.09), roughness=0.92)
     m["pine"] = make_mat("Pine", (0.09, 0.24, 0.13), roughness=0.78)
-    m["pine_dark"] = make_mat("PineDark", (0.06, 0.18, 0.10), roughness=0.84)
     m["steel"] = make_mat("Steel", (0.30, 0.33, 0.36), metallic=0.82, roughness=0.38)
     m["chrome"] = make_mat("Chrome", (0.86, 0.88, 0.90), metallic=0.96, roughness=0.14)
     m["rubber"] = make_mat("Rubber", (0.07, 0.07, 0.08), roughness=0.88)

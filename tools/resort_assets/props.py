@@ -1,55 +1,8 @@
-"""Trees, street furniture and trophies."""
+"""Street furniture and trophies."""
 
 import math
-import random
 
 from .geometry import AssetBuilder
-
-
-def build_spruce(mats, height, tiers, filename):
-    b = AssetBuilder("spruce")
-    rng = random.Random(int(height * 100) + tiers * 17)
-    trunk_r = height * 0.045
-    b.cyl(trunk_r * 1.3, trunk_r * 0.30, height * 0.88, (0, 0, height * 0.44), mats["bark"], segs=10, name="trunk")
-    base_z = height * 0.15
-    usable_h = height * 0.80
-    for i in range(tiers):
-        t = i / max(1, tiers - 1)
-        z = base_z + t * usable_h
-        r = height * (0.29 * (1.0 - t * 0.72))
-        n_boughs = 7 if i < tiers - 2 else 5
-        base_ang = rng.random() * math.pi * 2.0
-        pmat = mats["pine"] if i % 2 == 0 else mats["pine_dark"]
-        # Organic drooping multi-lobed Norway spruce boughs with irregular lengths & snow pillows!
-        for k in range(n_boughs):
-            ang = base_ang + (k / n_boughs) * math.pi * 2.0 + rng.uniform(-0.18, 0.18)
-            blen = r * rng.uniform(0.84, 1.24)
-            bw = blen * rng.uniform(0.46, 0.62)
-            bh = height * (0.095 - t * 0.038)
-            droop = rng.uniform(0.32, 0.48)
-            px = math.cos(ang) * blen * 0.46
-            py = math.sin(ang) * blen * 0.46
-            pz = z - blen * 0.14
-            rot = (0.0, droop, ang)
-            # Dark green pine branch cluster
-            b.box((blen, bw, bh), (px, py, pz), pmat, rot=rot, bevel=bh * 0.32, segs=1, smooth=False, name=f"b{i}_{k}")
-            # Sculpted fluffy snow cushion resting on top of the outer branch
-            b.box(
-                (blen * 0.82, bw * 0.82, bh * 0.58),
-                (px * 1.08, py * 1.08, pz + bh * 0.58),
-                mats["snow"],
-                rot=rot,
-                bevel=bh * 0.28,
-                segs=1,
-                smooth=False,
-                name=f"s{i}_{k}",
-            )
-        # Central dark pine core tuft bridging branches naturally
-        b.cyl(r * 0.42, r * 0.14, usable_h / tiers * 1.45, (0, 0, z + 0.12), pmat, segs=7, smooth=False, name=f"c{i}")
-    # Top spire tuft & snow cap
-    b.cyl(height * 0.08, 0.02, height * 0.18, (0, 0, height * 0.93), mats["pine"], segs=7, smooth=False, name="toppine")
-    b.cyl(height * 0.055, 0.015, height * 0.12, (0, 0, height * 0.99), mats["snow"], segs=6, smooth=False, name="topsnow")
-    b.export(filename)
 
 
 def build_props(mats):
