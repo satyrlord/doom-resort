@@ -225,10 +225,11 @@ Only `README.txt` comes from `assets/music/`.
 The [Quality gate workflow](.github/workflows/ci.yml) tests installation and removal on Windows.
 Pushes to `main` and manual runs provide the installer as an
 [Actions artifact](https://github.com/satyrlord/doom-resort/actions).
-To publish a release, push a matching version tag on the release commit.
-For example, Cargo version `1.1.0` gives game version `1.01` and tag `v1.01`.
-A nonzero patch adds a third number, as in `v1.01.1`.
-GitHub publishes the installer after both jobs pass.
+Each push to `main` also publishes the installer to GitHub Releases after both jobs pass.
+GitHub creates the tag on the commit that passed the checks.
+For example, Cargo version `1.1.0` gives game version `1.01` and the first tag `v1.01`.
+Later pushes with the same version use the workflow run number, as in `v1.01-build.42`.
+Manual runs and pull requests do not publish releases.
 
 ### Quality gate
 

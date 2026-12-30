@@ -34,12 +34,9 @@ def stage_files(payload):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "target/installer")
-    parser.add_argument("--tag", help="Require a release tag that matches the game version.")
     args = parser.parse_args()
     cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     version = game_version(cargo)
-    if args.tag is not None and args.tag != f"v{version}":
-        parser.error(f"Expected tag v{version} for Cargo version {cargo}.")
 
     compiler = shutil.which("ISCC.exe") or Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
     if not Path(compiler).is_file():
@@ -51,6 +48,9 @@ def main():
             compiler, "/Qp", f"/DGameVersion={version}", f"/DCargoVersion={cargo}",
             f"/DPayload={payload}", f"/O{args.output.resolve()}", ROOT / "tools/installer.iss",
         ], check=True)
+    if output := os.getenv("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as stream:
+            print(f"version={version}", file=stream)
 
 
 if __name__ == "__main__":

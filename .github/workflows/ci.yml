@@ -3,7 +3,6 @@ name: Quality gate
 on:
   push:
     branches: [main]
-    tags: ['v[0-9]*']
   pull_request:
   workflow_dispatch:
 
@@ -11,8 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Let each push finish publishing before the next one selects its tag.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  queue: max
 
 jobs:
   check:
@@ -48,6 +48,8 @@ jobs:
 
   release:
     runs-on: windows-2025
+    outputs:
+      version: ${{ steps.installer.outputs.version }}
     env:
       # Compile faster than the local release profile, which uses one unit.
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -58,14 +60,8 @@ jobs:
       - name: Build the game
         run: cargo build --release --locked
       - name: Build the Windows installer
-        run: |
-          # Keep installers out of the Cargo cache.
-          $output = "$env:RUNNER_TEMP/installer"
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            python tools/build-installer.py --output $output --tag $env:GITHUB_REF_NAME
-          } else {
-            python tools/build-installer.py --output $output
-          }
+        id: installer
+        run: python tools/build-installer.py --output "$env:RUNNER_TEMP/installer"
       - name: Test installation and removal
         run: ./tools/test-installer.ps1 -Directory "$env:RUNNER_TEMP/installer"
       - uses: actions/upload-artifact@v7
@@ -76,7 +72,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [check, release]
     runs-on: ubuntu-latest
     permissions:
@@ -84,11 +80,28 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: Doom-Resort-${{ github.ref_name }}-windows-x64-setup.exe
+          name: Doom-Resort-v${{ needs.release.outputs.version }}-windows-x64-setup.exe
           digest-mismatch: error
       - name: Publish the tested installer
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        shell: bash
         run: |
-          gh release create "$GITHUB_REF_NAME" "Doom-Resort-${GITHUB_REF_NAME}-windows-x64-setup.exe" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Doom Resort ${GITHUB_REF_NAME#v}" --generate-notes
+          tag="v$VERSION"
+          installer="Doom-Resort-$tag-windows-x64-setup.exe"
+          title="Doom Resort $VERSION"
+          # Keep the first release of each version and its source tag intact.
+          first=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
+            --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+          if [[ -n "$first" && "$first" != "$GITHUB_SHA" ]]; then
+            tag="$tag-build.$GITHUB_RUN_NUMBER"
+            title="$title (build $GITHUB_RUN_NUMBER)"
+          fi
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name' | grep -Fx "$installer"; then
+            echo "Already published $tag."
+            exit 0
+          fi
+          gh release create "$tag" "$installer" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$title" --generate-notes --latest
