@@ -1,7 +1,7 @@
 //! Attach Bevy scenes and lights to objects that the simulation places.
 
 use super::camera::Approach;
-use crate::preview::RequiredAssets;
+use crate::loading::RequiredAssets;
 use bevy::ecs::system::EntityCommands;
 use bevy::prelude::*;
 use doom_resort::bystanders::{
@@ -84,7 +84,6 @@ fn host_scenes() -> impl Iterator<Item = (Model, usize)> {
 pub struct ResortAssets {
     scenes: HashMap<Model, Handle<Scene>>,
     signs: [Handle<Scene>; HostKind::ALL.len()],
-    point_lights: bool,
     cable: Handle<Mesh>,
     steel: Handle<StandardMaterial>,
     block: Handle<Mesh>,
@@ -97,13 +96,41 @@ impl ResortAssets {
     }
 }
 
+/// Both civic halls use the same material variants with a dithered cutaway.
+pub(super) fn prepare_halls(
+    _: Trigger<crate::loading::SceneryReady>,
+    mut commands: Commands,
+    models: Res<ResortAssets>,
+    scenes: Res<Assets<Scene>>,
+) {
+    let Some(hall) = scenes.get(&models.scenes[&Model::TownHall]) else {
+        return;
+    };
+    for entity in hall.world.iter_entities() {
+        if let (Some(mesh), Some(material)) = (
+            entity.get::<Mesh3d>(),
+            entity.get::<MeshMaterial3d<StandardMaterial>>(),
+        ) {
+            commands.spawn((
+                super::loading_sample(),
+                mesh.clone(),
+                material.clone(),
+                bevy::render::view::VisibilityRange {
+                    start_margin: 0.0..0.0,
+                    end_margin: 3100.0..3200.0,
+                    use_aabb: false,
+                },
+            ));
+        }
+    }
+}
+
 pub fn load_resort_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut required: ResMut<RequiredAssets>,
-    software: Option<Res<crate::display::SoftwareRenderer>>,
 ) {
     let mut load = |path: String, index: usize| {
         let scene = asset_server.load(GltfAssetLabel::Scene(index).from_asset(path));
@@ -119,7 +146,6 @@ pub fn load_resort_assets(
     commands.insert_resource(ResortAssets {
         scenes,
         signs,
-        point_lights: software.is_none(),
         block: meshes.add(Cuboid::default()),
         stone: materials.add(Color::srgb(0.42, 0.40, 0.38)),
         cable: meshes.add(Cuboid::new(56.0, 0.11, 0.11)),
@@ -169,6 +195,7 @@ pub fn attach_resort_scenes(
     assets: Res<ResortAssets>,
     cables: Query<Entity, Added<Cable>>,
     spruces: Res<super::spruce::Spruces>,
+    lamps: Res<super::lamps::StreetLights>,
     models: Query<(Entity, &Model, Option<&LampLight>), Added<Model>>,
 ) {
     for entity in &cables {
@@ -184,19 +211,18 @@ pub fn attach_resort_scenes(
         }
         object.insert(SceneRoot(assets.scenes[model].clone()));
         attach_details(&mut object, *model);
-        if let Some(light) = light.filter(|_| assets.point_lights) {
-            object.with_child(street_light(light));
+        if let Some(light) = light {
+            lamps.attach(&mut object, light, &assets.block);
         }
     }
 }
 
 fn attach_details(object: &mut EntityCommands, model: Model) {
     match model {
-        Model::CabanaLodge => {
-            object
-                .insert(Approach::Cabana { open: 0.0 })
-                .observe(super::debris::prepare_cabana);
+        Model::Pine => {
+            object.observe(super::reflections::matte_needles);
         }
+        Model::PalaceFinale | Model::TownHall => super::debris::attach_hall(object, model),
         Model::Newsstand | Model::Shelter | Model::IkarusBus => {
             object.insert(Approach::Street);
         }
@@ -210,22 +236,6 @@ fn attach_details(object: &mut EntityCommands, model: Model) {
         }
         _ => {}
     }
-}
-
-fn street_light(light: &LampLight) -> (PointLight, Transform) {
-    let (color, intensity, range, y) = match light {
-        LampLight::Iron => (Color::srgb(1.0, 0.64, 0.29), 190_000.0, 19.0, 4.0),
-        LampLight::Boulevard => (Color::srgb(1.0, 0.72, 0.32), 280_000.0, 26.0, 5.8),
-    };
-    (
-        PointLight {
-            color,
-            intensity,
-            range,
-            ..default()
-        },
-        Transform::from_xyz(0.0, y, 0.0),
-    )
 }
 
 #[cfg(test)]

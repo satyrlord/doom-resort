@@ -78,9 +78,17 @@ impl Default for Voice {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum YellKind {
+    #[default]
+    Regular,
+    Wilhelm,
+}
+
 #[derive(Default)]
 struct Yell {
-    samples: Vec<i16>,
+    clips: [Vec<i16>; 2],
+    kind: YellKind,
     cursor: usize,
     level: f32,
     filtered: f32,
@@ -88,12 +96,21 @@ struct Yell {
 
 impl Yell {
     fn load() -> Self {
-        let wav = include_bytes!("../../assets/sfx/bystander-yell.wav");
-        let samples = hound::WavReader::new(&wav[..])
-            .and_then(|reader| reader.into_samples().collect())
-            .unwrap_or_default();
+        let clips = [
+            include_bytes!("../../assets/sfx/bystander-yell.wav").as_slice(),
+            include_bytes!("../../assets/sfx/wilhelm-scream.wav").as_slice(),
+        ]
+        .map(|wav| {
+            let reader = hound::WavReader::new(wav).expect("valid embedded yell");
+            let spec = reader.spec();
+            assert_eq!((spec.channels, spec.sample_rate), (1, SAMPLE_RATE as u32));
+            reader
+                .into_samples()
+                .collect::<Result<_, _>>()
+                .expect("16-bit yell samples")
+        });
         Self {
-            samples,
+            clips,
             ..Self::default()
         }
     }
@@ -102,7 +119,7 @@ impl Yell {
         if paused || exposure <= 0.0 {
             return 0.0;
         }
-        let Some(&sample) = self.samples.get(self.cursor) else {
+        let Some(&sample) = self.clips[self.kind as usize].get(self.cursor) else {
             return 0.0;
         };
         self.cursor += 1;
@@ -156,7 +173,8 @@ impl FoleyMixer {
         }
     }
 
-    pub fn start_yell(&mut self) {
+    pub(super) fn start_yell(&mut self, kind: YellKind) {
+        self.yell.kind = kind;
         self.yell.cursor = 0;
         self.yell.level = 0.0;
         self.yell.filtered = 0.0;
@@ -451,11 +469,11 @@ mod tests {
     fn yell_follows_exposure_pauses_and_rewinds() {
         let mut mixer = FoleyMixer::new();
         assert_eq!(
-            mixer.yell.samples.len(),
+            mixer.yell.clips[YellKind::Regular as usize].len(),
             (crate::view::caught::RIDE_SECS * SAMPLE_RATE) as usize
         );
-        let mut level = |exposure| {
-            mixer.start_yell();
+        let mut level = |kind, exposure| {
+            mixer.start_yell(kind);
             let yell = &mut mixer.yell;
             let energy: f32 = (0..10000)
                 .map(|_| yell.sample(exposure, false).powi(2))
@@ -464,9 +482,27 @@ mod tests {
             assert_eq!(yell.cursor, 10000);
             energy
         };
-        let near = level(1.0);
-        assert!(near > 1.0 && near > 50.0 * level(0.08));
-        assert_eq!(near, level(1.0));
+        for kind in [YellKind::Regular, YellKind::Wilhelm] {
+            let near = level(kind, 1.0);
+            assert!(near > 1.0 && near > 50.0 * level(kind, 0.08));
+            assert_eq!(near, level(kind, 1.0));
+        }
+    }
+
+    #[test]
+    fn wilhelm_plays_once_and_ends_before_the_guest_sinks() {
+        let mut mixer = FoleyMixer::new();
+        mixer.start_yell(YellKind::Wilhelm);
+        let yell = &mut mixer.yell;
+        let length = yell.clips[YellKind::Wilhelm as usize].len();
+        assert!(length > SAMPLE_RATE as usize && length < yell.clips[0].len());
+        assert_eq!(yell.sample(0.0, false), 0.0);
+        assert_eq!(yell.cursor, 0);
+        for _ in 0..length {
+            yell.sample(1.0, false);
+        }
+        assert_eq!(yell.sample(1.0, false), 0.0);
+        assert_eq!(yell.cursor, length);
     }
 
     #[test]

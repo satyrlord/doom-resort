@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="2048" height="768" viewBox="0 0 1024 384">
+  <title>Last cable car to Piscu Roșu</title>
+  <defs>
+    <path id="fir" d="M0 0l-10 30 6-3-12 24 8-3-13 25 10-3-17 30 25-6v10h6V94l25 6-17-30 10 3L8 48l8 3L4 27l6 3z"/>
+    <path id="snow" fill="#efe6cd" d="M0 0l-10 30 6-3-12 24 11-7-5 1L0 22l-5 2zM-8 48l-13 25 12-7-5 1 11-21zM-11 70l-17 30 16-9-5 1L-5 68z"/>
+    <g id="tree" fill="#1a1714">
+      <use xlink:href="#fir"/>
+      <use xlink:href="#snow"/>
+    </g>
+    <g id="cabin">
+      <path d="M-23 0h46l-6 7h-5v7L2 25v10H-4V23L6 12V7h-23z" fill="#1a1714"/>
+      <path fill="#f5bf21" d="M-18 2h36l-4 3h-28z"/>
+      <path fill="#1a1714" d="M-43 33h86l6 10v55l-7 12h-84l-7-12V43z"/>
+      <path fill="#bf1f26" d="M-45 44h90v53l-6 9h-78l-6-9z"/>
+      <path fill="#efe6cd" d="M-42 38h84l4 4h-92zm-3 40h90v5h-90z"/>
+      <path fill="#1a1714" d="M-45 46h90v32h-90z"/>
+      <path fill="#efe6cd" d="M-41 49h17v24h-17zm21 0h18v24h-18zm22 0h18v24H2zm22 0h17v24H24z"/>
+      <path fill="#1f4f7d" d="M-41 70l17-19v22h-17zm21 0L-2 51v22h-18zM2 70l18-19v22H2zm22 0l17-19v22H24z"/>
+      <path fill="#1a1714" d="M-24 77h3v29h-3zm45 0h3v29h-3zM-1 77h2v29h-2z"/>
+      <path fill="#f5bf21" d="M-43 87h14v4h-14zm72 0h14v4H29z"/>
+    </g>
+    <g id="villa">
+      <path fill="#1a1714" d="M0 21L21 0h38l22 21h-6v29H6V21z"/>
+      <path fill="#efe6cd" d="M0 21L21 0h38l22 21H42L21 4 5 21zM9 22l12-13 13 13v25H9z"/>
+      <path fill="#1f4f7d" d="M10 24h24v4H10zm0 11h24v4H10z"/>
+      <path fill="#1a1714" d="M18 16h6v6h-6zm0 22h7v10h-7z"/>
+      <path fill="#f5bf21" d="M42 26h6v8h-6zm10 0h6v8h-6zm10 0h6v8h-6zM42 38h6v7h-6zm10 0h6v7h-6zm10 0h6v7h-6z"/>
+    </g>
+  </defs>
+  <path fill="#bf1f26" d="M0 0h1024v384H0z"/>
+  <circle cx="746" cy="135" r="118" fill="#f5bf21"/>
+  <path fill="#efe6cd" d="M275 105l86-8h-29l65-8h71l-94 9h31zm560-45 72-9h35l-54 7h34l-118 8zM518 46l48-5h52l-96 9h-47z"/>
+  <!-- The snowfields on the far side of the valley. -->
+  <path fill="#efe6cd" d="M0 147l83-41 41 17 58-43 40 31 35-20 82 54 48-30 22 5 93-64 25 15 13-7 72 67 31-23 37 22 38-41 16-4 35-39 64 58 26-10 53 46 69-49 14 4 49-41v330H0z"/>
+  <g fill="#1f4f7d">
+    <path d="M0 173l82-61-8 15 29 1 68 64-27-48 38-64 3 35 71 52-28-45 29-31 13 31 69 23 49 27 59-39 55-77-20 55 58-47 15 48 80 67-23-48 31-23 11 35 38 24 26-78-11 43 23-25 39-61-26 72 37-41 29 45 34-18 2 31 57 5 69-49-33 42 39-18 47-61v230H0z"/>
+    <path d="M317 180l70-65-5 18 27-13-40 59zm230-61 25 19 24 38-30-23zm259 5 40 16 24 42-19-12zm124 22 27-23 22 43z"/>
+  </g>
+  <path fill="#efe6cd" d="M0 180l112-48 97 20 40 36 41-15 76 41 55-41 11 2 70-62-29 46 32-19-3 12 50 42 34-23 50 24 17-11 65 34 85-82 45 47 57-31 20 10 99-59v281H0z"/>
+  <path fill="#1f4f7d" d="M241 231l50-57 13 35 37-6 35 41 108-75-50 67 74-42 65 64 85-71 21 24 33 12 91-87-32 58 34-26 23 14 12 33 31-32 34-31 9 23 110-72v281H237z"/>
+  <path fill="#efe6cd" d="M216 282l110-48 63 17 49-10 49-27 79 42 41-22 119 27 55-43 16 1 91-54-32 40 41-8-10 16 92-47 45-17v235H216z"/>
+  <!-- The cable leads from the open summit to the lower station. -->
+  <path fill="none" stroke="#1a1714" stroke-width="3" d="M-14 -20Q356 140 684 256M-14 -14Q356 146 684 262"/>
+  <use xlink:href="#cabin" transform="translate(143 47) scale(1.48)"/>
+  <use xlink:href="#cabin" transform="translate(366 138) scale(.61)"/>
+  <use xlink:href="#cabin" transform="translate(561 212) scale(.26)"/>
+  <path fill="#1a1714" d="M429 161l54 21v8l-24-9 10 100h-7l-4-46h-6l-4 46h-7l11-103-23-9z"/>
+  <g fill="#1f4f7d">
+    <use xlink:href="#fir" transform="translate(605 214) scale(.63)"/>
+    <use xlink:href="#fir" transform="translate(632 229) scale(.51)"/>
+    <use xlink:href="#fir" transform="translate(797 194) scale(.76)"/>
+    <use xlink:href="#fir" transform="translate(903 159) scale(.98)"/>
+    <use xlink:href="#fir" transform="translate(875 176) scale(.88)"/>
+    <use xlink:href="#fir" transform="translate(937 155) scale(1.12)"/>
+    <path d="M512 276l98-20 103 12 144-35 167-15v166H512z"/>
+  </g>
+  <!-- Clock tower and villas. -->
+  <path fill="#1a1714" d="M636 249l18-20h43v-49l-6-2 28-30 30 30-7 2v49h43l20 20h-8v62H643v-62z"/>
+  <path fill="#efe6cd" d="M696 173l23-25-10 25zm5 9h36v46h-36zm-67 66 20-19h42v19zm108-19h43l21 19h-64zM645 252h150v6H645zm47 6h55v45h-55z"/>
+  <circle cx="719" cy="202" r="14" fill="#1a1714"/>
+  <circle cx="719" cy="202" r="11.5" fill="#efe6cd"/>
+  <path d="M713 196l6 6 8-6" fill="none" stroke="#1a1714" stroke-width="2.5"/>
+  <path fill="#bf1f26" d="M686 258l33-24 35 24zm21 14h25v31h-25z"/>
+  <path fill="#f5bf21" d="M651 265h9v16h-9zm14 0h9v16h-9zm14 0h8v16h-8zm74 0h8v16h-8zm13 0h9v16h-9zm14 0h9v16h-9z"/>
+  <use xlink:href="#villa" transform="translate(788 229) scale(1.13)"/>
+  <use xlink:href="#villa" transform="translate(873 247) scale(1.18)"/>
+  <path d="M524 323l200-30 123-27 177 21v97H524z" fill="#1a1714"/>
+  <use xlink:href="#villa" transform="translate(591 267) scale(1.12)"/>
+  <use xlink:href="#villa" transform="translate(737 273) scale(1.62)"/>
+  <use xlink:href="#tree" transform="translate(857 181) scale(1.58)"/>
+  <use xlink:href="#tree" transform="translate(935 123) scale(2.33)"/>
+  <use xlink:href="#tree" transform="translate(1012 36) scale(3.21)"/>
+  <!-- Uphill run and the approaching snowball. -->
+  <path fill="#efe6cd" d="M0 162Q132 192 245 237T566 302T1024 319v65H0z"/>
+  <path fill="#1f4f7d" d="M179 223l201 52-77-14 186 41-120-15 268 49-343-36zm266 104 285 11-137 6 113 10z"/>
+  <path fill="#efe6cd" stroke="#1a1714" stroke-width="5" d="M252 138a68 68 0 1 1-3 0z"/>
+  <path fill="#1f4f7d" d="M217 151q-58 66 19 111l-5-8q33 14 74-17-27 45-77 30-72-32-11-116z"/>
+  <path fill="#efe6cd" d="M184 212l-43-32 38 43-59-20 51 35-41-6 60 41 94 13-53-27z"/>
+  <path fill="#1a1714" d="M253 278q45 8 66-1l57 11-95-7 29 10-127-42zm-57-40-45-24 30 25-11-15z"/>
+  <g fill="#efe6cd">
+    <circle cx="165" cy="177" r="7"/><circle cx="133" cy="169" r="4"/>
+    <circle cx="176" cy="158" r="3"/><circle cx="165" cy="200" r="5"/>
+    <circle cx="140" cy="193" r="6"/><circle cx="116" cy="181" r="3"/>
+  </g>
+  <use xlink:href="#tree" transform="translate(185 271) scale(1.4)"/>
+  <use xlink:href="#tree" transform="translate(120 213) scale(1.86)"/>
+  <use xlink:href="#tree" transform="translate(32 109) scale(2.93)"/>
+  <path fill="#1a1714" d="M0 310l108-27 114 44 131 25-91-6 196 38H0zm721 74 134-30-32 1 201-61v90z"/>
+</svg>

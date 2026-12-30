@@ -36,10 +36,6 @@ fn state_app(state: AppState) -> App {
 
 /// The complete game schedule without a window, GPU, audio device, or score file.
 fn headless_menu(fps: f64) -> App {
-    desktop_fixture(fps, false)
-}
-
-fn desktop_fixture(fps: f64, software: bool) -> App {
     use bevy::input::gamepad::GamepadRumbleRequest;
     use bevy::time::TimeUpdateStrategy;
 
@@ -66,23 +62,6 @@ fn desktop_fixture(fps: f64, software: bool) -> App {
             ResortViewPlugin,
             InterfacePlugin,
         ));
-    if software {
-        let device = display::AdapterChoice::Software;
-        let profiles = display::VideoProfiles {
-            adapter: device,
-            ..default()
-        };
-        app.insert_resource(display::SoftwareRenderer)
-            .insert_resource(profiles)
-            .insert_resource(display::VideoSettings::software())
-            .insert_resource(display::Adapters {
-                startup: device,
-                software: true,
-                ..default()
-            });
-        app.world_mut()
-            .spawn((display::game_window(&profiles), bevy::window::PrimaryWindow));
-    }
     app.update();
     assert_eq!(state(&app), AppState::Menu);
     app

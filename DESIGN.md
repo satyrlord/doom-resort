@@ -255,18 +255,24 @@ There are no breakpoints.
 
 | Notice | Width | Position |
 | --- | --- | --- |
+| Loading poster | 1028px | Center on a full red background |
 | Menu poster | 400px | Full height at the left edge |
 | Pause | 400px | Center |
 | Options | 880px | Center |
 | Damage report | 940px | Center |
 
-**Main menu:** the poster holds the title and the five actions. The resort stays in view beside it.
+The loading screen shows the [cable car illustration](tools/resort_assets/loading.svg) above
+the current task, count and meter. Export the illustration at 2048 × 768 pixels to
+[loading.png](src/ui/loading.png). The game displays it at half that size at interface scale 1.
+
+The main menu poster holds the title and the map choices. The resort stays in view beside it.
 High Scores opens at the top right, and the key table is at the bottom right.
 
 **Heads-up display:** notices attach to the edges, 16px to 20px from them.
 
 - Score, lei, guests, and combo: top left
-- Zone, progress, and popups: top center
+- Zone and progress at the top center
+- Popups below the zone, or below the score while a civic interior is visible
 - Crush-O-Meter: right edge
 - Speed, Ram stamina, Avalanche, and music: bottom left
 
@@ -286,8 +292,8 @@ content has padding.
 The interface has no shadows. A black edge separates a notice from the scene, and a scrim separates
 a form from the resort.
 
-Screens stack in a fixed order: HUD 5, menu 10, damage report 20, Pause 25, Options 35, open choice
-list 45, and frame rate counter 60.
+From back to front, the order is HUD 5, menu 10, damage report 20, Pause 25, Options 35,
+open choice list 45, frame rate counter 60 and loading screen 70.
 
 ### Named Rules
 

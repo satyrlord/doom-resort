@@ -101,10 +101,8 @@ pub(super) fn grove(
     rng: &mut StdRng,
     start: f32,
     side: f32,
-    software: bool,
 ) {
-    // Limit overlap on the back of a stand, especially on the CPU.
-    let columns = if software { 5 } else { 7 };
+    let columns = 7;
     for row in 0..12 {
         for col in 0..columns {
             let d = start + (row as f32 + rng.gen_range(0.06..0.94)) * CHUNK_LENGTH / 12.0;

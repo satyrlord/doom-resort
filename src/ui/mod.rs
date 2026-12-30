@@ -1,6 +1,7 @@
 mod format;
 pub mod hud;
 mod key_hints;
+pub(crate) mod loading;
 pub mod menu;
 pub(crate) mod options;
 pub mod popups;
@@ -100,6 +101,10 @@ impl Plugin for InterfacePlugin {
                     update_hud,
                 )
                     .in_set(GameSet::Present),
+            )
+            .add_systems(
+                PostUpdate,
+                position_notices.before(bevy::ui::UiSystem::Layout),
             )
             // After each system that can change the fill of a button.
             .add_systems(PostUpdate, widgets::ink_button_labels);

@@ -111,13 +111,10 @@ pub(super) fn setup(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    software: bool,
     powder: Handle<Image>,
     sprite: impl Fn(bool) -> (Mesh3d, MeshMaterial3d<StandardMaterial>),
 ) {
-    let crest = Crest {
-        columns: if software { 49 } else { 113 },
-    };
+    let crest = Crest { columns: 113 };
     // The local bounds contain the largest wave on the steepest slopes.
     let mut entity = commands.spawn((
         Mesh3d(meshes.add(crest.mesh())),
@@ -132,7 +129,7 @@ pub(super) fn setup(
         Visibility::Hidden,
         crest,
     ));
-    let count = if software { 78 } else { 208 };
+    let count = 208;
     entity.with_children(|root| {
         for i in 0..count {
             let mist = i % 2 == 0;

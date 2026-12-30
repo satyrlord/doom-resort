@@ -4,17 +4,25 @@ pub mod camera;
 pub(crate) mod caught;
 pub mod debris;
 mod host_signs;
+mod lamps;
 mod landscape;
 mod models;
+mod occlusion;
 pub(crate) mod powder;
+mod reflections;
 pub mod snowball;
 mod spruce;
 pub mod terrain;
 pub(crate) mod track;
 pub(crate) mod treeline;
 
-use crate::{lighting::*, particles::*, preview::RequiredAssets};
+use crate::{
+    lighting::*,
+    loading::{RequiredAssets, UntilReady},
+    particles::*,
+};
 use bevy::prelude::*;
+use bevy::{pbr::NotShadowCaster, render::view::NoFrustumCulling};
 use doom_resort::{GameSet, snowball::Snowball, state::WorldReset};
 
 use camera::*;
@@ -29,7 +37,13 @@ impl Plugin for ResortViewPlugin {
     fn build(&self, app: &mut App) {
         if app.get_sub_app(bevy::render::RenderApp).is_some() {
             app.add_plugins((
+                occlusion::OcclusionPlugin,
                 MaterialPlugin::<track::SnowSurface>::default(),
+                MaterialPlugin::<lamps::Shaft> {
+                    prepass_enabled: false,
+                    shadows_enabled: false,
+                    ..default()
+                },
                 MaterialPlugin::<treeline::Treeline> {
                     prepass_enabled: false,
                     shadows_enabled: false,
@@ -38,15 +52,18 @@ impl Plugin for ResortViewPlugin {
             ));
         } else {
             app.init_asset::<track::SnowSurface>()
+                .init_asset::<lamps::Shaft>()
                 .init_asset::<treeline::Treeline>();
         }
         app.init_resource::<RequiredAssets>()
             .init_resource::<CameraRig>()
+            .add_observer(prepare_impacts)
+            .add_observer(prepare_halls)
             .add_systems(
                 Startup,
                 (
                     setup_lighting_and_camera,
-                    software_lighting.run_if(resource_exists::<crate::display::SoftwareRenderer>),
+                    lamps::setup,
                     (setup_terrain_visuals, treeline::setup).chain(),
                     track::setup_track_shader,
                     setup_particles,
@@ -75,7 +92,7 @@ impl Plugin for ResortViewPlugin {
                         )
                             .chain(),
                         update_snowfall,
-                        cut_away_shell.after(update_camera_rig),
+                        (cut_away_shell, light_halls).after(update_camera_rig),
                         powder::update.after(update_camera_rig),
                         avalanche::update.after(update_camera_rig),
                         roll_snowball,
@@ -85,6 +102,12 @@ impl Plugin for ResortViewPlugin {
                             .after(roll_snowball)
                             .after(update_camera_rig),
                         update_zone_lighting,
+                        lamps::update
+                            .after(attach_resort_scenes)
+                            .after(update_zone_lighting),
+                        reflections::update
+                            .after(stream_terrain_chunks)
+                            .after(update_zone_lighting),
                         (
                             update_camera_rig,
                             stream_terrain_chunks,
@@ -102,6 +125,17 @@ impl Plugin for ResortViewPlugin {
                     .in_set(GameSet::Present),
             );
     }
+}
+
+// Use the real mesh layouts and materials. Bevy skips hidden entities, so
+// submit these samples behind the menu camera while the poster is up.
+fn loading_sample() -> impl Bundle {
+    (
+        UntilReady,
+        NoFrustumCulling,
+        NotShadowCaster,
+        Transform::from_xyz(0.0, 0.0, 100.0),
+    )
 }
 
 fn reset_view(

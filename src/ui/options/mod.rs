@@ -5,7 +5,7 @@ mod layout;
 
 use super::{MouseChanges, menu::MenuNav};
 use crate::audio::AudioAction;
-use crate::display::{Adapters, OptionsFile, VideoProfiles, VideoSettings};
+use crate::display::{Adapters, OptionsFile, VideoOptions, VideoSettings};
 use crate::input::MenuInput;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use doom_resort::GameSet;
@@ -42,7 +42,7 @@ impl Popup {
 pub(super) struct Editor {
     focus: Target,
     popup: Option<Popup>,
-    draft: VideoProfiles,
+    draft: VideoOptions,
     feedback: Feedback,
 }
 
@@ -55,7 +55,7 @@ enum Feedback {
 }
 
 impl Editor {
-    fn new(settings: &VideoProfiles, adapters: &Adapters) -> Self {
+    fn new(settings: &VideoOptions, adapters: &Adapters) -> Self {
         Self {
             focus: Target::Row(0),
             popup: None,
@@ -99,7 +99,7 @@ impl Editor {
             choice.select(&mut self.draft);
             adapters
                 .limits(self.draft.adapter)
-                .supported_settings(self.draft.for_adapter_mut(self.draft.adapter));
+                .supported_settings(&mut self.draft.hardware);
             self.feedback = Feedback::Hint;
             self.popup = None;
         }
@@ -132,10 +132,10 @@ impl Editor {
             Target::Row(i) => self.confirm_row(&data.fields.0[i], &data.adapters),
             Target::Apply => self.apply(data),
             Target::Defaults => {
-                self.draft.reset_selected();
-                let limits = data.adapters.limits(self.draft.adapter);
-                let selected = self.draft.for_adapter_mut(self.draft.adapter);
-                limits.supported_settings(selected);
+                self.draft.hardware = VideoSettings::default();
+                data.adapters
+                    .limits(self.draft.adapter)
+                    .supported_settings(&mut self.draft.hardware);
                 self.feedback = Feedback::Hint;
             }
             Target::Back => return true,
@@ -149,8 +149,8 @@ impl Editor {
         let target = self.draft.adapter;
         data.adapters
             .limits(target)
-            .supported_settings(self.draft.for_adapter_mut(target));
-        let mut live = self.draft.for_adapter(active);
+            .supported_settings(&mut self.draft.hardware);
+        let mut live = self.draft.hardware;
         data.adapters.limits(active).supported_settings(&mut live);
         match data.file.save(&self.draft) {
             Ok(()) => {
@@ -160,7 +160,7 @@ impl Editor {
             }
             Err(error) => {
                 error!("Cannot save video options. {error}");
-                *data.profiles.for_adapter_mut(active) = live;
+                data.profiles.hardware = live;
                 self.feedback = Feedback::SaveFailed;
             }
         }
@@ -227,7 +227,7 @@ fn step_popup(field: &Field, popup: Popup, delta: isize) -> usize {
 pub(super) struct OptionsData<'w> {
     fields: Res<'w, Fields>,
     settings: ResMut<'w, VideoSettings>,
-    profiles: ResMut<'w, VideoProfiles>,
+    profiles: ResMut<'w, VideoOptions>,
     file: Res<'w, OptionsFile>,
     adapters: ResMut<'w, Adapters>,
 }
@@ -327,7 +327,7 @@ pub(super) fn handle_options(
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<VideoSettings>()
-        .init_resource::<VideoProfiles>()
+        .init_resource::<VideoOptions>()
         .init_resource::<OptionsFile>()
         .init_resource::<Adapters>()
         .add_systems(Startup, layout::spawn_panel)

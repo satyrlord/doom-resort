@@ -1,12 +1,13 @@
 //! Capture the menu and one live frame in each zone after the required assets load.
 
 use bevy::app::AppExit;
-use bevy::asset::{LoadState, UntypedAssetLoadFailedEvent, UntypedHandle};
+use bevy::asset::UntypedAssetLoadFailedEvent;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::path::PathBuf;
 
+use crate::loading::RequiredAssets;
 use crate::ui::popups::FloatingPopup;
 use crate::view::camera::CameraRig;
 use crate::view::terrain::TerrainVisuals;
@@ -15,27 +16,9 @@ use doom_resort::snowball::Snowball;
 use doom_resort::state::{AppState, GameMode, GameSession, RunCommand};
 use doom_resort::terrain::MountainTerrain;
 
-#[derive(Resource, Default)]
-pub struct RequiredAssets(Vec<UntypedHandle>);
-
 impl RequiredAssets {
-    pub fn track<A: Asset>(&mut self, handle: &Handle<A>) {
-        // A software preview still validates the packaged graphics card meshes.
-        self.0.push(handle.clone().untyped());
-    }
-
     fn ready(&self, server: &AssetServer, elapsed: f32) -> Result<bool, String> {
-        let mut pending = None;
-        for handle in &self.0 {
-            let id = handle.id();
-            if let LoadState::Failed(err) = server.load_state(id) {
-                return Err(format!("Cannot load preview asset. {err}"));
-            }
-            if !server.is_loaded_with_dependencies(id) {
-                pending = Some(id);
-            }
-        }
-        if let Some(id) = pending {
+        if let Some(id) = self.progress(server)?.pending {
             if elapsed >= 8.0 {
                 return Err(format!(
                     "Preview asset load timed out. {:?}",

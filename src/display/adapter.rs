@@ -1,8 +1,7 @@
-//! Use Bevy's normal device selection unless the player picked a specific adapter.
+//! Select a graphics card before the desktop renderer opens its device.
 
-use super::{Anisotropy, Antialiasing, VideoProfiles, VideoSettings};
+use super::{Anisotropy, Antialiasing, VideoOptions, VideoSettings};
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
-use bevy::image::BevyDefault;
 use bevy::prelude::*;
 use bevy::render::{
     RenderPlugin,
@@ -18,14 +17,15 @@ use wgpu::{Adapter, AdapterInfo, DeviceType, Features, Instance, TextureFormatFe
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AdapterChoice {
-    #[default]
-    Automatic,
-    Software,
     Hardware {
         vendor: u32,
         device: u32,
         unit: usize,
     },
+    // An obsolete saved device must not discard the graphics settings.
+    #[default]
+    #[serde(other)]
+    Automatic,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -33,7 +33,6 @@ pub struct Adapters {
     pub active: String,
     pub startup: AdapterChoice,
     pub hardware: Vec<(AdapterChoice, String)>,
-    pub software: bool,
     pub sampling: HashMap<AdapterChoice, Sampling>,
     pub fallback: bool,
 }
@@ -47,27 +46,20 @@ impl Adapters {
             .unwrap_or_default()
     }
 
-    fn enumerate(&mut self, instance: &Instance, surface: Option<&wgpu::Surface>) -> Option<bool> {
+    fn enumerate(&mut self, instance: &Instance, surface: Option<&wgpu::Surface>) {
         let usable = select_supported(candidates(instance), |adapter| {
             surface.is_none_or(|s| adapter.is_surface_supported(s))
         });
         for (choice, adapter) in usable {
             self.sampling.insert(choice, Sampling::read(&adapter));
-            if choice == AdapterChoice::Software {
-                self.software = true;
-            } else {
-                self.hardware.push((choice, adapter.get_info().name));
-            }
+            self.hardware.push((choice, adapter.get_info().name));
         }
-        (self.startup != AdapterChoice::Automatic)
-            .then(|| automatic_adapter(instance, surface))
-            .flatten()
-            .map(|auto| {
-                let cpu = auto.get_info().device_type == DeviceType::Cpu;
-                self.sampling
-                    .insert(AdapterChoice::Automatic, Sampling::read(&auto));
-                cpu
-            })
+        if self.startup != AdapterChoice::Automatic
+            && let Some(auto) = automatic_adapter(instance, surface)
+        {
+            self.sampling
+                .insert(AdapterChoice::Automatic, Sampling::read(&auto));
+        }
     }
 }
 
@@ -90,12 +82,9 @@ impl Default for Sampling {
 
 impl Sampling {
     fn read(adapter: &Adapter) -> Self {
-        let target = if adapter.get_info().device_type == DeviceType::Cpu {
-            wgpu::TextureFormat::bevy_default()
-        } else {
-            ViewTarget::TEXTURE_FORMAT_HDR
-        };
-        let color = adapter.get_texture_format_features(target).flags;
+        let color = adapter
+            .get_texture_format_features(ViewTarget::TEXTURE_FORMAT_HDR)
+            .flags;
         let depth = adapter
             .get_texture_format_features(CORE_3D_DEPTH_FORMAT)
             .flags;
@@ -134,9 +123,6 @@ fn identify(infos: impl IntoIterator<Item = AdapterInfo>) -> Vec<AdapterChoice> 
     infos
         .into_iter()
         .map(|info| {
-            if info.device_type == DeviceType::Cpu {
-                return AdapterChoice::Software;
-            }
             let count = counts
                 .entry((info.backend, info.vendor, info.device))
                 .or_insert(0);
@@ -170,21 +156,27 @@ fn automatic_adapter(instance: &Instance, surface: Option<&wgpu::Surface>) -> Op
         power_preference: WgpuSettings::default().power_preference,
         ..default()
     };
-    bevy::tasks::block_on(instance.request_adapter(&request))
+    bevy::tasks::block_on(instance.request_adapter(&request)).filter(|a| is_gpu(&a.get_info()))
+}
+
+fn is_gpu(info: &AdapterInfo) -> bool {
+    // Windows can expose its fallback driver as an integrated device.
+    info.device_type != DeviceType::Cpu
+        && !(info.vendor == 0x1414 && info.name.contains("Microsoft Basic Render Driver"))
 }
 
 fn candidates(instance: &Instance) -> Vec<(AdapterChoice, Adapter)> {
-    // GL can report the same GPU with different IDs. Retain GL software devices.
-    let mut devices = instance.enumerate_adapters(wgpu::Backends::PRIMARY);
-    let need_hardware = devices
-        .iter()
-        .all(|a| a.get_info().device_type == DeviceType::Cpu);
-    devices.extend(
+    let cards = |backends| {
         instance
-            .enumerate_adapters(wgpu::Backends::SECONDARY)
+            .enumerate_adapters(backends)
             .into_iter()
-            .filter(|a| need_hardware || a.get_info().device_type == DeviceType::Cpu),
-    );
+            .filter(|a| is_gpu(&a.get_info()))
+            .collect::<Vec<_>>()
+    };
+    let mut devices = cards(wgpu::Backends::PRIMARY);
+    if devices.is_empty() {
+        devices = cards(wgpu::Backends::SECONDARY);
+    }
     identify(devices.iter().map(Adapter::get_info))
         .into_iter()
         .zip(devices)
@@ -205,15 +197,12 @@ pub(super) fn detect(
     mut commands: Commands,
     instance: Res<RenderInstance>,
     adapter: Res<RenderAdapter>,
-    mut profiles: ResMut<VideoProfiles>,
+    mut profiles: ResMut<VideoOptions>,
     mut list: ResMut<Adapters>,
     primary: Single<Entity, With<PrimaryWindow>>,
     windows: NonSend<WinitWindows>,
 ) {
     let info = adapter.get_info();
-    if info.device_type == DeviceType::Cpu {
-        commands.insert_resource(super::SoftwareRenderer);
-    }
     list.active = format!(
         "{} ({})",
         info.name,
@@ -227,23 +216,15 @@ pub(super) fn detect(
     let surface = windows
         .get_window(*primary)
         .and_then(|window| instance.create_surface(&**window).ok());
-    let auto_cpu = list.enumerate(&instance, surface.as_ref());
+    list.enumerate(&instance, surface.as_ref());
     list.sampling
         .insert(profiles.adapter, Sampling::read(&adapter));
-    profiles.automatic_software = if list.startup == AdapterChoice::Automatic {
-        info.device_type == DeviceType::Cpu
-    } else {
-        auto_cpu.unwrap_or(list.hardware.is_empty())
-    };
-    let active = profiles.for_adapter_mut(list.startup);
-    list.limits(list.startup).supported_settings(active);
-    commands.insert_resource(*active);
+    list.limits(list.startup)
+        .supported_settings(&mut profiles.hardware);
+    commands.insert_resource(profiles.hardware);
 }
 
-pub(super) fn renderer(settings: &mut VideoProfiles) -> (RenderPlugin, bool) {
-    if settings.adapter == AdapterChoice::Automatic {
-        return (default(), false);
-    }
+pub(super) fn renderer(settings: &mut VideoOptions) -> Result<(RenderPlugin, bool), String> {
     let options = WgpuSettings::default();
     let instance = Instance::new(wgpu::InstanceDescriptor {
         backends: options.backends.unwrap_or_default(),
@@ -251,34 +232,52 @@ pub(super) fn renderer(settings: &mut VideoProfiles) -> (RenderPlugin, bool) {
         dx12_shader_compiler: options.dx12_shader_compiler.clone(),
         gles_minor_version: options.gles3_minor_version,
     });
-    for (key, adapter) in candidates(&instance) {
-        if key == settings.adapter
-            && let Some((device, queue)) = open_adapter(&adapter, &options)
-        {
-            let info = RenderAdapterInfo(WgpuWrapper::new(adapter.get_info()));
-            let render_creation = RenderCreation::manual(
-                device.into(),
-                RenderQueue(Arc::new(WgpuWrapper::new(queue))),
-                info,
-                RenderAdapter(Arc::new(WgpuWrapper::new(adapter))),
-                RenderInstance(Arc::new(WgpuWrapper::new(instance))),
-            );
-            return (
-                RenderPlugin {
-                    render_creation,
-                    ..default()
-                },
-                false,
-            );
-        }
+    let mut device = select_card(&instance, &options, settings.adapter);
+    let fallback = settings.adapter != AdapterChoice::Automatic && device.is_none();
+    if fallback {
+        settings.adapter = AdapterChoice::Automatic;
+        eprintln!("Cannot use the saved graphics card. The game will select one automatically.");
+        device = select_card(&instance, &options, settings.adapter);
     }
-    eprintln!("Cannot use the saved adapter. The game will select one automatically.");
-    settings.adapter = AdapterChoice::Automatic;
-    (default(), true)
+    let (adapter, device, queue) = device.ok_or("No compatible graphics card is available.")?;
+    let render_creation = RenderCreation::manual(
+        device.into(),
+        RenderQueue(Arc::new(WgpuWrapper::new(queue))),
+        RenderAdapterInfo(WgpuWrapper::new(adapter.get_info())),
+        RenderAdapter(Arc::new(WgpuWrapper::new(adapter))),
+        RenderInstance(Arc::new(WgpuWrapper::new(instance))),
+    );
+    Ok((
+        RenderPlugin {
+            render_creation,
+            ..default()
+        },
+        fallback,
+    ))
+}
+
+fn select_card(
+    instance: &Instance,
+    options: &WgpuSettings,
+    choice: AdapterChoice,
+) -> Option<(Adapter, wgpu::Device, wgpu::Queue)> {
+    let open = |adapter: Adapter| {
+        let (device, queue) = open_adapter(&adapter, options)?;
+        Some((adapter, device, queue))
+    };
+    if choice == AdapterChoice::Automatic
+        && let Some(device) = automatic_adapter(instance, None).and_then(open)
+    {
+        return Some(device);
+    }
+    candidates(instance)
+        .into_iter()
+        .filter(|(key, _)| choice == AdapterChoice::Automatic || *key == choice)
+        .find_map(|(_, adapter)| open(adapter))
 }
 
 fn open_adapter(adapter: &Adapter, options: &WgpuSettings) -> Option<(wgpu::Device, wgpu::Queue)> {
-    // Match Bevy 0.15's native device feature policy for explicit selections.
+    // Match Bevy 0.15's native device feature policy.
     let mut features = Features::empty();
     let mut limits = options.limits.clone();
     if matches!(options.priority, WgpuSettingsPriority::Functionality) {
@@ -327,21 +326,25 @@ mod tests {
             driver: String::new(),
             driver_info: String::new(),
         };
-        let mut cpu = gpu(Backend::Dx12, "Software", 0);
+        let mut cpu = gpu(Backend::Dx12, "Fallback", 0);
         cpu.device_type = DeviceType::Cpu;
+        assert!(!is_gpu(&cpu));
+        cpu.device_type = DeviceType::IntegratedGpu;
+        assert!(is_gpu(&cpu));
+        cpu.vendor = 0x1414;
+        cpu.name = "Microsoft Basic Render Driver".into();
+        assert!(!is_gpu(&cpu));
         let ids = identify([
             gpu(Backend::Vulkan, "Card", 1),
             gpu(Backend::Vulkan, "Card", 1),
             gpu(Backend::Vulkan, "Other", 2),
             gpu(Backend::Dx12, "Alternate name", 1),
             gpu(Backend::Dx12, "Alternate name", 1),
-            cpu,
         ]);
         assert_eq!(ids[0], ids[3]);
         assert_eq!(ids[1], ids[4]);
         assert_ne!(ids[0], ids[1]);
         assert_ne!(ids[0], ids[2]);
-        assert_eq!(ids[5], AdapterChoice::Software);
     }
 
     #[test]
@@ -369,20 +372,8 @@ mod tests {
             device: 1,
             unit: 0,
         };
-        let items = [
-            (card, ("vulkan", false)),
-            (card, ("dx12", true)),
-            (AdapterChoice::Software, ("vulkan-cpu", false)),
-            (AdapterChoice::Software, ("dx12-warp", true)),
-            (AdapterChoice::Software, ("gl-llvmpipe", true)),
-        ];
+        let items = [(card, ("vulkan", false)), (card, ("dx12", true))];
         let usable = select_supported(items, |(_, ok)| *ok);
-        assert_eq!(
-            usable,
-            vec![
-                (card, ("dx12", true)),
-                (AdapterChoice::Software, ("dx12-warp", true)),
-            ]
-        );
+        assert_eq!(usable, vec![(card, ("dx12", true))]);
     }
 }

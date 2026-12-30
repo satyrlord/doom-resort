@@ -12,15 +12,19 @@ pub(crate) const CHASE_FOV: f32 = 52.0_f32.to_radians();
 
 #[derive(Component)]
 pub(super) enum Approach {
-    Cabana { open: f32 },
+    Hall { open: f32 },
     Street,
 }
 
 type Approaches<'w, 's> = Query<
     'w,
     's,
-    (&'static Transform, &'static mut Approach),
-    (With<Destructible>, Without<Camera3d>),
+    (
+        &'static Transform,
+        &'static Destructible,
+        &'static mut Approach,
+    ),
+    Without<Camera3d>,
 >;
 
 #[derive(Resource, Default)]
@@ -31,6 +35,7 @@ pub struct CameraRig {
     pub initialized: bool,
     pub menu_time: f32,
     pub(crate) overlook: f32,
+    pub(crate) showing_hall: bool,
 }
 
 fn apply_menu_camera(
@@ -138,21 +143,25 @@ fn update_overlook(
 ) {
     let lane = ball.x - terrain.center_x(ball.d);
     let mut target = 0.0_f32;
-    for (pose, mut approach) in approaches {
+    rig.showing_hall = false;
+    for (pose, property, mut approach) in approaches {
         let d = -pose.translation.z;
         let gap = d - ball.d;
         let offset = pose.translation.x - terrain.center_x(d);
-        let aim = ((16.0 - (offset - lane).abs()) / 7.0).clamp(0.0, 1.0);
+        let side = (offset - lane).abs();
         let exit = ((gap + 18.0) / 18.0).clamp(0.0, 1.0);
-        let (height, distance) = match &mut *approach {
-            Approach::Cabana { open } => {
-                // Keep the cutaway open until the ball clears the rotated rear wall and stove.
-                let passed = ((gap + 18.0) / 10.0).clamp(0.0, 1.0);
-                let reveal = aim * passed * ((44.0 - gap) / 9.0).clamp(0.0, 1.0);
-                *open = reveal.max(*open - dt * 3.0);
-                (1.0, 62.0)
+        let (height, distance, aim) = match &mut *approach {
+            Approach::Hall { open } => {
+                let half = property.half_extents * pose.scale.abs();
+                let aim = ((half.x + ball.radius + 5.0 - side) / 5.0).clamp(0.0, 1.0);
+                let reveal = 48.0 + half.z * 1.5;
+                let visible = ((reveal - gap) / 10.0).clamp(0.0, 1.0);
+                let passed = ((gap + half.z + 12.0) / 12.0).clamp(0.0, 1.0);
+                *open = (aim * visible * passed).max(*open - dt * 3.0);
+                rig.showing_hall |= *open > 0.0;
+                (1.0, reveal + 19.0, aim)
             }
-            Approach::Street => (0.78, 71.0),
+            Approach::Street => (0.78, 71.0, ((16.0 - side) / 7.0).clamp(0.0, 1.0)),
         };
         let rise = ((distance - gap) / 33.0).clamp(0.0, 1.0);
         target = target.max(height * aim * exit * rise * rise * (3.0 - 2.0 * rise));
@@ -263,20 +272,14 @@ fn bounce_cutaway(tf: &Transform, half: Vec3, canopy_radius: f32, ball: &Snowbal
     (trunk_z + ball.scoop_radius() * 1.35).min(canopy_radius)
 }
 
-fn sightline_size(
-    prop: &Destructible,
-    model: Option<&Model>,
-    approach: Option<&Approach>,
-    scale: Vec3,
-) -> Vec3 {
+fn sightline_size(prop: &Destructible, model: Option<&Model>, scale: Vec3) -> Vec3 {
     let mut size = prop.half_extents * scale;
     if matches!(model, Some(Model::Host(..) | Model::SpaHotel)) {
         // Rooftop host signs rise up to ~2.8 m above the main building box.
         size.y += 1.4 * scale.y;
-    } else if let Some(&Approach::Cabana { open }) = approach {
-        // With the shell cut away, only the 1.55 m side walls stand beside the
-        // tables and stove; blocks_sightline adds a 1.0 m top margin.
-        size.y += (0.28 - prop.half_extents.y) * open * scale.y;
+    } else if matches!(model, Some(Model::TownHall | Model::PalaceFinale)) {
+        // The clock tower and dome extend above the collision box.
+        size.y = 13.0 * scale.y;
     }
     size
 }
@@ -288,10 +291,22 @@ type SightlineObjects<'w, 's> = Query<
         &'static Transform,
         &'static Destructible,
         Option<&'static Model>,
-        Option<&'static Approach>,
         &'static mut Visibility,
     ),
 >;
+
+// A small ball can pass into a closed lodge or under a raised floor
+// after a bounce, before the building's centre passes behind the camera.
+fn inside_building(model: Option<&Model>, pose: &Transform, delta: Vec3, half: Vec3) -> bool {
+    let height = match model {
+        Some(Model::CabanaLodge) => 8.5,
+        Some(Model::PalaceFinale) => 3.65,
+        Some(Model::TownHall) => 2.2,
+        _ => return false,
+    };
+    let local = pose.rotation.inverse() * -delta / pose.scale;
+    local.y < height && local.x.abs() < half.x && local.z.abs() < half.z + 1.25
+}
 
 /// Cut away scenery only while it blocks the chase view. Its collision and score stay in the simulation.
 pub(super) fn clear_sightline(
@@ -308,7 +323,7 @@ pub(super) fn clear_sightline(
     }
     let origin = ball.pos();
     let eye = rig.pos - origin;
-    for (tf, prop, model, approach, mut visible) in &mut objects {
+    for (tf, prop, model, mut visible) in &mut objects {
         let delta = tf.translation - origin;
         let scale = tf.scale.abs();
         let blocked = match model.and_then(Model::canopy) {
@@ -317,7 +332,10 @@ pub(super) fn clear_sightline(
                 let trunk = bounce_cutaway(tf, prop.half_extents * scale, radius, &ball);
                 behind_branches(eye, delta, radius, h * scale.y, trunk)
             }
-            None => blocks_sightline(eye, delta, sightline_size(prop, model, approach, scale)),
+            None => {
+                blocks_sightline(eye, delta, sightline_size(prop, model, scale))
+                    || inside_building(model, tf, delta, prop.half_extents)
+            }
         };
         let visibility = if blocked {
             Visibility::Hidden
@@ -423,7 +441,7 @@ fn low_motel_rooftop_signs_clear_the_chase_sightline() {
     assert!(blocks_sightline(
         eye,
         delta,
-        sightline_size(&prop, Some(&motel), None, Vec3::ONE)
+        sightline_size(&prop, Some(&motel), Vec3::ONE)
     ));
 }
 

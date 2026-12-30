@@ -4,6 +4,7 @@ mod audio;
 mod display;
 mod input;
 mod lighting;
+mod loading;
 mod particles;
 mod preview;
 #[cfg(test)]
@@ -102,7 +103,7 @@ fn desktop(silent: bool, preview: Option<PreviewCapture>) -> Result<AppExit, Str
         .join(&assets.file_path)
         .join("maps");
     app.insert_resource(doom_resort::content::MapBook::load(&maps)?);
-    display::install(&mut app, assets, preview.is_some());
+    display::install(&mut app, assets, preview.is_some())?;
     app.insert_resource(AudioSettings {
         music_enabled: !silent,
         sound_enabled: !silent,
@@ -123,7 +124,7 @@ fn desktop(silent: bool, preview: Option<PreviewCapture>) -> Result<AppExit, Str
     if let Some(capture) = preview {
         install_preview(&mut app, capture);
     } else {
-        app.add_plugins(ControlsPlugin);
+        app.add_plugins((ControlsPlugin, loading::LoadingPlugin));
     }
     Ok(app.run())
 }

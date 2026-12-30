@@ -29,11 +29,6 @@ noise = { version = "0.9", optional = true }
 rodio = { version = "0.20.1", optional = true }
 wgpu = { version = "23.0.1", default-features = false, optional = true }
 
-# Bevy 0.15 uses wgpu 23, which filters out the Windows software renderer.
-# See vendor/wgpu-hal/README.md for the backport of gfx-rs/wgpu#6843.
-[patch.crates-io]
-wgpu-hal = { path = "vendor/wgpu-hal" }
-
 [lints.clippy]
 too_many_arguments = "deny"
 type_complexity = "deny"

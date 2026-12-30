@@ -19,6 +19,7 @@ input devices, interface, renderer and sound.
 | [ControlsPlugin](../src/input.rs) | Keyboard, gamepad, menu navigation input and rumble |
 | [InterfacePlugin](../src/ui/mod.rs) | Screen layout, focus, text, player choices and feedback |
 | [DisplayPlugin](../src/display.rs) | Video settings, adapter selection, window mode and frame rate |
+| [LoadingPlugin](../src/loading.rs) | Scenery and graphics checks before the first menu |
 | [ResortViewPlugin](../src/view/mod.rs) | Models, lights, camera, terrain meshes, particles and trophies |
 | [GameAudioPlugin](../src/audio/mod.rs) | Device, playlist, mixer, sound settings and preview export |
 | [Preview capture](../src/preview.rs) | Asset checks, staged screenshots and output errors |
@@ -30,7 +31,7 @@ The `GameSet` sequence orders the Bevy systems in `Update`.
 1. **Input** maps physical controls to `DriveInput` and `MenuInput`.
    Hop and Avalanche fire once per press. Hold the controls for steering, brake, Ram and Scoop-Drift.
 2. **Controls** reads the active screen and sends `RunCommand` or `AudioAction`.
-   Screenshot capture disables this set.
+   The loading screen and screenshot capture disable this set.
 3. **Reset** advances the game clock and processes the run command.
    A new run resets the clock and sends `WorldReset`. Pause stops the clock.
 4. **Simulate** moves the snowball, generates terrain features and resolves impacts.
@@ -72,11 +73,20 @@ the records stay in memory.
 The desktop reads [video settings](../src/display/settings.rs) before Bevy creates the renderer.
 Preview capture uses the defaults and does not read or write the options file.
 The [adapter selector](../src/display/adapter.rs) identifies cards by vendor, device and unit.
-On Windows, the [local wgpu fix](../vendor/wgpu-hal/README.md) lets the game select the system
-software renderer.
+It checks for a compatible GPU before the game starts. Automatic selection and the
+numbered list use the same device filter.
 
-The [Options panel](../src/ui/options/mod.rs) edits a copy of both video profiles.
-Graphics cards share one profile. Software renderers use the other.
+During startup, the game draws the menu scene behind an opaque
+[loading screen](../src/ui/loading.rs). The poster and typefaces are part of the executable.
+The loader checks the models, textures and their dependencies. It draws samples of
+the avalanche, debris and civic hall materials outside the camera view. This step
+prepares the shaders before the first impact. All rendering pipelines must be ready
+and their count must stay constant for three frames. The loader then removes the samples
+and the poster. Menu controls become active on the next frame. The loader runs once per launch.
+
+The [Options panel](../src/ui/options/mod.rs) edits a copy of the shared graphics settings.
+If an older file names an obsolete adapter, the game selects Automatic and keeps the
+graphics settings. Only Apply writes the file.
 The parent menu receives no input until Options closes.
 Apply updates the window, camera and sun in Present.
 With V-sync on, the game requests FIFO presentation and checks the current monitor once per second.
@@ -92,6 +102,11 @@ The [options tests](../src/tests/options.rs) cover input, live changes and file 
 The [resolution control](../src/display/scale.rs) renders a smaller world image when necessary.
 A second camera displays that image behind the interface at the window resolution.
 At native resolution the 3D camera draws directly to the window.
+Automatic mode measures wall time during play. It targets 60 FPS or the lower
+limit from the display and frame cap. It checks groups of 24 frames.
+If at least eight exceed the time budget by more than 12%, it reduces the scene by one step.
+It waits for six stable seconds before it tries a larger image.
+The available steps are 100%, 75% and 50%. The saved profile stays on Automatic.
 
 The [chase camera](../src/view/camera.rs) pulls back as the ball grows. It checks the
 terrain between the camera and the ball after it smooths the camera movement.
@@ -99,9 +114,23 @@ The [lighting presets](../src/lighting.rs) blend over the final 180 m before a z
 The graphics card uses HDR, colour grading and bloom. In screenshot mode, the renderer
 compiles the pipelines synchronously so the first frame includes the piste.
 
-The active CPU adapter selects a [simpler lighting shader](../src/software.wgsl).
-This shader uses sunlight, ambient light, fog and emissive colors.
-The CPU renderer omits bloom and point lights. It uses one 512×512 shadow map when shadows are on.
+### Optional lighting
+
+The [snow shader](../src/view/track.wgsl) receives the centre and radius of the ball
+independently of the track samples. It uses the angle and distance from each
+patch of snow to estimate how much sky the ball blocks.
+
+The graphics card has three more effects. Each has a separate switch.
+
+- [Ambient occlusion](../src/view/occlusion.rs) reads the 3D depth buffer after the main pass.
+  The [shader](../src/view/occlusion.wgsl) reconstructs the surface normal from nearby depths.
+  It darkens creases in the HDR image before bloom. It supports all three MSAA settings.
+- [Reflections](../src/view/reflections.rs) use a cube map for each of the two panoramas.
+  The map rotates with the horizon. Rough surfaces sample a softer, dimmer reflection.
+  The game caches both maps and uses the sun intensity for changes between zones.
+- The [lamp shader](../src/view/lamps.wgsl) samples the air in a small volume around each bulb.
+  The [lamp system](../src/view/lamps.rs) fades the beam in as daylight decreases.
+  A hit switches off the point light and the beam, even if the pole tumbles away.
 
 ### Tourist hosts
 
@@ -117,17 +146,20 @@ panel at this node and adds one mesh for the name and the stars. All lettering s
 [Blender](../tools/resort_assets/hosts.py) writes the glyph outlines to
 [sign_glyphs.json](../src/view/sign_glyphs.json).
 
-### Cabanas and bus stops
+### Civic buildings and bus stops
 
-The [cabana builder](../tools/resort_assets/cabana.py) gives the roof, front and side windows
-one node. The [chase camera](../src/view/camera.rs) rises on approach. For a direct
-approach, the shell fades between 44 and 35 m ahead of the ball. The back
-wall and floor stay visible. The lodge keeps its Tier 3 collision box.
+Only the [Congress auditorium and municipal registry](../tools/resort_assets/halls.py)
+have visible interiors. The [chase camera](../src/view/camera.rs) rises on a direct approach.
+The roof and front fade over 10 m. The side walls, rear elevation and entrance steps stay visible.
+The [score notices](../src/ui/popups.rs) move under the score until the room leaves the view.
+If a ball bounces into a wall or under a raised floor, the camera hides the obstruction.
+The [cabana](../tools/resort_assets/cabana.py) has one closed exterior. It keeps its Tier 3
+collision box and releases two tourists on impact.
 
-The [scene observer](../src/view/debris/cabana.rs) reads the table and bench meshes
-and their local positions. On impact, the view uses the original building transform
-to launch those meshes from the room. They take six slots in the normal burst.
-Only the lodge and its two released tourists can score.
+The [scene observer](../src/view/debris/halls.rs) keeps a separate set of meshes
+and local positions for each landmark. A hit throws ten auditorium seats or six waiting
+benches and two palms. They occupy slots in the existing 38-piece burst.
+Both buildings keep their Tier 5 collision boxes. Furniture has no separate score.
 
 The [street models](../tools/resort_assets/street.py) use vertex colours for the
 panels, lettering and fittings. In the [map files](../assets/maps/), `newsstand`
@@ -153,8 +185,8 @@ boundary cancels outward motion. The downhill speed and radius stay the same.
 Each bank batches the [outer forest](../src/view/landscape/forest.rs) into one mesh per section.
 [Blender](../tools/resort_assets/treeline.py) renders four spruces with and without snow.
 The [tree shader](../src/view/treeline.wgsl) turns each sprite around its trunk to face the camera.
-Each sprite uses four triangles. Both renderers use depth testing, sunlight, and fog.
-These trees have no collision shapes and do not cast shadows. The CPU also uses fewer ridge segments.
+Each sprite uses four triangles, depth testing, sunlight and fog.
+These trees have no collision shapes and do not cast shadows.
 
 The [placement code](../src/world_gen/placement.rs) samples each tree before it checks the boundary.
 This keeps the random sequence for later placements intact. A tree on the piste pays a flat 10 points.
@@ -165,25 +197,17 @@ the 22 m approach in front of the sign.
 
 The [spruces on the piste](../src/view/spruce.rs) keep their collision shapes at all distances.
 The [Blender generator](../tools/resort_assets/spruce.py) uses one branch layout for
-both meshes of each size. The CPU builds its own meshes with the same tips at both levels.
-The table gives the camera distances for the change in detail.
-
-| Renderer | Small spruce | Tall spruce |
-| --- | --- | --- |
-| Graphics card | 77–88 m | 161–184 m |
-| CPU | 57.75–66 m | 120.75–138 m |
-
-Both renderers fade these spruces into view from 335 m to 270 m.
+both meshes of each size. Small spruces change detail between 77 and 88 m from the camera.
+Tall spruces change between 161 and 184 m. Both sizes fade into view from 335 m to 270 m.
 During a bounce or after a pass, the camera checks the width of the branches.
 If the branches block the view of the ball, the renderer temporarily hides the conifer.
 
 ### Snow and effects
 
-Both renderers draw [ambient snow](../src/particles.rs) below the HUD.
+The game draws [ambient snow](../src/particles.rs) below the HUD.
 The [powder spray](../src/view/powder.rs) uses the depth of the 3D scene.
 Each puff starts at ground contact and continues along its path when the ball turns or jumps.
 The [avalanche crest](../src/view/avalanche.rs) follows the terrain at the current wave radius.
-The CPU uses fewer vertices and particles.
 
 The [debris pool](../src/view/debris.rs) reuses meshes for broken wood, branches, masonry,
 glass, body panels, tyres, furniture and folded newspapers.

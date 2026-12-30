@@ -14,6 +14,7 @@ fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @locatio
     surface.N = track_normal(groomed, mark);
     surface.material.base_color *= vec4(mark.tint, 1.0);
     surface.material.perceptual_roughness = mix(surface.material.perceptual_roughness, 0.39, mark.compaction);
-    let light = apply_pbr_lighting(surface);
+    let contact = contact_light(input.world_position.xyz, surface.world_normal);
+    let light = apply_pbr_lighting(surface) * vec4(contact, 1.0);
     return main_pass_post_lighting_processing(surface, light);
 }

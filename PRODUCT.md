@@ -35,23 +35,22 @@ damage report, and the Balkan folk music set this game apart.
   value, so `web` in the Platform section is only a placeholder. Browser tools, HTML
   detectors, and live mode do not apply.
 - The game is free. People download it or build it from source.
-- Design work covers only the screens in the game: the main menu, High Scores, Options, the
-  heads-up display, Pause, and the damage report. No website or store page is planned.
+- The game screens include the loading poster, main menu, High Scores, Options,
+  heads-up display, Pause and damage report. No website or store page is planned.
 - Players use a keyboard, an Xbox controller, or a mouse for the menus.
-- The default window is 1280×720 with a graphics card and 960×540 with software rendering.
+- The game requires a graphics card. The default window is 1280×720.
   Players can also use borderless fullscreen.
 
 ## Capabilities and Constraints
 
-- **Resort Tour** takes about five minutes and ends at the palace or at 5,400 m.
-  **Endless Carnival** repeats the four zones until the player selects
-  **Finish Run**.
+- The main menu offers **Direct**, **Standard**, **Scenic** and **Extended**.
+  Each route ends just past Town Hall. Only Extended goes through Congress Square.
 - The game stores the top ten scores locally. It has no accounts and no online features.
 - Rust and Bevy 0.15 draw all interface elements. There is no HTML or CSS.
   See the [architecture guide](docs/architecture.md).
 - The interface embeds subsets of Archivo and Bevan with Romanian letters.
 - The interface must stay readable over bright snow and fast motion.
-- The interface must also work with the software renderer, which uses the CPU.
+- Keep the interface at the window resolution when the 3D resolution changes.
 - Use the terms of the game: Crush Tier, Ram, Scoop-Drift, Hop, Ground-Slam, combo, guests,
   and lei.
 - The [game license](LICENSE.md) is CC BY-NC-SA 4.0. Four soundtrack files also have
@@ -81,8 +80,8 @@ the owner changes the design. The owner did not mark these items as permanent.
 - [Blender models](assets/models/) of vehicles, buildings, props, guests, and trophies
 - [Textures and sign lettering](assets/textures/)
 - [Soundtrack recordings](assets/soundtrack/) with [credits and licenses](CREDITS.md)
-- Screenshots of the menu and the four zones, made with `--capture-preview`. The repository
-  has no stored screenshots. The preview does not show Pause, Options, or the report.
+- The `--capture-preview` command captures the menu and all four maps. The repository
+  has no stored screenshots. Check the loading screen, Pause, Options and report in play.
 
 There are no reviews, player counts, awards, or press quotes. Do not invent them.
 

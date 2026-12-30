@@ -3,6 +3,7 @@
 import math
 
 from .geometry import AssetBuilder
+from . import halls
 
 
 def windows(b, m, xs, y, z, trim):
@@ -100,29 +101,17 @@ def apple_tree(m):
 
 
 def town_hall(m):
-    b = AssetBuilder("town_hall")
-    b.box((24.4, 11.6, 1.4), (0, 0, 0.62), m["stone"])
-    b.box((24, 11, 8.5), (0, 0, 5.45), m["cream"], bevel=0.08)
+    b = AssetBuilder("Facade")
+    b.box((24, 0.55, 8.5), (0, -5.225, 5.45), m["cream"], bevel=0.08)
     for z in (3.1, 7.4):
         windows(b, m, [-10.2, -7.5, -4.8, 4.8, 7.5, 10.2], -5.54, z, m["sign_red"])
     for z in (5, 9.55):
-        b.box((24.6, 11.54, 0.35), (0, 0, z), m["wood_dark"])
+        b.box((24.6, 0.68, 0.35), (0, -5.43, z), m["wood_dark"])
     b.prism_x([(-6.3, 9.72), (6.3, 9.72), (0, 13)], 25.2, (0, 0, 0), m["sign_red"])
     b.prism_x([(-6.42, 9.98), (6.42, 9.98), (0, 13.42)], 25.5, (0, 0, 0), m["snow"])
-    b.box((6.4, 7.1, 16.8), (0, -3.5, 8.4), m["stone"])
-    b.box((5.6, 0.2, 15.7), (0, -7.05, 8.5), m["cream"])
-    b.box((6.85, 7.6, 0.45), (0, -3.5, 16.8), m["sign_red"])
-    b.cyl(5.18, 0.1, 5.9, (0, -3.5, 19.9), m["parka_teal"], segs=4, rot=(0, 0, math.pi / 4))
-    b.sphere(0.45, (0, -3.5, 22.94), m["gold"], 10, 7)
-    for r, y, mat in [(2.39, -7.22, "gold"), (2.16, -7.37, "win_warm")]:
-        b.cyl(r, r, 0.23, (0, y, 13.1), m[mat], segs=36, rot=(math.pi / 2, 0, 0))
-    for i in range(12):
-        a = i * math.pi / 6
-        b.box((0.13, 0.12, 0.37), (1.84 * math.sin(a), -7.51, 13.1 + 1.84 * math.cos(a)),
-              m["pants_navy"], rot=(0, a, 0))
-    for a, length in [(0.92, 1.74), (-1.1, 1.18)]:
-        b.box((0.22, 0.16, length), (length * math.sin(a) / 2, -7.56, 13.1 + length * math.cos(a) / 2),
-              m["pants_navy"], rot=(0, a, 0))
+    b.box((6.4, 2.0, 8.5), (0, -6.05, 5.45), m["stone"])
+    b.box((5.6, 0.2, 8.2), (0, -7.05, 5.40), m["cream"])
+    b.box((6.9, 2.4, 0.26), (0, -6.15, 9.79), m["snow"])
     b.box((4.0, 0.4, 4.3), (0, -7.23, 3), m["wood_dark"])
     for s in (-1, 1):
         b.box((1.48, 0.22, 2.42), (s, -7.44, 3.44), m["win_warm"])
@@ -130,12 +119,10 @@ def town_hall(m):
             b.cyl(0.32, 0.29, 5.2, (x * s, -8.65, 3.42), m["stone"])
         for i, mat in enumerate(["dacia_blue", "lada_mustard", "crimson"]):
             b.box((0.62, 0.22, 6.4), (s * 8.85 + (i - 1) * 0.62, -5.98, 6.13), m[mat])
-    for i in range(5):
-        b.box((10, 0.66, 0.22), (0, -8.19 - i * 0.66, 0.99 - i * 0.22), m["stone"])
     b.box((10.4, 3.2, 0.55), (0, -8.1, 6.28), m["wood_dark"])
     b.box((9.6, 0.32, 2.04), (0, -9, 7.45), m["sign_red"])
     b.sign_panel(8, 1.5, (0, -9.19, 7.45), m["sign_primaria"])
-    b.export("town_hall.glb")
+    halls.town_hall(m, b)
 
 
 def build_town(m):

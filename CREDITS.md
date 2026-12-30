@@ -73,7 +73,7 @@ The links identify the creators and the original work. The
 | Original | Creator | Adaptation |
 | --- | --- | --- |
 | [Alpine Chalet][chalet] | [Gerhald](https://sketchfab.com/Gerhald) | Centred and scaled to 7.3 m high |
-| [Pine tree][pine] | [Andriy Shekh](https://sketchfab.com/sheh5262) | Scaled to 12.2 m and reduced texture size |
+| [Pine tree][pine] | [Andriy Shekh](https://sketchfab.com/sheh5262) | Scaled to 12.2 m, smaller textures and matte green needles |
 | [Fir Tree Set With Snow][fir] | [martin.s.stoller](https://sketchfab.com/martin.s.stoller) | Tree C, with adjusted materials and scale |
 | [Soviet bus stop][shelter] | [Lordies](https://sketchfab.com/Lordies) | Repositioned origin and reduced texture size |
 
@@ -88,7 +88,7 @@ provide these assets under [CC0 1.0][cc0].
 
 - [Lago d’Isola](https://polyhaven.com/a/lago_disola) and
   [Alps Field](https://polyhaven.com/a/alps_field) by Andreas Mischok.
-  The game maps reduced panoramas onto the distant horizon.
+  The game uses reduced panoramas for the distant horizon and reflections.
 - [Mountainside](https://polyhaven.com/a/mountainside), photographed by Dario Barresi and
   processed by Rico Cilliers. The game uses a simplified, mirrored rock face with snow.
 - [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) by Josh Dean.
@@ -105,13 +105,18 @@ converts dimensions to metres. The source artists do not endorse the game.
 and rendering pipeline.
 See the [Bevy MIT license](licenses/Bevy-MIT.txt).
 [wgpu](https://github.com/gfx-rs/wgpu) supplies the graphics backends.
-See the [MIT notice](licenses/wgpu-MIT.txt) and the
-[Windows software renderer fix](vendor/wgpu-hal/README.md).
+See the [MIT notice](licenses/wgpu-MIT.txt).
 The [Blender script](tools/generate_assets.py) calls the
 [asset builders](tools/resort_assets/) to create models and textures.
 [build_signs.py](tools/build_signs.py) draws the resort signs.
-OpenAI Sound generated the [bystander yell](assets/sfx/bystander-yell.wav).
-The game filters the yell as the snowball turns. It generates the other effects and fanfares in [Rust](src/audio/).
+OpenAI Sound generated the [original bystander yell](assets/sfx/bystander-yell.wav).
+The [Wilhelm scream](assets/sfx/wilhelm-scream.wav) uses
+[qubodup’s edit](https://freesound.org/people/qubodup/sounds/813308/) of
+[Craig Smith’s recording from the USC archive](https://freesound.org/people/craigsmith/sounds/675810/).
+Both Freesound listings use [CC0 1.0][cc0]. Doom Resort trims the high-quality MP3,
+fades the tail, reduces the level by 9 dB and converts it to a 44.1 kHz mono WAV.
+The game filters both voices as the snowball turns. It generates the other effects
+and fanfares in [Rust](src/audio/).
 The [game license](LICENSE.md) covers the original assets. Third-party assets
 retain their own licenses.
 

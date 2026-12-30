@@ -1,7 +1,7 @@
 //! Video panel, drop-down lists and frame-rate readout.
 
 use super::{Editor, Feedback, Field, Fields, PAGE_SIZE, Popup, Target};
-use crate::display::{Adapters, VideoProfiles, VideoSettings};
+use crate::display::{Adapters, RenderScale, VideoOptions, VideoSettings};
 use crate::ui::{
     COL_INK, COL_PAPER, COL_RED, COL_SCRIM, COL_YELLOW,
     menu::MenuNav,
@@ -11,8 +11,8 @@ use crate::ui::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-const ROW_HEIGHT: f32 = 42.0;
-const ROW_GAP: f32 = 4.0;
+const ROW_HEIGHT: f32 = 36.0;
+const ROW_GAP: f32 = 2.0;
 const VALUE_WIDTH: f32 = 520.0;
 
 #[derive(Component)]
@@ -145,7 +145,7 @@ fn row(card: &mut ChildBuilder, index: usize, fields: &Fields) {
                 width: Val::Px(VALUE_WIDTH),
                 padding: UiRect::horizontal(Val::Px(12.0)),
                 border: UiRect::bottom(Val::Px(2.0)),
-                ..line(36.0)
+                ..line(ROW_HEIGHT - 6.0)
             },
             BorderColor(COL_INK),
             BackgroundColor(COL_PAPER),
@@ -221,8 +221,16 @@ fn dropdown(value: &mut ChildBuilder, index: usize, fields: &Fields) {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
                 width: Val::Percent(100.0),
-                top: if below { Val::Px(40.0) } else { Val::Auto },
-                bottom: if below { Val::Auto } else { Val::Px(40.0) },
+                top: if below {
+                    Val::Px(ROW_HEIGHT - 2.0)
+                } else {
+                    Val::Auto
+                },
+                bottom: if below {
+                    Val::Auto
+                } else {
+                    Val::Px(ROW_HEIGHT - 2.0)
+                },
                 flex_direction: FlexDirection::Column,
                 border: UiRect::all(Val::Px(2.0)),
                 padding: UiRect::all(Val::Px(3.0)),
@@ -311,7 +319,7 @@ pub(super) struct Panel<'w, 's> {
 pub(super) fn refresh(
     nav: Res<MenuNav>,
     editor: Option<Res<Editor>>,
-    settings: Res<VideoProfiles>,
+    settings: Res<VideoOptions>,
     adapters: Res<Adapters>,
     mut fields: ResMut<Fields>,
     mut panel: Panel,
@@ -339,7 +347,7 @@ impl Panel<'_, '_> {
         &mut self,
         editor: &Editor,
         fields: &Fields,
-        settings: &VideoProfiles,
+        settings: &VideoOptions,
         adapters: &Adapters,
     ) {
         for (caption, mut label) in &mut self.labels {
@@ -412,7 +420,7 @@ impl Editor {
         (focus_fill(self.popup == Some(Popup::Item(index))), mark)
     }
 
-    fn status(&self, settings: &VideoProfiles, adapters: &Adapters) -> &'static str {
+    fn status(&self, settings: &VideoOptions, adapters: &Adapters) -> &'static str {
         if self.popup.is_some() {
             return "Enter / A: Select     Esc / B: Cancel";
         }
@@ -445,6 +453,7 @@ fn focus_fill(focused: bool) -> Color {
 pub(super) fn update_fps(
     time: Option<Res<Time<Real>>>,
     settings: Res<VideoSettings>,
+    cameras: Query<&Camera, With<Camera3d>>,
     mut sample: Local<(u32, f32)>,
     mut counter: Single<(&mut Node, &mut Text), With<Fps>>,
 ) {
@@ -465,10 +474,33 @@ pub(super) fn update_fps(
     sample.1 += dt;
     if sample.1 >= 0.5 {
         let fps = sample.0 as f32 / sample.1;
-        set_text(label, &format!("{fps:.0} FPS"));
+        let size = cameras
+            .get_single()
+            .ok()
+            .and_then(Camera::physical_target_size);
+        set_text(label, &fps_label(fps, settings.scale, size));
         set_display(node, Display::Flex);
         *sample = (0, 0.0);
     }
+}
+
+fn fps_label(fps: f32, scale: RenderScale, size: Option<UVec2>) -> String {
+    if let (RenderScale::Automatic, Some(size)) = (scale, size) {
+        return format!("{fps:.0} FPS  {}×{}", size.x, size.y);
+    }
+    format!("{fps:.0} FPS")
+}
+
+#[cfg(test)]
+#[test]
+fn frame_rate_shows_the_actual_scene_size_only_in_automatic_mode() {
+    let size = Some(UVec2::new(720, 405));
+    assert_eq!(
+        fps_label(29.9, RenderScale::Automatic, size),
+        "30 FPS  720×405"
+    );
+    assert_eq!(fps_label(29.9, RenderScale::Automatic, None), "30 FPS");
+    assert_eq!(fps_label(29.9, RenderScale::ThreeQuarters, size), "30 FPS");
 }
 
 #[cfg(test)]

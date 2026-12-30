@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::landscape;
 use super::track::{SnowSurface, SnowTrack};
-use crate::preview::RequiredAssets;
+use crate::loading::RequiredAssets;
 use doom_resort::config::{
     CHUNK_LENGTH, CHUNK_ROWS, DESPAWN_BEHIND, PISTE_HALF_WIDTH, TERRAIN_HALF_WIDTH,
 };
@@ -30,7 +30,6 @@ pub struct TerrainVisuals {
     pub scenery: Handle<StandardMaterial>,
     pub treeline: Handle<super::treeline::Treeline>,
     pub limestone: Handle<StandardMaterial>,
-    pub software: bool,
     pub chunks: HashMap<i32, Entity>,
     pub last_track_d: Option<f32>,
 }
@@ -58,7 +57,6 @@ pub fn setup_terrain_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut surfaces: ResMut<Assets<SnowSurface>>,
-    software: Option<Res<crate::display::SoftwareRenderer>>,
 ) {
     let snow_alb = load_repeating_tex(&asset_server, "textures/snow_albedo.png", true);
     let snow_nrm = load_repeating_tex(&asset_server, "textures/snow_normal.png", false);
@@ -116,7 +114,6 @@ pub fn setup_terrain_visuals(
 
     commands.insert_resource(TerrainVisuals {
         snow_material,
-        software: software.is_some(),
         limestone: materials.add(StandardMaterial {
             base_color_texture: Some(limestone),
             perceptual_roughness: 0.95,
@@ -401,7 +398,7 @@ fn spawn_chunk(
         Transform::default(),
     ));
     let start = chunk_idx as f32 * CHUNK_LENGTH;
-    let banks = landscape::banks(terrain, maps, start, visuals.software);
+    let banks = landscape::banks(terrain, maps, start);
     entity.with_child((
         Mesh3d(meshes.add(banks.stone)),
         MeshMaterial3d(visuals.limestone.clone()),
@@ -409,19 +406,12 @@ fn spawn_chunk(
     ));
     entity.with_children(|root| {
         for grove in banks.trees {
-            let mut forest = root.spawn((
+            root.spawn((
                 Mesh3d(meshes.add(grove.mesh)),
                 MeshMaterial3d(visuals.treeline.clone()),
                 grove.bounds,
                 bevy::pbr::NotShadowCaster,
             ));
-            if visuals.software {
-                forest.insert(bevy::render::view::visibility::VisibilityRange {
-                    start_margin: 0.0..0.0,
-                    end_margin: 420.0..465.0,
-                    use_aabb: true,
-                });
-            }
         }
     });
     if (start..start + CHUNK_LENGTH).contains(&terrain.mode.distance()) {

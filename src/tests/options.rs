@@ -4,10 +4,44 @@ use super::*;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 use display::{
     AdapterChoice, Adapters, Anisotropy, Antialiasing, FrameCap, OptionsFile, RenderScale,
-    VideoProfiles, VideoSettings,
+    VideoOptions, VideoSettings,
 };
 use ui::menu::{MenuAction, MenuNav, MenuRoot, PauseAction};
 use ui::options::Target;
+
+const VSYNC: usize = 10;
+const CAP: usize = 11;
+
+#[test]
+fn older_options_keep_graphics_settings_and_drop_an_obsolete_device_on_save() {
+    with_test_dir(|dir| {
+        let path = dir.join("video.json");
+        let file = OptionsFile(Some(path.clone()));
+        let mut old = VideoOptions::default();
+        old.hardware.shadows = false;
+        old.hardware.scale = RenderScale::ThreeQuarters;
+        let mut json = serde_json::to_value(old).unwrap();
+        json["adapter"] = "Software".into();
+        json["software"] = serde_json::json!({"show_fps": true});
+        for name in [
+            "contact_shadows",
+            "ambient_occlusion",
+            "reflections",
+            "light_shafts",
+        ] {
+            json["hardware"].as_object_mut().unwrap().remove(name);
+        }
+        let bytes = serde_json::to_vec(&json).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(file.load(), old);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        file.save(&old).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["adapter"], "Automatic");
+        assert!(saved.get("software").is_none());
+    });
+}
 
 fn open_options(app: &mut App) {
     for _ in 0..MenuAction::Options as usize {
@@ -52,8 +86,8 @@ fn has_text(app: &mut App, part: &str) -> bool {
 fn a_list_under_a_stationary_mouse_does_not_override_keyboard_focus() {
     let mut app = headless_menu(60.0);
     open_options(&mut app);
-    click(&mut app, Target::Row(7));
-    let first = button(&mut app, Target::Item(7, 0));
+    click(&mut app, Target::Row(CAP));
+    let first = button(&mut app, Target::Item(CAP, 0));
     *app.world_mut().get_mut::<Interaction>(first).unwrap() = Interaction::Hovered;
     app.update();
     tap(&mut app, KeyCode::Enter);
@@ -62,6 +96,23 @@ fn a_list_under_a_stationary_mouse_does_not_override_keyboard_focus() {
         app.world().resource::<VideoSettings>().frame_cap,
         FrameCap::Fps120
     );
+}
+
+#[test]
+fn mouse_selects_automatic_resolution_and_the_contact_shadow_independently() {
+    with_test_dir(|dir| {
+        let mut app = headless_menu(60.0);
+        app.insert_resource(OptionsFile(Some(dir.join("options.json"))));
+        open_options(&mut app);
+        click(&mut app, Target::Row(2));
+        click(&mut app, Target::Item(2, 4));
+        click(&mut app, Target::Row(6));
+        click(&mut app, Target::Apply);
+        let saved = app.world().resource::<OptionsFile>().load().hardware;
+        assert_eq!(saved.scale, RenderScale::Automatic);
+        assert!(!saved.contact_shadows && saved.shadows);
+        assert_eq!(saved, *app.world().resource::<VideoSettings>());
+    });
 }
 
 #[test]
@@ -82,6 +133,10 @@ fn keyboard_stages_changes_then_apply_updates_the_view_and_saves() {
             ArrowDown, ArrowLeft, // 2x MSAA
             ArrowDown, ArrowRight, ArrowRight, // 16x filtering
             ArrowDown, Enter, // shadows
+            ArrowDown, Enter, // contact shadow
+            ArrowDown, Enter, // ambient occlusion
+            ArrowDown, Enter, // reflections
+            ArrowDown, Enter, // lamp light shafts
             ArrowDown, Space, // V-sync
             ArrowDown, Enter, ArrowDown, Enter, // uncapped from the list
             ArrowDown, ArrowRight, // FPS
@@ -103,6 +158,10 @@ fn keyboard_stages_changes_then_apply_updates_the_view_and_saves() {
             anisotropy: Anisotropy::X16,
             vsync: false,
             shadows: false,
+            contact_shadows: false,
+            ambient_occlusion: false,
+            reflections: false,
+            light_shafts: false,
             frame_cap: FrameCap::Uncapped,
             show_fps: true,
         };
@@ -145,25 +204,25 @@ fn keyboard_stages_changes_then_apply_updates_the_view_and_saves() {
 fn click_away_and_escape_close_only_the_list_then_back_discards() {
     let mut app = headless_menu(60.0);
     open_options(&mut app);
-    click(&mut app, Target::Row(7));
+    click(&mut app, Target::Row(CAP));
     tap(&mut app, KeyCode::ArrowUp);
     click(&mut app, Target::Apply);
     assert_eq!(
         app.world().resource::<VideoSettings>().frame_cap,
         FrameCap::Fps120
     );
-    click(&mut app, Target::Row(7));
-    click(&mut app, Target::Item(7, 0));
+    click(&mut app, Target::Row(CAP));
+    click(&mut app, Target::Item(CAP, 0));
     click(&mut app, Target::Apply);
     assert_eq!(
         app.world().resource::<VideoSettings>().frame_cap,
         FrameCap::Fps30
     );
-    click(&mut app, Target::Row(7));
+    click(&mut app, Target::Row(CAP));
     tap(&mut app, KeyCode::ArrowDown);
     tap(&mut app, KeyCode::Escape);
     assert!(app.world().resource::<MenuNav>().showing_options);
-    click(&mut app, Target::Row(6));
+    click(&mut app, Target::Row(VSYNC));
     tap(&mut app, KeyCode::Escape);
     assert!(!app.world().resource::<MenuNav>().showing_options);
     assert!(app.world().resource::<VideoSettings>().vsync);
@@ -199,6 +258,18 @@ fn controller_back_keeps_all_maps_paused_and_preserves_focus() {
         press(&mut app, South);
         press(&mut app, East);
         assert!(app.world().resource::<MenuNav>().showing_options);
+        // Move past the closed adapter list, change the lighting and apply
+        // from Pause without the confirm press reaching the parent menu.
+        for i in 1..=CAP + 2 {
+            press(&mut app, DPadDown);
+            if (6..VSYNC).contains(&i) {
+                press(&mut app, South);
+            }
+        }
+        press(&mut app, South);
+        let live = app.world().resource::<VideoSettings>();
+        assert!(!live.contact_shadows && !live.ambient_occlusion);
+        assert!(!live.reflections && !live.light_shafts);
         press(&mut app, East);
         let world = app.world_mut();
         let restart = world
@@ -221,7 +292,7 @@ fn controller_back_keeps_all_maps_paused_and_preserves_focus() {
 }
 
 #[test]
-fn unavailable_devices_and_sample_counts_are_skipped_and_save_errors_are_visible() {
+fn unavailable_sample_counts_are_skipped_and_save_errors_are_visible() {
     with_test_dir(|dir| {
         let mut app = state_app(AppState::Menu);
         app.add_plugins((SimulationPlugin::default(), InterfacePlugin))
@@ -247,11 +318,8 @@ fn unavailable_devices_and_sample_counts_are_skipped_and_save_errors_are_visible
         app.update();
         app.world_mut().resource_mut::<MenuNav>().showing_options = true;
         app.update();
-        assert!(has_text(&mut app, "Software rendering (unavailable)"));
         click(&mut app, Target::Row(0));
         click(&mut app, Target::Item(0, 1));
-        assert!(has_text(&mut app, "Cancel"));
-        click(&mut app, Target::Item(0, 2));
         click(&mut app, Target::Row(3));
         app.world_mut().resource_mut::<MenuInput>().menu_up = true;
         app.update();
@@ -263,7 +331,7 @@ fn unavailable_devices_and_sample_counts_are_skipped_and_save_errors_are_visible
         assert!(has_text(&mut app, "Cannot save options"));
         let live = app.world().resource::<VideoSettings>();
         assert_eq!(
-            app.world().resource::<VideoProfiles>().adapter,
+            app.world().resource::<VideoOptions>().adapter,
             AdapterChoice::Automatic
         );
         assert_eq!(live.antialiasing, Antialiasing::Off);
@@ -281,7 +349,7 @@ fn unavailable_devices_and_sample_counts_are_skipped_and_save_errors_are_visible
             AdapterChoice::Hardware { device: 12, .. }
         ));
         app.insert_resource(OptionsFile(Some(dir.to_owned())));
-        click(&mut app, Target::Row(6));
+        click(&mut app, Target::Row(VSYNC));
         click(&mut app, Target::Apply);
         assert!(has_text(&mut app, "Cannot save options"));
         assert!(!has_text(&mut app, "Options saved."));
@@ -303,7 +371,6 @@ fn the_adapter_list_pages_through_detected_cards_and_keeps_the_device_identity()
         .collect();
     app.insert_resource(Adapters {
         hardware: cards,
-        software: true,
         ..default()
     })
     .add_plugins((SimulationPlugin::default(), InterfacePlugin));
@@ -311,7 +378,7 @@ fn the_adapter_list_pages_through_detected_cards_and_keeps_the_device_identity()
     app.world_mut().resource_mut::<MenuNav>().showing_options = true;
     app.update();
     click(&mut app, Target::Row(0));
-    let last = button(&mut app, Target::Item(0, 9));
+    let last = button(&mut app, Target::Item(0, 8));
     assert_eq!(
         app.world().get::<Node>(last).unwrap().display,
         Display::None
@@ -352,10 +419,10 @@ fn the_adapter_list_pages_through_detected_cards_and_keeps_the_device_identity()
         app.world().get::<BackgroundColor>(more).unwrap().0,
         ui::COL_PAPER
     );
-    click(&mut app, Target::Item(0, 9));
+    click(&mut app, Target::Item(0, 8));
     click(&mut app, Target::Apply);
     assert!(matches!(
-        app.world().resource::<VideoProfiles>().adapter,
+        app.world().resource::<VideoOptions>().adapter,
         AdapterChoice::Hardware {
             vendor: 55,
             device: 23,
@@ -364,78 +431,35 @@ fn the_adapter_list_pages_through_detected_cards_and_keeps_the_device_identity()
     ));
     click(&mut app, Target::Row(0));
     click(&mut app, Target::NextPage);
-    click(&mut app, Target::Item(0, 1));
+    click(&mut app, Target::Item(0, 0));
     click(&mut app, Target::Apply);
     assert_eq!(
-        app.world().resource::<VideoProfiles>().adapter,
-        AdapterChoice::Software
+        app.world().resource::<VideoOptions>().adapter,
+        AdapterChoice::Automatic
     );
 }
 
 #[test]
-fn software_defaults_and_edits_do_not_overwrite_hardware_or_change_the_running_device() {
-    with_test_dir(|dir| {
-        let mut app = state_app(AppState::Menu);
-        app.add_plugins((SimulationPlugin::default(), InterfacePlugin))
-            .insert_resource(Adapters {
-                software: true,
-                ..default()
-            })
-            .insert_resource(OptionsFile(Some(dir.join("options.json"))));
-        app.update();
-        app.world_mut().resource_mut::<MenuNav>().showing_options = true;
-        app.update();
-        click(&mut app, Target::Row(6));
-        click(&mut app, Target::Row(0));
-        click(&mut app, Target::Item(0, 1));
-        click(&mut app, Target::Apply);
-        let hardware = VideoSettings {
-            vsync: false,
-            ..default()
-        };
-        let profiles = app.world().resource::<OptionsFile>().load();
-        assert_eq!(profiles.adapter, AdapterChoice::Software);
-        assert_eq!(profiles.hardware, hardware);
-        assert_eq!(*app.world().resource::<VideoSettings>(), hardware);
-        assert_eq!(
-            profiles.software,
-            VideoSettings {
-                fullscreen: false,
-                vsync: true,
-                scale: RenderScale::Full,
-                shadows: false,
-                antialiasing: Antialiasing::Off,
-                anisotropy: Anisotropy::Off,
-                frame_cap: FrameCap::Fps30,
-                show_fps: false,
-            }
-        );
-
-        click(&mut app, Target::Row(5));
-        click(&mut app, Target::Row(7));
-        click(&mut app, Target::Item(7, 1));
-        click(&mut app, Target::Apply);
-        click(&mut app, Target::Back);
-        let saved = app.world().resource::<OptionsFile>().load();
-        assert!(saved.software.shadows);
-        assert_eq!(saved.software.frame_cap, FrameCap::Fps60);
-        assert_eq!(saved.hardware, hardware);
-
-        app.world_mut().resource_mut::<MenuNav>().showing_options = true;
-        app.update();
-        click(&mut app, Target::Defaults);
-        click(&mut app, Target::Apply);
-        assert_eq!(app.world().resource::<OptionsFile>().load(), profiles);
-    });
-}
-
-#[test]
 fn the_draft_uses_the_selected_devices_limits_and_apply_protects_the_current_camera() {
-    let mut app = desktop_fixture(60.0, true);
-    let software = AdapterChoice::Software;
+    let card = AdapterChoice::Hardware {
+        vendor: 22,
+        device: 12,
+        unit: 0,
+    };
+    let mut app = state_app(AppState::Menu);
+    app.insert_resource(VideoOptions {
+        adapter: card,
+        ..default()
+    })
+    .insert_resource(Adapters {
+        startup: card,
+        hardware: vec![(card, "Limited card".into())],
+        ..default()
+    })
+    .add_plugins((SimulationPlugin::default(), InterfacePlugin));
     app.world_mut().resource_mut::<Adapters>().sampling.extend([
         (
-            software,
+            card,
             display::Sampling {
                 msaa4: false,
                 ..default()
@@ -443,17 +467,16 @@ fn the_draft_uses_the_selected_devices_limits_and_apply_protects_the_current_cam
         ),
         (AdapterChoice::Automatic, display::Sampling::default()),
     ]);
-    open_options(&mut app);
+    app.update();
+    app.world_mut().resource_mut::<MenuNav>().showing_options = true;
+    app.update();
     click(&mut app, Target::Row(0));
     click(&mut app, Target::Item(0, 0));
     click(&mut app, Target::Defaults);
     assert!(!has_text(&mut app, "4× (unavailable)"));
     click(&mut app, Target::Apply);
     assert_eq!(
-        app.world()
-            .resource::<VideoProfiles>()
-            .hardware
-            .antialiasing,
+        app.world().resource::<VideoOptions>().hardware.antialiasing,
         Antialiasing::X4
     );
     assert_eq!(
@@ -473,8 +496,7 @@ fn selecting_a_limited_adapter_clamps_unsupported_draft_choices_immediately() {
         unit: 0,
     };
     let mut app = state_app(AppState::Menu);
-    app.insert_resource(VideoProfiles {
-        adapter: AdapterChoice::Software,
+    app.insert_resource(VideoOptions {
         hardware: VideoSettings {
             antialiasing: Antialiasing::X4,
             anisotropy: Anisotropy::X16,
@@ -483,11 +505,9 @@ fn selecting_a_limited_adapter_clamps_unsupported_draft_choices_immediately() {
         ..default()
     })
     .insert_resource(Adapters {
-        startup: AdapterChoice::Software,
-        software: true,
         hardware: vec![(card, "Limited card".into())],
         sampling: std::collections::HashMap::from([
-            (AdapterChoice::Software, display::Sampling::default()),
+            (AdapterChoice::Automatic, display::Sampling::default()),
             (
                 card,
                 display::Sampling {
@@ -505,7 +525,7 @@ fn selecting_a_limited_adapter_clamps_unsupported_draft_choices_immediately() {
     app.update();
 
     click(&mut app, Target::Row(0));
-    click(&mut app, Target::Item(0, 2));
+    click(&mut app, Target::Item(0, 1));
     for row in [3, 4] {
         let entity = button(&mut app, Target::Row(row));
         let value_box = app.world().get::<Children>(entity).unwrap()[1];

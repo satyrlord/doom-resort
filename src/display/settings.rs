@@ -10,73 +10,37 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct VideoProfiles {
+pub struct VideoOptions {
     pub adapter: AdapterChoice,
     pub hardware: VideoSettings,
-    pub software: VideoSettings,
-    #[serde(skip)]
-    pub automatic_software: bool,
 }
 
-impl Default for VideoProfiles {
-    fn default() -> Self {
-        Self {
-            adapter: AdapterChoice::Automatic,
-            hardware: default(),
-            software: VideoSettings::software(),
-            automatic_software: false,
-        }
-    }
-}
-
-impl VideoProfiles {
-    pub fn uses_software(&self, adapter: AdapterChoice) -> bool {
-        match adapter {
-            AdapterChoice::Automatic => self.automatic_software,
-            AdapterChoice::Software => true,
-            AdapterChoice::Hardware { .. } => false,
-        }
-    }
-
-    pub fn for_adapter(&self, adapter: AdapterChoice) -> VideoSettings {
-        if self.uses_software(adapter) {
-            self.software
-        } else {
-            self.hardware
-        }
-    }
-
-    pub fn for_adapter_mut(&mut self, adapter: AdapterChoice) -> &mut VideoSettings {
-        if self.uses_software(adapter) {
-            &mut self.software
-        } else {
-            &mut self.hardware
-        }
-    }
-
-    pub fn reset_selected(&mut self) {
-        let defaults = if self.uses_software(self.adapter) {
-            VideoSettings::software()
-        } else {
-            VideoSettings::default()
-        };
-        *self.for_adapter_mut(self.adapter) = defaults;
-    }
-}
-
-/// Live rendering uses only the profile for the device that owns the window.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Apply the saved settings within the limits of the active graphics card.
+#[derive(Resource, ExtractResource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VideoSettings {
     pub fullscreen: bool,
     pub scale: RenderScale,
     pub antialiasing: Antialiasing,
     pub anisotropy: Anisotropy,
     pub shadows: bool,
+    #[serde(default = "enabled")]
+    pub contact_shadows: bool,
+    #[serde(default = "enabled")]
+    pub ambient_occlusion: bool,
+    #[serde(default = "enabled")]
+    pub reflections: bool,
+    #[serde(default = "enabled")]
+    pub light_shafts: bool,
     pub vsync: bool,
     pub frame_cap: FrameCap,
     pub show_fps: bool,
+}
+
+// Keep existing video profiles when the player upgrades.
+fn enabled() -> bool {
+    true
 }
 
 impl Default for VideoSettings {
@@ -87,6 +51,10 @@ impl Default for VideoSettings {
             antialiasing: Antialiasing::X4,
             anisotropy: Anisotropy::X4,
             shadows: true,
+            contact_shadows: true,
+            ambient_occlusion: true,
+            reflections: true,
+            light_shafts: true,
             vsync: true,
             frame_cap: FrameCap::Fps120,
             show_fps: false,
@@ -95,16 +63,6 @@ impl Default for VideoSettings {
 }
 
 impl VideoSettings {
-    pub fn software() -> Self {
-        Self {
-            antialiasing: Antialiasing::Off,
-            anisotropy: Anisotropy::Off,
-            shadows: false,
-            frame_cap: FrameCap::Fps30,
-            ..default()
-        }
-    }
-
     pub fn window_mode(&self) -> WindowMode {
         if self.fullscreen {
             WindowMode::BorderlessFullscreen(MonitorSelection::Current)
@@ -128,6 +86,7 @@ pub enum RenderScale {
     Half,
     ThreeQuarters,
     Full,
+    Automatic,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,7 +106,7 @@ impl Antialiasing {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Anisotropy {
     #[default]
     Off = 1,
@@ -155,14 +114,6 @@ pub enum Anisotropy {
     X4 = 4,
     X8 = 8,
     X16 = 16,
-}
-
-impl ExtractResource for Anisotropy {
-    type Source = VideoSettings;
-
-    fn extract_resource(source: &VideoSettings) -> Self {
-        source.anisotropy
-    }
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,12 +140,12 @@ impl OptionsFile {
         Self(Some("doom_resort_options.json".into()))
     }
 
-    pub fn load(&self) -> VideoProfiles {
+    pub fn load(&self) -> VideoOptions {
         let Some(path) = &self.0 else {
             return default();
         };
         match fs::read(path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(bytes) => match serde_json::from_slice::<VideoOptions>(&bytes) {
                 Ok(settings) => return settings,
                 Err(error) => eprintln!("Invalid options in {}. {error}", path.display()),
             },
@@ -204,7 +155,7 @@ impl OptionsFile {
         default()
     }
 
-    pub fn save(&self, settings: &VideoProfiles) -> io::Result<()> {
+    pub fn save(&self, settings: &VideoOptions) -> io::Result<()> {
         let Some(path) = &self.0 else {
             return Ok(());
         };

@@ -2,7 +2,7 @@
 //! supplies its tree positions once, including for the finish camera orbit.
 
 use super::terrain::TerrainVisuals;
-use crate::{display::SoftwareRenderer, preview::RequiredAssets};
+use crate::loading::RequiredAssets;
 use bevy::{
     prelude::*,
     render::render_resource::{AsBindGroup, ShaderRef},
@@ -37,20 +37,10 @@ pub(super) fn setup(
     mut shaders: ResMut<Assets<Shader>>,
     server: Res<AssetServer>,
     mut required: ResMut<RequiredAssets>,
-    software: Option<Res<SoftwareRenderer>>,
 ) {
-    let defs = if software.is_some() {
-        vec!["SOFTWARE".into()]
-    } else {
-        Vec::new()
-    };
     shaders.insert(
         SHADER.id(),
-        Shader::from_wgsl_with_defs(
-            include_str!("treeline.wgsl"),
-            "doom_resort/treeline.wgsl",
-            defs,
-        ),
+        Shader::from_wgsl(include_str!("treeline.wgsl"), "doom_resort/treeline.wgsl"),
     );
     let atlas = server.load("textures/treeline.png");
     required.track(&atlas);

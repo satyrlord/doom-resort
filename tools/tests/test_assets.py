@@ -185,43 +185,45 @@ class ModelTests(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertLessEqual(triangles(model), limit)
 
-    def test_cabana_cutaway_and_loose_furniture_share_a_level_floor(self):
+    def test_cabana_is_a_single_closed_exterior(self):
         model = read_model(MODELS / "cabana_lodge.glb")
-        nodes = [model["nodes"][i] for i in model["scenes"][0]["nodes"]]
-        self.assertLessEqual(len(model["materials"]), 5)
-        parts = [n["name"].split(".")[0] for n in nodes]
-        self.assertCountEqual(
-            parts,
-            ["CabanaHall", "CabanaShell", "CabanaFittings"] + ["CabanaTable"] * 2 + ["CabanaBench"] * 4,
-        )
-        total = 0
-        positions = set()
-        for node, part in zip(nodes, parts):
-            meshes = model["meshes"][node["mesh"]]["primitives"]
-            total += sum(model["accessors"][p["indices"]]["count"] // 3 for p in meshes)
-            if part in ("CabanaTable", "CabanaBench"):
-                self.assertEqual(len(meshes), 1)
-                self.assertIn("COLOR_0", meshes[0]["attributes"])
-                x, y, z = node["translation"]
-                bounds = model["accessors"][meshes[0]["attributes"]["POSITION"]]
-                self.assertAlmostEqual(bounds["min"][1] + y, 0.32, places=4)
-                self.assertLess(abs(x) + bounds["max"][0], 4.7)
-                self.assertLess(abs(z) + bounds["max"][2], 4.0)
-                self.assertNotIn((x, z), positions)
-                positions.add((x, z))
-            else:
-                self.assertEqual(node.get("translation", [0, 0, 0]), [0, 0, 0])
-        self.assertLessEqual(total, 3800)
+        self.assertEqual(len(model["nodes"]), 1)
+        self.assertEqual(len(model["meshes"]), 1)
+        parts = model["meshes"][0]["primitives"]
+        self.assertLessEqual(sum(model["accessors"][p["indices"]]["count"] // 3 for p in parts), 1600)
+        self.assertIn("Wood", {mat["name"] for mat in model["materials"]})
 
-    def test_the_side_windows_cut_away_before_a_small_ball_bounces(self):
-        model, blob = read_glb(MODELS / "cabana_lodge.glb")
-        for node in model["nodes"]:
-            if node["name"] != "CabanaHall":
+    def test_only_the_two_civic_halls_have_removable_facades_and_loose_furnishings(self):
+        halls = {
+            "palace_finale": (["CongressSeat"] * 10, 3.52, 14),
+            "town_hall": (["WaitingBench"] * 6 + ["Palm"] * 2, 1.425, 11),
+        }
+        for path in MODELS.glob("*.glb"):
+            model = read_model(path)
+            names = [node["name"].split(".")[0] for node in model["nodes"]]
+            if path.stem not in halls:
+                self.assertFalse({"Interior", "CongressSeat", "WaitingBench", "Palm"}.intersection(names), path)
                 continue
-            for part in model["meshes"][node["mesh"]]["primitives"]:
-                for x, y, z in read_accessor(model, blob, part["attributes"]["POSITION"]):
-                    if abs(x) > 4.7 and z > -3.8:
-                        self.assertLess(y, 1.6, "side wall blocks the ball after a bounce")
+            loose, floor, width = halls[path.stem]
+            self.assertCountEqual(names, ["Facade", "Structure", "Interior", *loose])
+            triangles = 0
+            locations = set()
+            for node, name in zip(model["nodes"], names):
+                parts = model["meshes"][node["mesh"]]["primitives"]
+                triangles += sum(model["accessors"][p["indices"]]["count"] // 3 for p in parts)
+                if name not in loose:
+                    self.assertEqual(node.get("translation", [0, 0, 0]), [0, 0, 0])
+                    continue
+                self.assertEqual(len(parts), 1)
+                self.assertIn("COLOR_0", parts[0]["attributes"])
+                x, y, z = node["translation"]
+                bounds = model["accessors"][parts[0]["attributes"]["POSITION"]]
+                self.assertAlmostEqual(bounds["min"][1] + y, floor, delta=0.01)
+                self.assertLess(abs(x) + bounds["max"][0], width)
+                self.assertLessEqual(max(abs(v) for key in ("min", "max") for v in bounds[key]), 1.3)
+                self.assertNotIn((x, z), locations)
+                locations.add((x, z))
+            self.assertLessEqual(triangles, 12000)
 
     def test_street_furniture_uses_solid_lettering_and_one_paint_material(self):
         for name, limit in (("newsstand", 1200), ("phone_booth", 700)):

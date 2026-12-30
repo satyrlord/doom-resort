@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn loading_prepares_the_wave_without_triggering_an_impact() {
+    use bevy::render::view::NoFrustumCulling;
+    let mut app = headless_menu(60.0);
+    let world = app.world_mut();
+    let wave = world
+        .query_filtered::<&Mesh3d, With<view::avalanche::Crest>>()
+        .single(world)
+        .id();
+    world.trigger(loading::SceneryReady);
+    world.flush();
+    let samples = world
+        .query_filtered::<&Mesh3d, (With<loading::UntilReady>, With<NoFrustumCulling>)>()
+        .iter(world)
+        .map(|mesh| mesh.id())
+        .collect::<Vec<_>>();
+    assert!(samples.contains(&wave));
+    assert!(samples.contains(&world.resource::<particles::ParticleAssets>().ring_mesh.id()));
+    assert!(
+        world
+            .query::<&DebrisChunk>()
+            .iter(world)
+            .all(|part| !part.active)
+    );
+    assert_eq!(world.resource::<RunStats>().score, 0);
+}
+
+#[test]
 fn snow_surfaces_have_a_tangent_frame_for_every_vertex() {
     use bevy::render::mesh::VertexAttributeValues;
     let mut app = headless_game(GameMode::Direct, 60.0);
@@ -355,45 +382,137 @@ fn ambient_snow_drifts_behind_the_hud_and_freezes_with_the_run() {
 }
 
 #[test]
-fn software_uses_a_single_shadow_cascade_and_a_lightweight_forward_pass() {
-    use bevy::core_pipeline::bloom::Bloom;
-    use bevy::pbr::{CascadeShadowConfig, DirectionalLightShadowMap, PBR_SHADER_HANDLE};
-    let mut app = desktop_fixture(60.0, true);
+fn reflections_use_the_current_horizon_and_reuse_both_maps_after_a_switch() {
+    use view::terrain::AlpineRing;
+    let mut app = headless_menu(60.0);
     let world = app.world_mut();
-    let (camera, bloom) = world
-        .query_filtered::<(&Camera, Has<Bloom>), With<Camera3d>>()
+    let camera = world
+        .query_filtered::<Entity, With<Camera3d>>()
         .single(world);
-    assert!(!camera.hdr && !bloom);
-    assert_eq!(
+    let ring = world
+        .query_filtered::<Entity, With<AlpineRing>>()
+        .single(world);
+    let mut maps = Vec::new();
+    for mode in GameMode::ALL {
+        if mode != GameMode::Direct {
+            tap(&mut app, KeyCode::ArrowRight);
+        }
+        assert_eq!(app.world().resource::<GameSession>().mode, mode);
+        let world = app.world_mut();
+        let surface = world.get::<MeshMaterial3d<StandardMaterial>>(ring).unwrap();
+        let source = world
+            .resource::<Assets<StandardMaterial>>()
+            .get(surface.id())
+            .unwrap()
+            .base_color_texture
+            .as_ref()
+            .unwrap()
+            .id();
+        // The simulation fixture has no PNG loader.
         world
-            .query::<&Window>()
-            .single(world)
-            .resolution
-            .physical_size(),
-        UVec2::new(960, 540)
-    );
+            .resource_mut::<Assets<Image>>()
+            .insert(source, Image::default());
+        app.update();
+        let light = app.world().get::<EnvironmentMapLight>(camera).unwrap();
+        assert_eq!(
+            light.rotation,
+            app.world().get::<Transform>(ring).unwrap().rotation
+        );
+        assert!(light.intensity > 0.0);
+        maps.push(light.specular_map.id());
+    }
+    assert_ne!(maps[0], maps[1]);
+    assert_eq!(maps[1], maps[2]);
+    assert_eq!(maps[0], maps[3]);
+    app.world_mut()
+        .resource_mut::<display::VideoSettings>()
+        .reflections = false;
+    app.update();
+    assert!(app.world().get::<EnvironmentMapLight>(camera).is_none());
+    app.world_mut()
+        .resource_mut::<display::VideoSettings>()
+        .reflections = true;
+    app.update();
     assert_eq!(
-        *world
-            .query_filtered::<&Msaa, With<Camera3d>>()
-            .single(world),
-        Msaa::Off
+        app.world()
+            .get::<EnvironmentMapLight>(camera)
+            .unwrap()
+            .specular_map
+            .id(),
+        maps[3]
     );
-    assert!(
-        !world
-            .query::<&DirectionalLight>()
-            .single(world)
-            .shadows_enabled
-    );
-    assert!(
-        world
-            .resource::<Assets<Shader>>()
-            .contains(PBR_SHADER_HANDLE.id())
-    );
-    assert_eq!(world.resource::<DirectionalLightShadowMap>().size, 512);
-    assert_eq!(
-        world.query::<&CascadeShadowConfig>().single(world).bounds,
-        [125.0]
-    );
+}
+
+#[test]
+fn occlusion_uses_the_active_3d_depth_buffer_and_keeps_msaa() {
+    let mut app = headless_menu(60.0);
+    for enabled in [true, false, true] {
+        app.world_mut()
+            .resource_mut::<display::VideoSettings>()
+            .ambient_occlusion = enabled;
+        app.update();
+        let world = app.world_mut();
+        let (camera, samples) = world.query::<(&Camera3d, &Msaa)>().single(world);
+        let usage = wgpu::TextureUsages::from_bits_retain(camera.depth_texture_usages.0);
+        assert!(usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT));
+        assert_eq!(
+            usage.contains(wgpu::TextureUsages::TEXTURE_BINDING),
+            enabled
+        );
+        assert_eq!(*samples, Msaa::Sample4);
+    }
+}
+
+#[test]
+fn streetlamps_cast_light_at_night_until_they_are_knocked_down() {
+    use doom_resort::{terrain::MountainTerrain, world_gen::LampLight};
+
+    let mut app = headless_game(GameMode::Extended, 60.0);
+    let terrain = app.world().resource::<MountainTerrain>();
+    let x = terrain.center_x(7868.0);
+    let ground = terrain.height_at(x, 7868.0);
+    ball(&mut app).stage(GameMode::Extended, x, ground, 7868.0, 4.0);
+    app.update();
+    let world = app.world_mut();
+    let (parent, children) = world
+        .query_filtered::<(Entity, &Children), With<LampLight>>()
+        .iter(world)
+        .find(|(e, _)| world.get::<Transform>(*e).unwrap().translation.z < -7900.0)
+        .unwrap();
+    let bulb = *children
+        .iter()
+        .find(|e| world.get::<PointLight>(**e).is_some())
+        .unwrap();
+    let shaft = *children
+        .iter()
+        .find(|e| world.get::<Mesh3d>(**e).is_some())
+        .unwrap();
+    let visible = |app: &App, e| app.world().get::<Visibility>(e) == Some(&Visibility::Inherited);
+    assert!(visible(&app, bulb) && visible(&app, shaft));
+    app.world_mut()
+        .resource_mut::<display::VideoSettings>()
+        .light_shafts = false;
+    app.update();
+    assert!(visible(&app, bulb) && !visible(&app, shaft));
+    app.world_mut()
+        .resource_mut::<display::VideoSettings>()
+        .light_shafts = true;
+    app.world_mut()
+        .entity_mut(parent)
+        .remove::<destructibles::Destructible>();
+    app.update();
+    assert!(!visible(&app, bulb) && !visible(&app, shaft));
+    app.world_mut().send_event(RunCommand::Pause);
+    app.update();
+    app.world_mut().send_event(RunCommand::Restart);
+    app.update();
+    assert!(app.world().get_entity(shaft).is_err());
+}
+
+#[test]
+fn default_camera_uses_hdr_bloom_and_three_shadow_cascades() {
+    use bevy::core_pipeline::bloom::Bloom;
+    use bevy::pbr::CascadeShadowConfig;
     let mut app = headless_menu(60.0);
     let world = app.world_mut();
     let (camera, bloom) = world
@@ -412,27 +531,19 @@ fn software_uses_a_single_shadow_cascade_and_a_lightweight_forward_pass() {
 
 #[test]
 fn spruces_share_two_meshes_per_size_and_keep_the_same_collision_targets() {
-    for software in [false, true] {
-        check_spruces(software);
-    }
-}
-
-fn check_spruces(software: bool) {
     use bevy::render::view::visibility::VisibilityRange;
     use doom_resort::world_gen::Model;
     use std::collections::HashSet;
-    let mut app = desktop_fixture(60.0, software);
+    let mut app = headless_menu(60.0);
     let world = app.world_mut();
     let mut trees = world.query::<(&Model, &Children, &destructibles::Destructible)>();
-    let meshes = world.resource::<Assets<Mesh>>();
     let mut ids = HashSet::new();
     for (model, children, property) in trees.iter(world) {
-        let (size, gpu, cpu, triangles) = match model {
-            Model::SpruceTall => ("tall", 161.0..184.0, 120.75..138.0, [460, 180]),
-            Model::SpruceSmall => ("small", 77.0..88.0, 57.75..66.0, [292, 117]),
+        let (size, transition) = match model {
+            Model::SpruceTall => ("tall", 161.0..184.0),
+            Model::SpruceSmall => ("small", 77.0..88.0),
             _ => continue,
         };
-        let transition = if software { cpu } else { gpu };
         assert_eq!(property.category, ItemCategory::Nature);
         assert_eq!(children.len(), 2);
         let near = world.get::<VisibilityRange>(children[0]).unwrap();
@@ -444,20 +555,13 @@ fn check_spruces(software: bool) {
         for (i, &child) in children.iter().enumerate() {
             let mesh = world.get::<Mesh3d>(child).unwrap();
             ids.insert(mesh.id());
-            if !software {
-                let suffix = ["", "_far"][i];
-                let path = mesh.0.path().unwrap();
-                assert_eq!(
-                    path.path(),
-                    std::path::Path::new(&format!("models/spruce_{size}{suffix}.glb"))
-                );
-                assert_eq!(path.label(), Some("Mesh0/Primitive0"));
-                continue;
-            }
-            let mesh = meshes.get(mesh.id()).unwrap();
-            assert_eq!(mesh.count_vertices(), triangles[i] * 3);
-            assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL));
-            assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR));
+            let suffix = ["", "_far"][i];
+            let path = mesh.0.path().unwrap();
+            assert_eq!(
+                path.path(),
+                std::path::Path::new(&format!("models/spruce_{size}{suffix}.glb"))
+            );
+            assert_eq!(path.label(), Some("Mesh0/Primitive0"));
         }
     }
     assert_eq!(ids.len(), 4);
@@ -754,81 +858,75 @@ fn menu_sweep_keeps_terrain_chunks_past_the_panorama_radius() {
 #[test]
 fn the_avalanche_mesh_stays_on_the_slope_and_disappears_on_restart() {
     use view::avalanche::Crest;
-    for software in [false, true] {
-        let mut app = desktop_fixture(60.0, software);
-        app.world_mut()
-            .send_event(RunCommand::Start(GameMode::Scenic));
+    let mut app = headless_game(GameMode::Scenic, 60.0);
+    clear_the_piste(&mut app);
+    let id = {
+        let world = app.world_mut();
+        world.query_filtered::<Entity, With<Crest>>().single(world)
+    };
+    let visible = |app: &App| *app.world().get::<Visibility>(id).unwrap() != Visibility::Hidden;
+    assert!(!visible(&app));
+    tap(&mut app, KeyCode::KeyE);
+    tap(&mut app, KeyCode::Space);
+    for _ in 0..28 {
         app.update();
-        app.update();
-        clear_the_piste(&mut app);
-        let id = {
-            let world = app.world_mut();
-            world.query_filtered::<Entity, With<Crest>>().single(world)
-        };
-        let visible = |app: &App| *app.world().get::<Visibility>(id).unwrap() != Visibility::Hidden;
-        assert!(!visible(&app));
-        tap(&mut app, KeyCode::KeyE);
-        tap(&mut app, KeyCode::Space);
-        for _ in 0..28 {
-            app.update();
-        }
-        assert!(visible(&app));
-        let player = ball(&mut app);
-        assert!(!player.grounded);
-        let reach = player.avalanche().unwrap().reach();
-        let pos = player.pos();
-        let world = app.world();
-        let crest = world.get::<Transform>(id).unwrap().translation;
-        assert_eq!(crest.xz(), pos.xz());
-        assert!(crest.y < pos.y - 2.0);
-        let handle = world.get::<Mesh3d>(id).unwrap().id();
-        let mesh = |app: &App| {
-            let mesh = app.world().resource::<Assets<Mesh>>().get(handle).unwrap();
-            let normals = mesh
-                .attribute(Mesh::ATTRIBUTE_NORMAL)
-                .unwrap()
-                .as_float3()
-                .unwrap();
-            assert!(normals.iter().all(|n| Vec3::from_array(*n).is_normalized()));
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                .unwrap()
-                .as_float3()
-                .unwrap()
-                .to_vec()
-        };
-        let shape = mesh(&app);
-        let extent = shape
-            .iter()
-            .map(|p| Vec3::from_array(*p).xz().length())
-            .fold(0.0, f32::max);
-        assert!((reach..reach * 1.07).contains(&extent));
-        tap(&mut app, KeyCode::Escape);
-        app.update();
-        let fov = |world: &mut World| {
-            let Projection::Perspective(lens) = world
-                .query_filtered::<&Projection, With<Camera3d>>()
-                .single(world)
-            else {
-                panic!("Perspective camera")
-            };
-            lens.fov
-        };
-        assert!(fov(app.world_mut()) > view::camera::CHASE_FOV);
-        let frozen = mesh(&app);
-        assert_ne!(shape, frozen);
-        for _ in 0..6 {
-            app.update();
-        }
-        assert_eq!(mesh(&app), frozen);
-        assert!(visible(&app));
-        app.world_mut().send_event(RunCommand::Restart);
-        app.update();
-        assert!(!visible(&app));
-        assert_eq!(fov(app.world_mut()), view::camera::CHASE_FOV);
-        app.update();
-        assert!(ball(&mut app).avalanche_ready());
-        assert!(!visible(&app));
     }
+    assert!(visible(&app));
+    let player = ball(&mut app);
+    assert!(!player.grounded);
+    let reach = player.avalanche().unwrap().reach();
+    let pos = player.pos();
+    let world = app.world();
+    let crest = world.get::<Transform>(id).unwrap().translation;
+    assert_eq!(crest.xz(), pos.xz());
+    assert!(crest.y < pos.y - 2.0);
+    let handle = world.get::<Mesh3d>(id).unwrap().id();
+    let mesh = |app: &App| {
+        let mesh = app.world().resource::<Assets<Mesh>>().get(handle).unwrap();
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(normals.iter().all(|n| Vec3::from_array(*n).is_normalized()));
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .to_vec()
+    };
+    let shape = mesh(&app);
+    let extent = shape
+        .iter()
+        .map(|p| Vec3::from_array(*p).xz().length())
+        .fold(0.0, f32::max);
+    assert!((reach..reach * 1.07).contains(&extent));
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    let fov = |world: &mut World| {
+        let Projection::Perspective(lens) = world
+            .query_filtered::<&Projection, With<Camera3d>>()
+            .single(world)
+        else {
+            panic!("Perspective camera")
+        };
+        lens.fov
+    };
+    assert!(fov(app.world_mut()) > view::camera::CHASE_FOV);
+    let frozen = mesh(&app);
+    assert_ne!(shape, frozen);
+    for _ in 0..6 {
+        app.update();
+    }
+    assert_eq!(mesh(&app), frozen);
+    assert!(visible(&app));
+    app.world_mut().send_event(RunCommand::Restart);
+    app.update();
+    assert!(!visible(&app));
+    assert_eq!(fov(app.world_mut()), view::camera::CHASE_FOV);
+    app.update();
+    assert!(ball(&mut app).avalanche_ready());
+    assert!(!visible(&app));
 }
 
 #[test]
@@ -911,33 +1009,40 @@ fn centru_de_agrement_gets_a_rooftop_sign_panel_and_lettering() {
 }
 
 #[test]
-fn cabana_furniture_follows_the_lodge_yaw_then_freezes_and_clears_on_restart() {
+fn civic_halls_reveal_their_own_furniture_and_clear_it_on_restart() {
+    use doom_resort::world_gen::Model;
+    for (model, d, part, value) in [
+        (Model::PalaceFinale, 6280.0, "CongressSeat.001", 25_000_000),
+        (Model::TownHall, 7952.0, "WaitingBench.001", 30_000_000),
+    ] {
+        check_hall(model, d, part, value);
+    }
+}
+
+fn check_hall(model: doom_resort::world_gen::Model, d: f32, part: &str, value: u64) {
     use bevy::render::view::visibility::VisibilityRange;
     use bevy::scene::{SceneInstanceReady, SceneSpawner};
     use doom_resort::{terrain::MountainTerrain, world_gen::Model};
-    let mut app = headless_game(GameMode::Direct, 60.0);
-    let stage = |app: &mut App, d: f32, lane: f32| {
+    let mut app = headless_game(GameMode::Extended, 60.0);
+    let stage = |app: &mut App, gap: f32, lane: f32| {
         let terrain = app.world().resource::<MountainTerrain>();
-        let x = terrain.center_x(d) + lane;
-        let y = terrain.height_at(x, d);
-        ball(app).stage(GameMode::Direct, x, y, d, 3.0);
+        let x = terrain.center_x(d - gap) + lane;
+        let y = terrain.height_at(x, d - gap);
+        ball(app).stage(GameMode::Extended, x, y, d - gap, 5.6);
+        app.update();
     };
-    stage(&mut app, 1232.0, -12.0);
-    app.update();
-    app.update();
-    assert_eq!(app.world().resource::<CameraRig>().overlook, 0.0);
-    stage(&mut app, 1232.0, 17.0);
-    app.update();
-    assert!(app.world().resource::<CameraRig>().overlook > 0.95);
+    stage(&mut app, 98.0, 0.0);
     let world = app.world_mut();
-    let (id, _, &lodge) = world
-        .query::<(Entity, &Model, &Transform)>()
+    let (id, _, &hall, property) = world
+        .query::<(Entity, &Model, &Transform, &destructibles::Destructible)>()
         .iter(world)
-        .find(|(_, model, _)| **model == Model::CabanaLodge)
+        .find(|(_, m, _, _)| **m == model)
         .unwrap();
-    // The headless fixture has no glTF loader. Supply the same flat nodes as Blender.
-    let local = Transform::from_xyz(2.63, 0.785, 1.17);
-    let table = world.resource_mut::<Assets<Mesh>>().add(Cuboid::default());
+    let name = property.name;
+    assert_eq!(property.required_tier, 5);
+    // Supply the same flat nodes as the packaged scenes without a GPU.
+    let local = Transform::from_xyz(4.38, 2.05, 3.34);
+    let seat = world.resource_mut::<Assets<Mesh>>().add(Cuboid::default());
     let mut node = |name, pose, mesh| {
         let child = world.spawn((Name::new(name), pose)).set_parent(id).id();
         world
@@ -945,51 +1050,69 @@ fn cabana_furniture_follows_the_lodge_yaw_then_freezes_and_clears_on_restart() {
             .set_parent(child)
             .id()
     };
-    let top = node("CabanaTable.001", local, table.clone());
-    let roof = node("CabanaShell", Transform::IDENTITY, Handle::default());
+    let chair = node(part.to_owned(), local, seat.clone());
+    let shell = node("Facade".to_owned(), Transform::IDENTITY, Handle::default());
+    let room = node(
+        "Interior".to_owned(),
+        Transform::IDENTITY,
+        Handle::default(),
+    );
+    let back = node(
+        "Structure".to_owned(),
+        Transform::IDENTITY,
+        Handle::default(),
+    );
     let instance_id = SceneSpawner::default().spawn(Handle::<Scene>::default());
     world.trigger_targets(SceneInstanceReady { instance_id }, id);
     world.flush();
-    assert!(!world.get::<VisibilityRange>(roof).unwrap().is_abrupt());
-    app.update();
-    let world = app.world_mut();
-    assert!(
+    let visible = |app: &App, part, distance| {
+        app.world()
+            .get::<VisibilityRange>(part)
+            .unwrap()
+            .is_visible_at_all(distance)
+    };
+    let powered = |app: &mut App| {
+        let world = app.world_mut();
         world
-            .get::<VisibilityRange>(top)
-            .unwrap()
-            .is_visible_at_all(30.0)
-    );
-    assert!(
-        !world
-            .get::<VisibilityRange>(roof)
-            .unwrap()
-            .is_visible_at_all(30.0)
-    );
-    assert!(
+            .query::<(&Parent, &PointLight)>()
+            .iter(world)
+            .any(|(parent, light)| parent.get() == id && light.intensity > 0.0)
+    };
+    let notices = |app: &mut App| {
+        let world = app.world_mut();
         world
-            .get::<VisibilityRange>(roof)
-            .unwrap()
-            .is_visible_at_all(180.0)
-    );
-
-    stage(&mut app, 1255.0, 17.0);
-    app.update();
+            .query_filtered::<&Node, With<ui::popups::PopupContainer>>()
+            .single(world)
+            .position_type
+    };
+    assert!(visible(&app, shell, 120.0));
+    assert!(!visible(&app, room, 200.0) && !visible(&app, chair, 200.0));
+    assert!(app.world().get::<VisibilityRange>(back).is_none());
+    stage(&mut app, 44.0, 32.0);
+    assert!(visible(&app, shell, 72.0));
+    assert!(!powered(&mut app));
+    assert_eq!(notices(&mut app), PositionType::Relative);
+    stage(&mut app, 32.0, 0.0);
+    assert!(!visible(&app, shell, 72.0));
+    assert!(visible(&app, room, 72.0) && visible(&app, chair, 72.0));
+    assert!(powered(&mut app));
+    assert_eq!(notices(&mut app), PositionType::Absolute);
+    assert!(app.world().resource::<CameraRig>().overlook > 0.95);
+    stage(&mut app, 10.0, 0.0);
+    assert_eq!(notices(&mut app), PositionType::Relative);
     let world = app.world_mut();
     assert!(world.get_entity(id).is_err());
     let (piece, _, _, pose) = world
         .query::<(Entity, &DebrisChunk, &Mesh3d, &Transform)>()
         .iter(world)
-        .find(|(_, c, mesh, _)| c.active && mesh.0 == table)
+        .find(|(_, c, mesh, _)| c.active && mesh.0 == seat)
         .unwrap();
     assert!(
         pose.translation
-            .distance(lodge.transform_point(local.translation))
-            < 0.5
+            .distance(hall.transform_point(local.translation))
+            < 0.55
     );
-    assert_eq!(
-        world.resource::<RunStats>().itemized["Timber Cabana"],
-        (1, 1_250_000)
-    );
+    assert_eq!(world.resource::<RunStats>().itemized[name], (1, value));
     tap(&mut app, KeyCode::Escape);
     app.update();
     let frozen = *app.world().get::<Transform>(piece).unwrap();
@@ -1006,113 +1129,91 @@ fn cabana_furniture_follows_the_lodge_yaw_then_freezes_and_clears_on_restart() {
 #[test]
 fn street_camera_stays_up_through_the_stop_and_returns_to_the_chase_view() {
     use doom_resort::terrain::MountainTerrain;
-    for software in [false, true] {
-        let mut app = desktop_fixture(30.0, software);
-        app.world_mut()
-            .send_event(RunCommand::Start(GameMode::Extended));
+    let mut app = headless_game(GameMode::Extended, 30.0);
+    let terrain = app.world().resource::<MountainTerrain>();
+    let x = terrain.center_x(3390.0) - 9.0;
+    let y = terrain.height_at(x, 3390.0);
+    ball(&mut app).stage(GameMode::Extended, x, y, 3390.0, 4.1);
+    app.world_mut().resource_mut::<CameraRig>().initialized = false;
+    let mut through_stop = 0;
+    for _ in 0..340 {
         app.update();
-        app.update();
-        let terrain = app.world().resource::<MountainTerrain>();
-        let x = terrain.center_x(3390.0) - 9.0;
-        let y = terrain.height_at(x, 3390.0);
-        ball(&mut app).stage(GameMode::Extended, x, y, 3390.0, 4.1);
-        app.world_mut().resource_mut::<CameraRig>().initialized = false;
-        let mut through_stop = 0;
-        for _ in 0..340 {
-            app.update();
-            let d = ball(&mut app).d;
-            let lift = app.world().resource::<CameraRig>().overlook;
-            if (3450.0..3494.0).contains(&d) {
-                assert!(lift > 0.7, "lost the view at {d} m");
-                through_stop += 1;
-            } else if d > 3540.0 {
-                assert_eq!(lift, 0.0, "followed a flying remnant at {d} m");
-            }
+        let d = ball(&mut app).d;
+        let lift = app.world().resource::<CameraRig>().overlook;
+        if (3450.0..3494.0).contains(&d) {
+            assert!(lift > 0.7, "lost the view at {d} m");
+            through_stop += 1;
+        } else if d > 3540.0 {
+            assert_eq!(lift, 0.0, "followed a flying remnant at {d} m");
         }
-        assert!(through_stop > 60);
-        assert!(ball(&mut app).d > 3540.0);
     }
+    assert!(through_stop > 60);
+    assert!(ball(&mut app).d > 3540.0);
 }
 
 #[test]
-fn low_tier_cabana_bounce_keeps_the_open_dining_room_visible_past_the_stove() {
-    use bevy::render::view::visibility::VisibilityRange;
-    use bevy::scene::{SceneInstanceReady, SceneSpawner};
+fn cabanas_keep_their_roofs_and_the_regular_chase_camera_on_all_maps() {
     use doom_resort::{
-        config::START_RADIUS,
         content::{Kind, MapBook},
         terrain::MountainTerrain,
         world_gen::Model,
     };
+    let book = MapBook::default();
     for mode in GameMode::ALL {
-        let site = MapBook::default()
+        let site = book
             .zones(mode)
             .iter()
             .flat_map(|z| &z.sites)
             .find(|s| s.kind == Kind::Object(Model::CabanaLodge))
-            .unwrap()
-            .clone();
-        for radius in [START_RADIUS, 2.0] {
-            let mut app = headless_game(mode, 60.0);
-            let start = f32::from(site.at) - 50.0;
-            let x = app.world().resource::<MountainTerrain>().center_x(start) + f32::from(site.x);
-            let y = app
-                .world()
-                .resource::<MountainTerrain>()
-                .height_at(x, start);
-            ball(&mut app).stage(mode, x, y, start, radius);
-            app.world_mut().resource_mut::<CameraRig>().initialized = false;
-            app.update();
-            let world = app.world_mut();
-            let lodge = world
-                .query::<(Entity, &Model)>()
-                .iter(world)
-                .find(|(_, m)| **m == Model::CabanaLodge)
-                .unwrap()
-                .0;
-            let shell = world
-                .spawn((Name::new("CabanaShell"), Transform::IDENTITY))
-                .set_parent(lodge)
-                .id();
-            let roof = world
-                .spawn((
-                    Mesh3d(Handle::default()),
-                    bevy::render::primitives::Aabb::default(),
-                ))
-                .set_parent(shell)
-                .id();
-            let instance_id = SceneSpawner::default().spawn(Handle::<Scene>::default());
-            world.trigger_targets(SceneInstanceReady { instance_id }, lodge);
-            world.flush();
-            let mut bounced = false;
-            let mut passed_stove = false;
-            for _ in 0..300 {
-                app.update();
-                let (d, cooldown) = {
-                    let b = ball(&mut app);
-                    (b.d, b.bounce_cooldown)
-                };
-                bounced |= cooldown > 0.0;
-                let gap = f32::from(site.at) - d;
-                let world = app.world();
-                if (-7.0..=10.0).contains(&gap) {
-                    passed_stove |= gap < -4.0;
-                    assert_eq!(
-                        world.get::<Visibility>(lodge),
-                        Some(&Visibility::Inherited),
-                        "{mode:?} r={radius} hid open cabana at gap={gap}"
-                    );
-                    assert_eq!(
-                        world.get::<VisibilityRange>(roof).unwrap().start_margin,
-                        150.0..150.0,
-                        "{mode:?} r={radius} closed roof early at gap={gap}"
-                    );
-                }
-                if gap < -12.0 {
-                    break;
-                }
-            }
-            assert!(bounced && passed_stove, "{mode:?} r={radius}");
-        }
+            .unwrap();
+        let mut app = headless_game(mode, 60.0);
+        let start = f32::from(site.at) - 30.0;
+        let terrain = app.world().resource::<MountainTerrain>();
+        let x = terrain.center_x(start) + f32::from(site.x);
+        let y = terrain.height_at(x, start);
+        ball(&mut app).stage(mode, x, y, start, 3.1);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let (_, visible, property) = world
+            .query::<(&Model, &Visibility, &destructibles::Destructible)>()
+            .iter(world)
+            .find(|(model, _, _)| **model == Model::CabanaLodge)
+            .unwrap();
+        assert_eq!(*visible, Visibility::Inherited);
+        assert_eq!(property.required_tier, 3);
+        assert_eq!(world.resource::<CameraRig>().overlook, 0.0, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_small_ball_stays_in_view_when_a_building_survives_the_hit() {
+    use doom_resort::{terrain::MountainTerrain, world_gen::Model};
+    for (mode, model, d, lane) in [
+        (GameMode::Scenic, Model::CabanaLodge, 1570.0, 16.0),
+        (GameMode::Extended, Model::PalaceFinale, 6280.0, 0.0),
+        (GameMode::Direct, Model::TownHall, 2452.0, 0.0),
+    ] {
+        let mut app = headless_game(mode, 60.0);
+        let terrain = app.world().resource::<MountainTerrain>();
+        let x = terrain.center_x(d) + lane;
+        let y = terrain.height_at(x, d - 1.0);
+        ball(&mut app).stage(mode, x, y, d - 1.0, 1.4);
+        app.update();
+        app.update();
+        assert!(ball(&mut app).bounce_cooldown > 0.0);
+        let world = app.world_mut();
+        let (_, visible, property) = world
+            .query::<(&Model, &Visibility, &destructibles::Destructible)>()
+            .iter(world)
+            .find(|(kind, _, _)| **kind == model)
+            .unwrap();
+        assert_eq!(*visible, Visibility::Hidden, "{model:?}");
+        assert!(
+            !world
+                .resource::<RunStats>()
+                .itemized
+                .contains_key(property.name)
+        );
     }
 }

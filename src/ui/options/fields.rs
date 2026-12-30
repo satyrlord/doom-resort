@@ -1,7 +1,7 @@
 //! Choices and labels in menu focus order.
 
 use crate::display::{
-    AdapterChoice, Adapters, Anisotropy, Antialiasing, FrameCap, RenderScale, VideoProfiles,
+    AdapterChoice, Adapters, Anisotropy, Antialiasing, FrameCap, RenderScale, VideoOptions,
     VideoSettings,
 };
 use crate::ui::type_face::fit_label;
@@ -51,14 +51,14 @@ impl Choice {
         self
     }
 
-    fn selected(&self, profiles: &VideoProfiles) -> bool {
+    fn selected(&self, profiles: &VideoOptions) -> bool {
         let mut candidate = *profiles;
         self.select(&mut candidate);
         candidate == *profiles
     }
 
-    pub fn select(&self, profiles: &mut VideoProfiles) {
-        let settings = profiles.for_adapter_mut(profiles.adapter);
+    pub fn select(&self, profiles: &mut VideoOptions) {
+        let settings = &mut profiles.hardware;
         match &self.value {
             Value::Adapter(v) => profiles.adapter = *v,
             Value::Fullscreen(v) => settings.fullscreen = *v,
@@ -91,7 +91,7 @@ impl Field {
         }
     }
 
-    pub fn selected(&self, settings: &VideoProfiles) -> usize {
+    pub fn selected(&self, settings: &VideoOptions) -> usize {
         self.choices
             .iter()
             .position(|choice| choice.selected(settings))
@@ -108,14 +108,10 @@ impl Field {
 }
 
 fn adapters(list: &Adapters) -> Vec<Choice> {
-    let mut choices = vec![
-        Choice::new("Automatic", Value::Adapter(AdapterChoice::Automatic)),
-        Choice::new(
-            "Software rendering",
-            Value::Adapter(AdapterChoice::Software),
-        )
-        .available(list.software),
-    ];
+    let mut choices = vec![Choice::new(
+        "Automatic",
+        Value::Adapter(AdapterChoice::Automatic),
+    )];
     for (i, (adapter, name)) in list.hardware.iter().enumerate() {
         let label = format!("{}. {}", i + 1, fit_label(name, 40));
         choices.push(Choice::new(label, Value::Adapter(*adapter)));
@@ -172,11 +168,16 @@ impl Fields {
                         Choice::new("50%", Value::Scale(RenderScale::Half)),
                         Choice::new("75%", Value::Scale(RenderScale::ThreeQuarters)),
                         Choice::new("100% (native)", Value::Scale(RenderScale::Full)),
+                        Choice::new("Automatic (50–100%)", Value::Scale(RenderScale::Automatic)),
                     ],
                 ),
                 Field::list("Antialiasing", aa.into()),
                 Field::list("Anisotropic filtering", filtering.into()),
                 Field::switch("Shadows", |s| &mut s.shadows),
+                Field::switch("Ball contact shadow", |s| &mut s.contact_shadows),
+                Field::switch("Ambient occlusion", |s| &mut s.ambient_occlusion),
+                Field::switch("Reflections", |s| &mut s.reflections),
+                Field::switch("Lamp light shafts", |s| &mut s.light_shafts),
                 Field::switch("V-sync", |s| &mut s.vsync),
                 Field::list("Frame rate cap", caps.into()),
                 Field::switch("Show FPS", |s| &mut s.show_fps),

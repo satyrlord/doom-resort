@@ -68,7 +68,6 @@ pub(super) fn setup(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    software: Option<Res<crate::display::SoftwareRenderer>>,
     particles: Res<crate::particles::ParticleAssets>,
     server: Res<AssetServer>,
 ) {
@@ -92,12 +91,10 @@ pub(super) fn setup(
         &mut commands,
         &mut meshes,
         &mut materials,
-        software.is_some(),
         super::terrain::load_repeating_tex(&server, "textures/ball_albedo.png", true),
         sprite,
     );
-    let count = if software.is_some() { 36 } else { 72 };
-    for i in 0..count {
+    for i in 0..72 {
         let mist = i % 6 < 2;
         let phase = (i as f32 * 0.618_034).fract();
         let flight = 0.27 + 0.16 * (i as f32 * 0.39).fract();

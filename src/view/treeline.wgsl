@@ -32,9 +32,6 @@ fn vertex(v: Vertex) -> Branch {
     out.normal = vec3(0.0, 0.77, 0.0) + v.uv_b.y * right;
     out.distance = distance;
     out.cutoff = 0.46 - 0.23 * smoothstep(90.0, 330.0, distance);
-#ifdef SOFTWARE
-    out.cutoff += smoothstep(320.0, 390.0, distance);
-#endif
     return out;
 }
 
@@ -49,11 +46,7 @@ fn fragment(input: Branch) -> @location(0) vec4<f32> {
     let irradiance = scene::lights.ambient_color.rgb + (*sun).color.rgb * (slope * 0.31831);
     // Compensate for transparent padding entering the coarser texture levels.
     let lit = texel.rgb * input.tint * irradiance * scene::view.exposure / max(texel.a, 0.44);
-#ifdef SOFTWARE
-    let color = lit / (0.78 + lit);
-#else
-    let color = lit;
-#endif
+
     let haze = input.distance * scene::fog.be.x;
-    return vec4(mix(scene::fog.base_color.rgb, color, exp(-haze * haze)), 1.0);
+    return vec4(mix(scene::fog.base_color.rgb, lit, exp(-haze * haze)), 1.0);
 }

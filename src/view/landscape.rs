@@ -164,12 +164,7 @@ pub(super) struct Landscape {
     pub trees: Vec<forest::Grove>,
 }
 
-pub(super) fn banks(
-    terrain: &MountainTerrain,
-    maps: &MapBook,
-    start: f32,
-    software: bool,
-) -> Landscape {
+pub(super) fn banks(terrain: &MountainTerrain, maps: &MapBook, start: f32) -> Landscape {
     let mut mesh = Facets::default();
     let mut trees = Vec::with_capacity(2);
     let mut uv = Vec::new();
@@ -180,7 +175,7 @@ pub(super) fn banks(
         let first = mesh.positions.len();
         crags(&mut mesh, terrain, maps, &mut rng, start, side);
         let ridge = mesh.positions.len();
-        ridges::build(&mut mesh, &mut woods, terrain, maps, start, side, software);
+        ridges::build(&mut mesh, &mut woods, terrain, maps, start, side);
         // Project the beds uphill on both sides. High peaks use finer grain.
         for (i, &[x, y, z]) in mesh.positions.iter().enumerate().skip(first) {
             let scale = if i < ridge { 24.0 } else { 13.0 };
@@ -191,15 +186,7 @@ pub(super) fn banks(
         }
         // Forest detail must not change the rocks on the opposite bank.
         let mut plants = StdRng::seed_from_u64(seed ^ (u64::from(side.to_bits()) << 32));
-        forest::grove(
-            &mut woods,
-            terrain,
-            maps,
-            &mut plants,
-            start,
-            side,
-            software,
-        );
+        forest::grove(&mut woods, terrain, maps, &mut plants, start, side);
         trees.extend(woods.finish());
     }
     let stone = mesh
@@ -225,39 +212,36 @@ mod tests {
         use bevy::render::mesh::VertexAttributeValues;
         let terrain = MountainTerrain::new(GameMode::Extended);
         let maps = MapBook::default();
-        for cpu in [false, true] {
-            let woods = banks(&terrain, &maps, 240.0, cpu).trees;
-            assert_eq!(woods.len(), 2);
-            for grove in woods {
-                let mesh = grove.mesh;
-                let p = positions(&mesh);
-                assert_eq!(p.len() % 6, 0);
-                assert_eq!(mesh.indices().unwrap().len(), p.len() * 2);
-                for part in p.as_chunks::<6>().0 {
-                    assert!(
-                        part.iter()
-                            .all(|v| v[0] == part[0][0] && v[2] == part[0][2])
-                    );
-                    assert!(part[4][1] > part[0][1]);
-                }
-                let Some(VertexAttributeValues::Float32x2(uv)) =
-                    mesh.attribute(Mesh::ATTRIBUTE_UV_0)
-                else {
-                    panic!("missing atlas coordinates")
-                };
-                assert!(uv.iter().flatten().all(|n| (0.0..=1.0).contains(n)));
-                let Some(VertexAttributeValues::Float32x2(offsets)) =
-                    mesh.attribute(Mesh::ATTRIBUTE_UV_1)
-                else {
-                    panic!("missing card offsets")
-                };
-                for (&point, &[offset, _]) in p.iter().zip(offsets) {
-                    let center = Vec3::from(grove.bounds.center);
-                    let extent = Vec3::from(grove.bounds.half_extents);
-                    let delta = (Vec3::from_array(point) - center).abs()
-                        + Vec3::new(offset.abs(), 0.0, offset.abs());
-                    assert!(delta.cmple(extent + Vec3::splat(1e-4)).all());
-                }
+        let woods = banks(&terrain, &maps, 240.0).trees;
+        assert_eq!(woods.len(), 2);
+        for grove in woods {
+            let mesh = grove.mesh;
+            let p = positions(&mesh);
+            assert_eq!(p.len() % 6, 0);
+            assert_eq!(mesh.indices().unwrap().len(), p.len() * 2);
+            for part in p.as_chunks::<6>().0 {
+                assert!(
+                    part.iter()
+                        .all(|v| v[0] == part[0][0] && v[2] == part[0][2])
+                );
+                assert!(part[4][1] > part[0][1]);
+            }
+            let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("missing atlas coordinates")
+            };
+            assert!(uv.iter().flatten().all(|n| (0.0..=1.0).contains(n)));
+            let Some(VertexAttributeValues::Float32x2(offsets)) =
+                mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+            else {
+                panic!("missing card offsets")
+            };
+            for (&point, &[offset, _]) in p.iter().zip(offsets) {
+                let center = Vec3::from(grove.bounds.center);
+                let extent = Vec3::from(grove.bounds.half_extents);
+                let delta = (Vec3::from_array(point) - center).abs()
+                    + Vec3::new(offset.abs(), 0.0, offset.abs());
+                assert!(delta.cmple(extent + Vec3::splat(1e-4)).all());
             }
         }
     }
@@ -291,7 +275,7 @@ mod tests {
             let terrain = MountainTerrain::new(mode);
             for chunk in 0..=(mode.distance() / CHUNK_LENGTH).ceil() as i32 {
                 let Landscape { stone, trees } =
-                    banks(&terrain, &maps, chunk as f32 * CHUNK_LENGTH, false);
+                    banks(&terrain, &maps, chunk as f32 * CHUNK_LENGTH);
                 for &[x, y, z] in positions(&stone) {
                     assert!(y.is_finite() && (x - terrain.center_x(-z)).abs() > 52.0);
                 }

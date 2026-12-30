@@ -7,7 +7,6 @@ use bevy::image::{ImageFilterMode, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::{
     Extract, ExtractSchedule, Render, RenderApp, RenderSet,
-    extract_resource::ExtractResourcePlugin,
     render_asset::{ExtractedAssets, RenderAssets, prepare_assets},
     renderer::RenderDevice,
     texture::GpuImage,
@@ -19,8 +18,7 @@ pub(super) struct FilteringPlugin;
 
 impl Plugin for FilteringPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(ExtractResourcePlugin::<Anisotropy>::default())
-            .add_systems(PostUpdate, refresh_material_bindings);
+        app.add_systems(PostUpdate, refresh_material_bindings);
         app.sub_app_mut(RenderApp)
             .add_systems(ExtractSchedule, refresh_samplers)
             .add_systems(
@@ -105,7 +103,7 @@ fn refresh_samplers(
 }
 
 fn filter_uploads(
-    filter: Res<Anisotropy>,
+    settings: Res<VideoSettings>,
     server: Res<AssetServer>,
     mut uploads: ResMut<ExtractedAssets<GpuImage>>,
 ) {
@@ -114,7 +112,7 @@ fn filter_uploads(
     }
     // The panoramas and the embedded model textures can arrive in one
     // frame. Each image has its own mip chain and can be filtered in parallel.
-    let filter = *filter;
+    let filter = settings.anisotropy;
     ComputeTaskPool::get().scope(|scope| {
         for (id, image) in &mut uploads.extracted {
             if world_texture(&server, *id) {
@@ -199,7 +197,10 @@ mod tests {
         app.add_plugins((MinimalPlugins, crate::game_assets()))
             .init_asset::<Image>()
             .register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE))
-            .insert_resource(Anisotropy::Off)
+            .insert_resource(VideoSettings {
+                anisotropy: Anisotropy::Off,
+                ..default()
+            })
             .init_resource::<ExtractedAssets<GpuImage>>()
             .add_systems(Update, filter_uploads);
         let map = app

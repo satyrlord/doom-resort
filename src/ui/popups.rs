@@ -15,6 +15,33 @@ use doom_resort::{
 #[derive(Component)]
 pub struct PopupContainer;
 
+/// Keep the central aisle and service windows clear during the reveal.
+/// The parent column spans the middle half of the screen.
+pub(super) fn position_notices(
+    camera: Option<Res<crate::view::camera::CameraRig>>,
+    mut stack: Single<&mut Node, With<PopupContainer>>,
+) {
+    let side = camera.is_some_and(|rig| rig.showing_hall);
+    if side == (stack.position_type == PositionType::Absolute) {
+        return;
+    }
+    if side {
+        stack.position_type = PositionType::Absolute;
+        stack.left = Val::Percent(-50.0);
+        stack.top = Val::Px(194.0);
+        stack.width = Val::Px(354.0);
+        stack.margin = UiRect::left(Val::Px(20.0));
+        stack.align_items = AlignItems::FlexStart;
+    } else {
+        stack.position_type = PositionType::Relative;
+        stack.left = Val::Auto;
+        stack.top = Val::Auto;
+        stack.width = Val::Auto;
+        stack.margin = UiRect::top(Val::Px(14.0));
+        stack.align_items = AlignItems::Center;
+    }
+}
+
 #[derive(Component)]
 pub struct FloatingPopup {
     pub age: f32,

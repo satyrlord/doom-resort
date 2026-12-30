@@ -6,6 +6,7 @@ import random
 import numpy as np
 
 from .geometry import AssetBuilder
+from . import halls
 
 
 def build_kiosk_mici(mats):
@@ -223,17 +224,10 @@ def build_hottub(mats):
 
 
 def build_palace_finale(mats):
-    b = AssetBuilder("palace_finale")
-    # Monumental 36m wide x 28m deep x 20m tall Palatul Sporturilor
-    # Sweeping ceremonial entrance plinth & steps facing -Y
-    b.box((36.0, 26.0, 2.4), (0, 1.0, 1.2), mats["concrete_dark"], bevel=0.10, uv_scale=0.14, name="plinth")
-    for s in range(5):
-        b.box((28.0 - s * 1.2, 1.2, 0.36), (0, -12.6 - s * 0.9, 2.15 - s * 0.42), mats["concrete"], bevel=0.04, name=f"step{s}")
-    # Main monumental hall body
-    b.box((32.0, 21.0, 11.2), (0, 2.0, 8.0), mats["concrete"], bevel=0.12, uv_scale=0.14, name="hall")
+    b = AssetBuilder("Facade")
+    b.box((32.0, 0.6, 11.2), (0, -8.2, 8.0), mats["concrete"], bevel=0.08, uv_scale=0.14)
     # Wide warm floodlit glass portico atrium
     b.box((22.0, 1.2, 8.6), (0, -8.5, 6.8), mats["win_warm"], name="atrium")
-    b.box((28.0, 1.0, 7.6), (0, 12.6, 6.8), mats["win_warm"], name="backglass")
     # Rhythmic monumental fluted concrete colonnade across the front (-Y)
     for px in np.linspace(-14.5, 14.5, 10):
         b.cyl(0.68, 0.56, 11.4, (float(px), -10.8, 8.1), mats["concrete"], segs=12, smooth=False, name="col")
@@ -257,4 +251,4 @@ def build_palace_finale(mats):
     # Rooftop beacon mast
     b.cyl(0.24, 0.12, 3.6, (0, 1.6, 22.8), mats["gold"], segs=10, name="spire")
     b.sphere(0.55, (0, 1.6, 24.8), mats["neon_gold"], segs=12, rings=8, name="orb")
-    b.export("palace_finale.glb")
+    halls.congress(mats, b)

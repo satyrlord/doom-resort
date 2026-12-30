@@ -77,7 +77,7 @@ fn preview_ignores_start_and_quit_clicks_while_the_menu_loads() {
             SimulationPlugin::default(),
             InterfacePlugin,
         ))
-        .init_resource::<preview::RequiredAssets>()
+        .init_resource::<loading::RequiredAssets>()
         .init_resource::<TerrainVisuals>()
         .init_resource::<CameraRig>();
         install_preview(&mut app, PreviewCapture::create(dir.to_path_buf()).unwrap());

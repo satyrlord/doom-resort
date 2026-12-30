@@ -2,13 +2,13 @@
 
 Roll a snowball through a 1980s Eastern Bloc ski resort. Crush fences, cars
 and hotels as the snowball grows. Keep the combo alive to increase your score.
-Guests tumble away unharmed. Sometimes a larger guest rolls along with you,
-yelling on each turn until the snow covers them. Land on one to see boots stick out.
+Guests tumble away unharmed. Sometimes a larger guest yells as they roll along
+with you. Land on one to see boots stick out.
 Small guests always tumble clear.
 There are no enemies or death traps.
 
 Doom Resort is a native 3D game built with Rust and Bevy.
-V-sync is on by default. The graphics card and software renderer have separate settings.
+The game requires a graphics card. V-sync is on by default.
 The [architecture guide](docs/architecture.md) describes the simulation library,
 the desktop plugins, and the tests for each.
 `adirberkowitz.com/avalanche` is the inspiration for this game.
@@ -40,8 +40,11 @@ Watch for skiers, sledders and bobsledders on the piste. Walkers and onlookers
 gather beside the road. Traffic cops wave their paddles. Smash a cabana,
 chalet, hotel, hostel, motel or pensiune to reveal the indoor tourists.
 
-Aim for **CABANA** to see inside the dining room. At Tier 3 you can send the
-tables and benches flying. The lodge counts as one hit. On Bulevardul Crăpați,
+Aim for **Primăria** on any map to see the municipal offices under the clock tower.
+On Extended, the **Congress** building opens to show a theatre and a speaker’s platform.
+At Tier 5, you can send the seats and benches flying. Each building counts as one hit.
+
+On Bulevardul Crăpați,
 take the left side past the parked cars to hit the **ZIARE** kiosk, public
 phone, bus shelter and ski bus in succession.
 
@@ -104,35 +107,45 @@ Select **Options** in the main menu or in Pause.
 Use Up and Down to move between rows. Use Left and Right to change a value.
 You can also click a row or press Confirm to open its list or change a switch.
 
-**Video adapter** starts on **Automatic**. You can select a numbered graphics card or
-**Software rendering**. The header shows the active adapter.
-The other rows show the settings for the selected renderer.
+**Video adapter** starts on **Automatic**. You can select a numbered graphics card.
+The header shows the active card. The other rows show the settings for the selected card.
 
-| Option | Choices | Graphics card default | Software default |
-| --- | --- | --- | --- |
-| Display mode | Windowed, borderless fullscreen | Windowed, 1280×720 | Windowed, 960×540 |
-| 3D resolution | Up to 480p, 50%, 75%, 100% | 100% | 100% |
-| Antialiasing (MSAA) | Off, 2×, 4× | 4× | Off |
-| Anisotropic filtering | Off, 2×, 4×, 8×, 16× | 4× | Off |
-| Shadows | On, off | On | Off |
-| V-sync | On, off | On | On |
-| Frame rate cap | 30, 60, 120 FPS, uncapped | 120 FPS | 30 FPS |
-| Show FPS | On, off | Off | Off |
+| Option | Choices | Default |
+| --- | --- | --- |
+| Display mode | Windowed, borderless fullscreen | Windowed, 1280×720 |
+| 3D resolution | Up to 480p, 50%, 75%, 100%, Automatic | 100% |
+| Antialiasing (MSAA) | Off, 2×, 4× | 4× |
+| Anisotropic filtering | Off, 2×, 4×, 8×, 16× | 4× |
+| Shadows | On, off | On |
+| Ball contact shadow | On, off | On |
+| Ambient occlusion | On, off | On |
+| Reflections | On, off | On |
+| Lamp light shafts | On, off | On |
+| V-sync | On, off | On |
+| Frame rate cap | 30, 60, 120 FPS, uncapped | 120 FPS |
+| Show FPS | On, off | Off |
 
 Select **Apply** to save changes to `doom_resort_options.json` in the working directory.
-Changes for the active renderer apply immediately. Restart the game to change the adapter.
+Changes for the active card apply immediately. Restart the game to change the adapter.
 **Back** discards unsaved changes.
-To reset the selected renderer, select **Restore Defaults**, then **Apply**.
+To reset the video settings, select **Restore Defaults**, then **Apply**.
 
 The game skips unavailable choices.
 With anisotropic filtering off, the game still uses smaller texture levels
 for distant scenery to reduce shimmer.
 If the saved adapter is missing, the game selects one automatically.
-Software rendering uses the CPU. For better performance, keep the window small.
 **3D resolution** changes the size of the rendered scene. Text and menus use the window resolution.
 **Up to 480p** limits the scene height to 480 pixels and keeps the aspect ratio.
+**Automatic** starts at 100%. If play stays slow, the game steps down to 75% and then 50%.
+When the frame rate stabilizes, it tries a higher resolution again.
+With **Automatic** selected, **Show FPS** also shows the current 3D resolution.
 V-sync can limit the frame rate to the display refresh rate even when the cap is off.
 To start with the defaults, close the game. Rename `doom_resort_options.json`.
+
+The **ball contact shadow** fades as you jump. It works even with **Shadows** off.
+**Ambient occlusion** adds shade under cars, eaves and furniture.
+**Reflections** show the surrounding mountains and sky on polished surfaces.
+**Lamp light shafts** reveal the mist around streetlamps as the evening light fades.
 
 ### Music and sound
 
@@ -172,6 +185,9 @@ cargo test
 cargo build --release
 .\target\release\doom-resort.exe
 ```
+
+The loading screen shows progress as the game loads the scenery and prepares
+the graphics. The main menu opens automatically when the slope is ready.
 
 For a standalone build, copy these items to the folder of the executable:
 

@@ -2,6 +2,19 @@ use super::*;
 use doom_resort::state::GameMode;
 
 #[test]
+fn wilhelm_is_heard_within_three_rides_then_spaced_by_one_to_three_regular_yells() {
+    let mut rotation = YellRotation::default();
+    let mut rides = (0..100).filter(|_| rotation.next() == YellKind::Wilhelm);
+    let mut last = rides.next().unwrap();
+    assert!(last < 3);
+    for ride in rides {
+        assert!((2..=4).contains(&(ride - last)));
+        last = ride;
+    }
+    assert!(last >= 96);
+}
+
+#[test]
 fn pause_and_custom_music_do_not_restart_at_zone_boundaries() {
     let mut engine = AudioEngine::init(true);
     let (tx, rx) = unbounded();

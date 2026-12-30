@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use crate::audio::balkan_synth::{BalkanBrassSynth, SAMPLE_RATE, soft_limit};
-use crate::audio::foley::{FoleyMixer, SfxKind};
+use crate::audio::foley::{FoleyMixer, SfxKind, YellKind};
 use crate::view::caught::{CaughtGuest, RIDE_SECS, exposure};
 use doom_resort::{
     GameSet,
@@ -25,7 +25,7 @@ use doom_resort::{
 
 enum AudioCmd {
     Sfx(SfxKind),
-    StartYell,
+    StartYell(YellKind),
     Fanfare { grand: bool },
     Track(u32, Option<music::Stream>),
 }
@@ -149,7 +149,7 @@ impl CombinedSource {
         while let Ok(cmd) = self.rx.try_recv() {
             match cmd {
                 AudioCmd::Sfx(kind) => self.foley.trigger(kind),
-                AudioCmd::StartYell => self.foley.start_yell(),
+                AudioCmd::StartYell(kind) => self.foley.start_yell(kind),
                 AudioCmd::Fanfare { grand } => self.synth.trigger_fanfare(grand),
                 AudioCmd::Track(id, stream) => {
                     self.track_id = id;
@@ -387,13 +387,16 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     let total_samples = (total_secs * SAMPLE_RATE) as usize;
 
     let bonk = 1.6;
+    let wilhelm = 6.85;
     let mut events = [
         (bonk, AudioCmd::Sfx(SfxKind::BystanderBonk)),
-        (bonk, AudioCmd::StartYell),
+        (bonk, AudioCmd::StartYell(YellKind::Regular)),
         (3.2, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Car))),
         (4.0, AudioCmd::Track(1, Some(town))),
         (4.8, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Glass))),
         (6.4, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Wood))),
+        (wilhelm, AudioCmd::Sfx(SfxKind::BystanderBonk)),
+        (wilhelm, AudioCmd::StartYell(YellKind::Wilhelm)),
         (8.0, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Concrete))),
         (9.2, AudioCmd::Fanfare { grand: true }),
     ]
@@ -403,7 +406,7 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     for i in 0..total_samples {
         let t = i as f32 / SAMPLE_RATE;
         // Roll the guest from the underside toward the chase camera at 16 m/s.
-        let age = t - bonk;
+        let age = t - if t >= wilhelm { wilhelm } else { bonk };
         let yell = if (0.0..RIDE_SECS).contains(&age) {
             exposure((age * 16.0 / 2.6 - 1.15).sin(), age / RIDE_SECS, false)
         } else {
@@ -520,10 +523,33 @@ fn sync_audio_params(
     engine.sync_track(current, session.mode, &settings, stats.distance_m);
 }
 
+// Keep the gag occasional, even if the player catches a crowd in quick succession.
+#[derive(Default)]
+struct YellRotation {
+    regular_left: Option<u8>,
+}
+
+impl YellRotation {
+    fn next(&mut self) -> YellKind {
+        use rand::Rng;
+        let left = self
+            .regular_left
+            .get_or_insert_with(|| rand::thread_rng().gen_range(0..=2));
+        if *left == 0 {
+            *left = rand::thread_rng().gen_range(1..=3);
+            YellKind::Wilhelm
+        } else {
+            *left -= 1;
+            YellKind::Regular
+        }
+    }
+}
+
 fn sync_yell(
     state: Res<State<AppState>>,
     guest: Query<Ref<CaughtGuest>>,
     engine: Res<AudioEngine>,
+    mut rotation: Local<YellRotation>,
 ) {
     let guest = guest.get_single().ok().filter(|_| state.get().in_run());
     let level = guest.as_ref().map_or(0.0, |guest| guest.exposure);
@@ -533,7 +559,7 @@ fn sync_yell(
         .store(level.to_bits(), Ordering::Relaxed);
     // The gap between two rides can be shorter than one audio buffer.
     if guest.is_some_and(|guest| guest.is_added()) {
-        let _ = engine.tx.send(AudioCmd::StartYell);
+        let _ = engine.tx.send(AudioCmd::StartYell(rotation.next()));
     }
 }
 

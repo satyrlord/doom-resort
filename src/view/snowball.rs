@@ -5,7 +5,7 @@ use noise::{NoiseFn, Perlin};
 use rand::Rng;
 
 use super::terrain::load_repeating_tex;
-use crate::preview::RequiredAssets;
+use crate::loading::RequiredAssets;
 use doom_resort::config::MAX_TROPHIES;
 use doom_resort::snowball::Snowball;
 use doom_resort::state::{AppState, GameClock, TrophyAttachEvent};
@@ -121,6 +121,9 @@ pub fn setup_snowball(
     commands.entity(*player).insert((
         Mesh3d(ball_mesh),
         MeshMaterial3d(ball_mat),
+        // The menu camera faces downhill from beyond the start. Queue the
+        // player's material there so the first turn need not wait for it.
+        bevy::render::view::NoFrustumCulling,
         Transform::default(),
     ));
     let mut slots = Vec::with_capacity(MAX_TROPHIES);

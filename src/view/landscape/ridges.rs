@@ -18,7 +18,6 @@ struct Range<'a> {
     noise: Perlin,
     side: f32,
     far: bool,
-    software: bool,
 }
 
 impl Range<'_> {
@@ -95,11 +94,7 @@ impl Range<'_> {
     }
 
     fn strip(&self, mesh: &mut Facets, trees: &mut Woods, start: f32, rng: &mut StdRng) {
-        let rows = match (self.software, self.far) {
-            (true, true) => 5,
-            (false, false) => 20,
-            _ => 10,
-        };
+        let rows = if self.far { 10 } else { 20 };
         let mut row = self.row(start);
         for i in 1..=rows {
             let d = start + i as f32 * (CHUNK_LENGTH / rows as f32);
@@ -113,7 +108,7 @@ impl Range<'_> {
                 self.slope(mesh, [a[j], a[j + 1], b[j]]);
                 self.slope(mesh, [a[j + 1], b[j + 1], b[j]]);
             }
-            if !self.far && !self.software {
+            if !self.far {
                 self.treeline(trees, &a, &b, rng);
             }
             row = next;
@@ -138,7 +133,6 @@ pub(super) fn build(
     maps: &MapBook,
     start: f32,
     side: f32,
-    software: bool,
 ) {
     let mut rng = StdRng::seed_from_u64(u64::from(start.to_bits()) ^ u64::from(side.to_bits()));
     let noise = Perlin::new(1984 + terrain.mode as u32);
@@ -149,7 +143,6 @@ pub(super) fn build(
             noise,
             side,
             far,
-            software,
         }
         .strip(mesh, trees, start, &mut rng);
     }

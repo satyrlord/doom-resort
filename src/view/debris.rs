@@ -1,15 +1,15 @@
 //! Reuse the same debris slots for each impact.
-mod cabana;
 mod fragments;
+mod halls;
 
 use bevy::{prelude::*, render::primitives::Aabb};
-pub(super) use cabana::{cut_away_shell, prepare_cabana};
 use doom_resort::{
     config::MAX_DEBRIS,
     state::{AppState, DebrisBurstEvent, GameClock, SmashSfxKind},
     terrain::MountainTerrain,
     world_gen::Model,
 };
+pub(super) use halls::{attach_hall, cut_away_shell, light_halls};
 use rand::Rng;
 use std::collections::HashMap;
 
@@ -43,9 +43,32 @@ pub struct DebrisAssets {
     panel: Fragment,
     tyre: Fragment,
     paint: HashMap<Model, Handle<Mesh>>,
-    furniture: Vec<cabana::Piece>,
+    furniture: HashMap<Model, Vec<halls::Piece>>,
     pool: Vec<Entity>,
     next_slot: usize,
+}
+
+/// The first avalanche can hit a fence before any of the pooled effects have drawn.
+pub(super) fn prepare_impacts(
+    _: Trigger<crate::loading::SceneryReady>,
+    mut commands: Commands,
+    crest: Single<(&Mesh3d, &MeshMaterial3d<StandardMaterial>), With<super::avalanche::Crest>>,
+    debris: Res<DebrisAssets>,
+    particles: Res<crate::particles::ParticleAssets>,
+) {
+    let mut sample = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>| {
+        commands.spawn((
+            super::loading_sample(),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+        ));
+    };
+    let (mesh, material) = *crest;
+    sample(mesh, material);
+    sample(&particles.ring_mesh, &particles.ring_mat);
+    for fragment in [&debris.concrete, &debris.glass, &debris.tyre] {
+        sample(&fragment.mesh, &fragment.material);
+    }
 }
 
 fn vehicle_paint(meshes: &mut Assets<Mesh>) -> HashMap<Model, Handle<Mesh>> {
@@ -159,7 +182,7 @@ pub fn setup_debris_pool(
         panel,
         tyre,
         paint,
-        furniture: Vec::new(),
+        furniture: HashMap::new(),
         pool,
         next_slot: 0,
     });
@@ -276,8 +299,7 @@ impl DebrisChunk {
         tf.rotate(Quat::from_scaled_axis(self.ang_vel * dt));
         let scale = self.size * ((self.max_life - self.life) / 0.35).min(1.0);
         tf.scale = Vec3::splat(scale);
-        // A table's pivot is below the centre of its crockery and legs.
-        // Project its rotated box onto the vertical through the pivot.
+        // A seat can pivot below its centre. Project its rotated box onto the vertical.
         let clearance = self.furniture_bounds.map_or(0.22, |bounds| {
             let up = tf.rotation.inverse() * Vec3::Y;
             up.abs().dot(bounds.half_extents.into()) - up.dot(bounds.center.into())

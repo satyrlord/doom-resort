@@ -1,13 +1,11 @@
-//! Zone lighting with separate camera and shadow costs for CPU rendering.
+//! Sunlight, atmosphere and camera settings for each part of the resort.
 
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{CascadeShadowConfig, CascadeShadowConfigBuilder, DistanceFog, FogFalloff};
-use bevy::pbr::{DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
-use crate::display::SoftwareRenderer;
 use doom_resort::snowball::Snowball;
 use doom_resort::{
     content::{MapBook, Season, Zone},
@@ -82,7 +80,7 @@ fn rgb([r, g, b]: [f32; 3]) -> Color {
 
 fn daylight(zone: &Zone) -> LightPreset {
     let noon = ((zone.hour - 12.0).abs() / 12.0).min(1.0);
-    // Keep snow and obstacles legible under moonlight on both renderers.
+    // Keep snow and obstacles legible under moonlight.
     let sun = ((0.71 - noon) / 0.52).clamp(0.0, 1.0);
     let mut preset = if sun > 0.55 {
         blend(PRESETS[1], PRESETS[0], (sun - 0.55) / 0.45)
@@ -141,18 +139,7 @@ fn sun_cascades() -> CascadeShadowConfig {
     .build()
 }
 
-fn software_cascade() -> CascadeShadowConfig {
-    CascadeShadowConfigBuilder {
-        num_cascades: 1,
-        minimum_distance: 0.5,
-        maximum_distance: 125.0,
-        ..default()
-    }
-    .build()
-}
-
-pub fn setup_lighting_and_camera(mut commands: Commands, software: Option<Res<SoftwareRenderer>>) {
-    let software = software.is_some();
+pub fn setup_lighting_and_camera(mut commands: Commands) {
     let p = PRESETS[0];
     commands.insert_resource(ClearColor(rgb(p.sky)));
     commands.insert_resource(AmbientLight {
@@ -168,19 +155,15 @@ pub fn setup_lighting_and_camera(mut commands: Commands, software: Option<Res<So
             shadow_depth_bias: 0.04,
             shadow_normal_bias: 1.4,
         },
-        if software {
-            software_cascade()
-        } else {
-            sun_cascades()
-        },
+        sun_cascades(),
         Transform::default().looking_to(p.sun_dir, Vec3::Y),
         MainSun,
     ));
 
-    let mut camera = commands.spawn((
+    commands.spawn((
         Camera3d::default(),
         Camera {
-            hdr: !software,
+            hdr: true,
             ..default()
         },
         Msaa::Sample4,
@@ -198,37 +181,21 @@ pub fn setup_lighting_and_camera(mut commands: Commands, software: Option<Res<So
             ..default()
         },
         Transform::from_xyz(0.0, 14.0, 22.0).looking_at(Vec3::new(0.0, 0.0, -30.0), Vec3::Y),
+        Tonemapping::TonyMcMapface,
+        ColorGrading {
+            global: ColorGradingGlobal {
+                exposure: -0.12,
+                post_saturation: 1.06,
+                ..default()
+            },
+            ..default()
+        },
+        Bloom {
+            intensity: 0.075,
+            low_frequency_boost: 0.25,
+            ..default()
+        },
     ));
-    if software {
-        camera.insert((Tonemapping::None, ShadowFilteringMethod::Hardware2x2));
-        commands.insert_resource(DirectionalLightShadowMap { size: 512 });
-    } else {
-        camera.insert((
-            Tonemapping::TonyMcMapface,
-            ColorGrading {
-                global: ColorGradingGlobal {
-                    exposure: -0.12,
-                    post_saturation: 1.06,
-                    ..default()
-                },
-                ..default()
-            },
-            Bloom {
-                intensity: 0.075,
-                low_frequency_boost: 0.25,
-                ..default()
-            },
-        ));
-    }
-}
-
-// Keep StandardMaterial and its asset bindings. Only replace the forward
-// fragment stage on the active CPU device, before any meshes are prepared.
-pub fn software_lighting(mut shaders: ResMut<Assets<Shader>>) {
-    shaders.insert(
-        bevy::pbr::PBR_SHADER_HANDLE.id(),
-        Shader::from_wgsl(include_str!("software.wgsl"), "doom_resort/software.wgsl"),
-    );
 }
 
 pub fn update_zone_lighting(
@@ -310,11 +277,4 @@ fn shadows_cover_the_largest_ball_and_keep_the_distant_splits() {
     assert!((c.bounds[1] - 127.0).abs() < 0.1);
     assert!((c.bounds[2] - 260.0).abs() < 0.001);
     assert!(c.bounds.windows(2).all(|pair| pair[0] < pair[1]));
-}
-
-#[cfg(test)]
-#[test]
-fn software_shader_preserves_unlit_materials() {
-    let source = include_str!("software.wgsl");
-    assert!(source.contains("STANDARD_MATERIAL_FLAGS_UNLIT_BIT"));
 }

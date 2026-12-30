@@ -1,4 +1,4 @@
-//! Window, renderer selection, live video settings and render timing.
+//! Window, graphics card selection, live video settings and render timing.
 
 mod adapter;
 mod filtering;
@@ -9,7 +9,7 @@ mod settings;
 pub use adapter::Sampling;
 pub use adapter::{AdapterChoice, Adapters};
 pub use settings::{
-    Anisotropy, Antialiasing, FrameCap, OptionsFile, RenderScale, VideoProfiles, VideoSettings,
+    Anisotropy, Antialiasing, FrameCap, OptionsFile, RenderScale, VideoOptions, VideoSettings,
 };
 
 use bevy::prelude::*;
@@ -20,24 +20,18 @@ use bevy::winit::WinitWindows;
 use doom_resort::GameSet;
 use std::time::{Duration, Instant};
 
-/// Marks the active renderer, independent of any adapter saved for the next launch.
-#[derive(Resource)]
-pub struct SoftwareRenderer;
-
-const SOFTWARE_SIZE: (f32, f32) = (960.0, 540.0);
-
-pub fn install(app: &mut App, assets: AssetPlugin, preview: bool) {
+pub fn install(app: &mut App, assets: AssetPlugin, preview: bool) -> Result<(), String> {
     let file = if preview {
         OptionsFile::default()
     } else {
         OptionsFile::local()
     };
     let mut profiles = file.load();
-    let (mut render, fallback) = adapter::renderer(&mut profiles);
+    let (mut render, fallback) = adapter::renderer(&mut profiles)?;
     // Loaded images alone do not guarantee that the terrain pipeline is
     // ready for the first menu screenshot. Keep normal play asynchronous.
     render.synchronous_pipeline_compilation = preview;
-    let settings = profiles.for_adapter(profiles.adapter);
+    let settings = profiles.hardware;
     let window = WindowPlugin {
         primary_window: Some(game_window(&profiles)),
         ..default()
@@ -47,36 +41,14 @@ pub fn install(app: &mut App, assets: AssetPlugin, preview: bool) {
         .insert_resource(settings)
         .add_plugins(DefaultPlugins.set(assets).set(window).set(render))
         .add_plugins((DisplayPlugin { fallback }, filtering::FilteringPlugin));
-    if !preview {
-        app.add_systems(Startup, size_automatic_window);
-    }
+    Ok(())
 }
 
-// Automatic selection resolves after the window is created. Set its starting
-// size once and leave subsequent player resizes alone.
-fn size_automatic_window(
-    profiles: Res<VideoProfiles>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
-) {
-    if profiles.adapter == AdapterChoice::Automatic
-        && profiles.automatic_software
-        && !profiles.software.fullscreen
-        && let Ok(mut window) = windows.get_single_mut()
-    {
-        window.resolution.set(SOFTWARE_SIZE.0, SOFTWARE_SIZE.1);
-    }
-}
-
-pub(crate) fn game_window(profiles: &VideoProfiles) -> Window {
-    let settings = profiles.for_adapter(profiles.adapter);
-    let size = if profiles.uses_software(profiles.adapter) {
-        SOFTWARE_SIZE
-    } else {
-        (1280.0, 720.0)
-    };
+pub(crate) fn game_window(profiles: &VideoOptions) -> Window {
+    let settings = profiles.hardware;
     Window {
         title: "Doom Resort: Piscu Roșu ’84".into(),
-        resolution: size.into(),
+        resolution: (1280.0_f32, 720.0_f32).into(),
         mode: settings.window_mode(),
         present_mode: settings.present_mode(),
         ..default()
@@ -107,7 +79,10 @@ impl Plugin for DisplayPlugin {
                     .before(render_system),
             );
             app.init_resource::<FrameInterval>()
-                .add_plugins(ExtractResourcePlugin::<FrameInterval>::default())
+                .add_plugins((
+                    ExtractResourcePlugin::<FrameInterval>::default(),
+                    ExtractResourcePlugin::<VideoSettings>::default(),
+                ))
                 .add_systems(PostUpdate, update_frame_interval);
         }
     }
@@ -132,15 +107,20 @@ impl Plugin for DisplayPlugin {
 fn apply_settings(
     settings: Res<VideoSettings>,
     mut window: Query<&mut Window, With<PrimaryWindow>>,
-    mut cameras: Query<&mut Msaa, With<Camera3d>>,
+    mut cameras: Query<(&mut Msaa, &mut Camera3d, &Camera)>,
     mut sun: Query<&mut DirectionalLight, With<crate::lighting::MainSun>>,
 ) {
     if let Ok(mut window) = window.get_single_mut() {
         window.present_mode = settings.present_mode();
         window.mode = settings.window_mode();
     }
-    for mut msaa in &mut cameras {
+    for (mut msaa, mut view, camera) in &mut cameras {
         msaa.set_if_neq(settings.antialiasing.msaa());
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if camera.hdr && settings.ambient_occlusion {
+            usage |= wgpu::TextureUsages::TEXTURE_BINDING;
+        }
+        view.depth_texture_usages = usage.into();
     }
     for mut light in &mut sun {
         light.shadows_enabled = settings.shadows;
@@ -216,30 +196,6 @@ mod tests {
     }
 
     #[test]
-    fn automatic_cpu_selection_uses_the_smaller_window_only_at_startup() {
-        let mut app = App::new();
-        let window = app
-            .world_mut()
-            .spawn((game_window(&default()), PrimaryWindow))
-            .id();
-        app.insert_resource(VideoProfiles {
-            automatic_software: true,
-            ..default()
-        })
-        .add_systems(Startup, size_automatic_window);
-        app.update();
-        let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
-        assert_eq!(window.resolution.size(), Vec2::new(960.0, 540.0));
-        window.resolution.set(800.0, 450.0);
-        app.update();
-        let world = app.world_mut();
-        assert_eq!(
-            world.query::<&Window>().single(world).resolution.size(),
-            Vec2::new(800.0, 450.0)
-        );
-    }
-
-    #[test]
     fn closing_the_window_before_post_update_leaves_only_the_explicit_cap() {
         let mut app = App::new();
         app.init_non_send_resource::<WinitWindows>()
@@ -304,20 +260,18 @@ mod tests {
         crate::tests::with_test_dir(|dir| {
             let path = dir.join("video.json");
             let file = OptionsFile(Some(path.clone()));
-            let defaults = VideoProfiles::default();
+            let defaults = VideoOptions::default();
             assert_eq!(file.load(), defaults);
             assert!(!path.exists());
             for bytes in [
                 "{",
                 r#"{"hardware":{"frame_cap":"Fps0"}}"#,
-                r#"{"software":{"anisotropy":"X32"}}"#,
+                r#"{"hardware":{"anisotropy":"X32"}}"#,
             ] {
                 std::fs::write(&path, bytes).unwrap();
                 assert_eq!(file.load(), defaults);
                 assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
             }
-            std::fs::write(&path, r#"{"adapter":"Software"}"#).unwrap();
-            assert_eq!(file.load().software, VideoSettings::software());
         });
     }
 

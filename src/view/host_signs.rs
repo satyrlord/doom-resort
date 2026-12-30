@@ -309,7 +309,7 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Scene>()
-            .init_resource::<crate::preview::RequiredAssets>()
+            .init_resource::<crate::loading::RequiredAssets>()
             .add_systems(Startup, (super::super::models::load_resort_assets, setup))
             .add_systems(Update, attach_host_signs);
         app.update();

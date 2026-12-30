@@ -1,7 +1,7 @@
 //! A two-dimensional pressure mask sampled by the snow surface itself.
 
 use super::terrain::TerrainVisuals;
-use crate::display::SoftwareRenderer;
+use crate::display::VideoSettings;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderRef};
@@ -18,6 +18,8 @@ pub struct SnowTrack {
     // strength and distance. The last slot holds the current contact.
     #[uniform(100)]
     path: [Vec4; ROWS + 1],
+    #[uniform(100)]
+    ball: Vec4,
     #[texture(101)]
     #[sampler(102)]
     pub packed: Handle<Image>,
@@ -36,6 +38,7 @@ impl SnowTrack {
     pub fn new(packed: Handle<Image>, relief: Handle<Image>) -> Self {
         Self {
             path: [Vec4::ZERO; ROWS + 1],
+            ball: Vec4::ZERO,
             packed,
             relief,
         }
@@ -43,6 +46,11 @@ impl SnowTrack {
 
     pub fn clear(&mut self) {
         self.path.fill(Vec4::ZERO);
+        self.ball = Vec4::ZERO;
+    }
+
+    fn stamp_due(state: AppState, d: f32, previous: Option<f32>) -> bool {
+        state.in_run() && previous.is_none_or(|last| !(0.0..0.25).contains(&(d - last)))
     }
 
     fn record(&mut self, ball: &Snowball, previous: Option<f32>) {
@@ -71,55 +79,108 @@ impl SnowTrack {
     }
 }
 
-pub fn setup_track_shader(
-    mut shaders: ResMut<Assets<Shader>>,
-    software: Option<Res<SoftwareRenderer>>,
-) {
-    let source = if software.is_some() {
-        concat!(
-            include_str!("../software.wgsl"),
-            "\n",
-            include_str!("track.wgsl")
-        )
-    } else {
-        concat!(
-            include_str!("surface.wgsl"),
-            "\n",
-            include_str!("track.wgsl")
-        )
-    };
+pub fn setup_track_shader(mut shaders: ResMut<Assets<Shader>>) {
+    let source = concat!(
+        include_str!("surface.wgsl"),
+        "\n",
+        include_str!("track.wgsl")
+    );
     shaders.insert(
         SHADER.id(),
-        Shader::from_wgsl_with_defs(
-            source,
-            "doom_resort/surface.wgsl",
-            vec!["SNOW_TRACK".into()],
-        ),
+        Shader::from_wgsl(source, "doom_resort/surface.wgsl"),
     );
 }
 
 pub fn update_track(
     state: Res<State<AppState>>,
+    settings: Res<VideoSettings>,
     mut visuals: ResMut<TerrainVisuals>,
     mut surfaces: ResMut<Assets<SnowSurface>>,
     ball: Single<&Snowball>,
 ) {
-    if !state.get().in_run() {
+    if *state.get() == AppState::Menu {
         return;
     }
     let previous = visuals.last_track_d;
-    if previous.is_some_and(|d| (0.0..0.25).contains(&(ball.d - d))) {
+    let stamp = SnowTrack::stamp_due(*state.get(), ball.d, previous);
+    let sphere = if settings.contact_shadows {
+        ball.pos().extend(ball.radius)
+    } else {
+        Vec4::ZERO
+    };
+    if !stamp
+        && surfaces
+            .get(&visuals.snow_material)
+            .is_some_and(|s| s.extension.ball == sphere)
+    {
         return;
     }
     if let Some(surface) = surfaces.get_mut(&visuals.snow_material) {
-        surface.extension.record(&ball, previous);
-        visuals.last_track_d = Some(ball.d);
+        if stamp {
+            surface.extension.record(&ball, previous);
+            visuals.last_track_d = Some(ball.d);
+        }
+        surface.extension.ball = sphere;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_follows_the_real_ball_between_stamps_and_can_change_during_pause() {
+        let mut app = App::new();
+        let mut surfaces = Assets::<SnowSurface>::default();
+        let surface = surfaces.add(SnowSurface {
+            base: default(),
+            extension: SnowTrack::new(default(), default()),
+        });
+        app.insert_resource(surfaces)
+            .insert_resource(TerrainVisuals {
+                snow_material: surface.clone(),
+                ..default()
+            })
+            .insert_resource(State::new(AppState::Playing))
+            .init_resource::<VideoSettings>()
+            .add_systems(Update, update_track);
+        let player = app.world_mut().spawn(Snowball::default()).id();
+        let mask = |app: &App| {
+            app.world()
+                .resource::<Assets<SnowSurface>>()
+                .get(&surface)
+                .unwrap()
+                .extension
+                .clone()
+        };
+        app.update();
+        let start = mask(&app);
+        let airborne = {
+            let mut ball = app.world_mut().get_mut::<Snowball>(player).unwrap();
+            ball.d += 0.1;
+            ball.y += 0.4;
+            ball.grounded = false;
+            ball.scooping = true;
+            ball.pos().extend(ball.radius)
+        };
+        app.update();
+        assert_eq!(mask(&app).path, start.path);
+        assert_eq!(mask(&app).ball, airborne);
+        app.insert_resource(State::new(AppState::Paused));
+        app.world_mut()
+            .resource_mut::<VideoSettings>()
+            .contact_shadows = false;
+        app.update();
+        assert_eq!(mask(&app).ball, Vec4::ZERO);
+        app.world_mut()
+            .resource_mut::<VideoSettings>()
+            .contact_shadows = true;
+        app.update();
+        assert_eq!(mask(&app).ball, airborne);
+        let mut reset = mask(&app);
+        reset.clear();
+        assert_eq!(reset.ball, Vec4::ZERO);
+    }
 
     #[test]
     fn track_samples_half_metres_across_turns_and_skips_a_jump() {
