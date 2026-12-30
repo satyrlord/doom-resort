@@ -386,27 +386,37 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
     let total_secs = 12.0_f32;
     let total_samples = (total_secs * SAMPLE_RATE) as usize;
 
-    let bonk = 1.6;
-    let wilhelm = 6.85;
+    let bonk = 0.8;
+    let wee = 5.1;
+    let wilhelm = 9.8;
     let mut events = [
         (bonk, AudioCmd::Sfx(SfxKind::BystanderBonk)),
         (bonk, AudioCmd::StartYell(YellKind::Regular)),
         (3.2, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Car))),
         (4.0, AudioCmd::Track(1, Some(town))),
         (4.8, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Glass))),
+        (wee, AudioCmd::Sfx(SfxKind::BystanderBonk)),
+        (wee, AudioCmd::StartYell(YellKind::Wee)),
         (6.4, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Wood))),
-        (wilhelm, AudioCmd::Sfx(SfxKind::BystanderBonk)),
-        (wilhelm, AudioCmd::StartYell(YellKind::Wilhelm)),
         (8.0, AudioCmd::Sfx(SfxKind::Smash(SmashSfxKind::Concrete))),
         (9.2, AudioCmd::Fanfare { grand: true }),
+        (wilhelm, AudioCmd::Sfx(SfxKind::BystanderBonk)),
+        (wilhelm, AudioCmd::StartYell(YellKind::Wilhelm)),
     ]
     .into_iter()
     .peekable();
 
+    let mut caught_at = -RIDE_SECS;
     for i in 0..total_samples {
         let t = i as f32 / SAMPLE_RATE;
+        while let Some((at, cmd)) = events.next_if(|(at, _)| t >= *at) {
+            if matches!(cmd, AudioCmd::StartYell(_)) {
+                caught_at = at;
+            }
+            let _ = tx.send(cmd);
+        }
         // Roll the guest from the underside toward the chase camera at 16 m/s.
-        let age = t - if t >= wilhelm { wilhelm } else { bonk };
+        let age = t - caught_at;
         let yell = if (0.0..RIDE_SECS).contains(&age) {
             exposure((age * 16.0 / 2.6 - 1.15).sin(), age / RIDE_SECS, false)
         } else {
@@ -416,10 +426,6 @@ fn render_preview<W: std::io::Write + std::io::Seek>(
             .params
             .yell_exposure
             .store(yell.to_bits(), Ordering::Relaxed);
-        while let Some((_, cmd)) = events.next_if(|(at, _)| t >= *at) {
-            let _ = tx.send(cmd);
-        }
-
         for _ in 0..2 {
             let sample = source.next().ok_or("The preview audio ended early.")?;
             writer.write_sample((sample * 32767.0) as i16)?;
@@ -523,23 +529,34 @@ fn sync_audio_params(
     engine.sync_track(current, session.mode, &settings, stats.distance_m);
 }
 
-// Keep the gag occasional, even if the player catches a crowd in quick succession.
-#[derive(Default)]
+// Alternate surprise and delight between the occasional Wilhelm screams.
 struct YellRotation {
-    regular_left: Option<u8>,
+    until_wilhelm: u8,
+    enjoying_ride: bool,
+}
+
+impl Default for YellRotation {
+    fn default() -> Self {
+        use rand::Rng;
+        Self {
+            until_wilhelm: rand::thread_rng().gen_range(0..=2),
+            enjoying_ride: rand::random(),
+        }
+    }
 }
 
 impl YellRotation {
     fn next(&mut self) -> YellKind {
         use rand::Rng;
-        let left = self
-            .regular_left
-            .get_or_insert_with(|| rand::thread_rng().gen_range(0..=2));
-        if *left == 0 {
-            *left = rand::thread_rng().gen_range(1..=3);
-            YellKind::Wilhelm
+        if self.until_wilhelm == 0 {
+            self.until_wilhelm = rand::thread_rng().gen_range(1..=3);
+            return YellKind::Wilhelm;
+        }
+        self.until_wilhelm -= 1;
+        self.enjoying_ride = !self.enjoying_ride;
+        if self.enjoying_ride {
+            YellKind::Wee
         } else {
-            *left -= 1;
             YellKind::Regular
         }
     }

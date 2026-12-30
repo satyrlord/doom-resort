@@ -83,11 +83,12 @@ pub(super) enum YellKind {
     #[default]
     Regular,
     Wilhelm,
+    Wee,
 }
 
 #[derive(Default)]
 struct Yell {
-    clips: [Vec<i16>; 2],
+    clips: [Vec<i16>; 3],
     kind: YellKind,
     cursor: usize,
     level: f32,
@@ -99,6 +100,7 @@ impl Yell {
         let clips = [
             include_bytes!("../../assets/sfx/bystander-yell.wav").as_slice(),
             include_bytes!("../../assets/sfx/wilhelm-scream.wav").as_slice(),
+            include_bytes!("../../assets/sfx/bystander-wee.wav").as_slice(),
         ]
         .map(|wav| {
             let reader = hound::WavReader::new(wav).expect("valid embedded yell");
@@ -482,7 +484,7 @@ mod tests {
             assert_eq!(yell.cursor, 10000);
             energy
         };
-        for kind in [YellKind::Regular, YellKind::Wilhelm] {
+        for kind in [YellKind::Regular, YellKind::Wilhelm, YellKind::Wee] {
             let near = level(kind, 1.0);
             assert!(near > 1.0 && near > 50.0 * level(kind, 0.08));
             assert_eq!(near, level(kind, 1.0));
@@ -490,19 +492,21 @@ mod tests {
     }
 
     #[test]
-    fn wilhelm_plays_once_and_ends_before_the_guest_sinks() {
+    fn shorter_reactions_play_once_and_end_before_the_guest_sinks() {
         let mut mixer = FoleyMixer::new();
-        mixer.start_yell(YellKind::Wilhelm);
-        let yell = &mut mixer.yell;
-        let length = yell.clips[YellKind::Wilhelm as usize].len();
-        assert!(length > SAMPLE_RATE as usize && length < yell.clips[0].len());
-        assert_eq!(yell.sample(0.0, false), 0.0);
-        assert_eq!(yell.cursor, 0);
-        for _ in 0..length {
-            yell.sample(1.0, false);
+        for kind in [YellKind::Wilhelm, YellKind::Wee] {
+            mixer.start_yell(kind);
+            let yell = &mut mixer.yell;
+            let length = yell.clips[kind as usize].len();
+            assert!(length > SAMPLE_RATE as usize && length < yell.clips[0].len());
+            assert_eq!(yell.sample(0.0, false), 0.0);
+            assert_eq!(yell.cursor, 0);
+            for _ in 0..length {
+                yell.sample(1.0, false);
+            }
+            assert_eq!(yell.sample(1.0, false), 0.0);
+            assert_eq!(yell.cursor, length);
         }
-        assert_eq!(yell.sample(1.0, false), 0.0);
-        assert_eq!(yell.cursor, length);
     }
 
     #[test]

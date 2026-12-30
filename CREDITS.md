@@ -109,13 +109,22 @@ See the [MIT notice](licenses/wgpu-MIT.txt).
 The [Blender script](tools/generate_assets.py) calls the
 [asset builders](tools/resort_assets/) to create models and textures.
 [build_signs.py](tools/build_signs.py) draws the resort signs.
-OpenAI Sound generated the [original bystander yell](assets/sfx/bystander-yell.wav).
-The [Wilhelm scream](assets/sfx/wilhelm-scream.wav) uses
-[qubodup’s edit](https://freesound.org/people/qubodup/sounds/813308/) of
-[Craig Smith’s recording from the USC archive](https://freesound.org/people/craigsmith/sounds/675810/).
-Both Freesound listings use [CC0 1.0][cc0]. Doom Resort trims the high-quality MP3,
-fades the tail, reduces the level by 9 dB and converts it to a 44.1 kHz mono WAV.
-The game filters both voices as the snowball turns. It generates the other effects
+
+The guest voices use [CC0 1.0][cc0] recordings from Freesound. Doom Resort trims
+the high-quality MP3s, adjusts levels and fades, and saves 44.1 kHz mono WAV files.
+
+- The [four-second yell](assets/sfx/bystander-yell.wav) starts with a surprised
+  call from [Falling screams goofy](https://freesound.org/people/kcassady/sounds/533765/)
+  by kcassady. A slowed take of
+  [human male scream 4](https://freesound.org/people/JohnsonBrandEditing/sounds/243380/)
+  by JohnsonBrandEditing follows it.
+- The [happy guest](assets/sfx/bystander-wee.wav) uses a slightly slower version of
+  [Wee_01](https://freesound.org/people/Blankened/sounds/846146/) by Blankened.
+- The [Wilhelm scream](assets/sfx/wilhelm-scream.wav) uses
+  [qubodup’s edit](https://freesound.org/people/qubodup/sounds/813308/) of
+  [Craig Smith’s recording from the USC archive](https://freesound.org/people/craigsmith/sounds/675810/).
+
+The game filters each voice as the snowball turns. It generates the other effects
 and fanfares in [Rust](src/audio/).
 The [game license](LICENSE.md) covers the original assets. Third-party assets
 retain their own licenses.

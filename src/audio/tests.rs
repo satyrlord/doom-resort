@@ -2,16 +2,16 @@ use super::*;
 use doom_resort::state::GameMode;
 
 #[test]
-fn wilhelm_is_heard_within_three_rides_then_spaced_by_one_to_three_regular_yells() {
+fn guest_voices_vary_without_repeats_and_keep_wilhelm_occasional() {
     let mut rotation = YellRotation::default();
-    let mut rides = (0..100).filter(|_| rotation.next() == YellKind::Wilhelm);
-    let mut last = rides.next().unwrap();
-    assert!(last < 3);
-    for ride in rides {
-        assert!((2..=4).contains(&(ride - last)));
-        last = ride;
+    let voices = std::array::from_fn::<_, 100, _>(|_| rotation.next());
+    assert!(voices.windows(2).all(|pair| pair[0] != pair[1]));
+    for four in voices.windows(4) {
+        for kind in [YellKind::Regular, YellKind::Wee, YellKind::Wilhelm] {
+            assert!(four.contains(&kind));
+        }
     }
-    assert!(last >= 96);
+    assert!(voices[..3].contains(&YellKind::Wilhelm));
 }
 
 #[test]

@@ -2,8 +2,8 @@
 
 Roll a snowball through a 1980s Eastern Bloc ski resort. Crush fences, cars
 and hotels as the snowball grows. Keep the combo alive to increase your score.
-Guests tumble away unharmed. Sometimes a larger guest yells as they roll along
-with you. Land on one to see boots stick out.
+Guests tumble away unharmed. Sometimes a larger guest rolls along with you.
+Some yell. Others go “Weeeee!” Land on one to see boots stick out.
 Small guests always tumble clear.
 There are no enemies or death traps.
 
