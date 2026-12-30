@@ -202,6 +202,34 @@ To change the location of the game assets, set `BEVY_ASSET_ROOT` to the
 directory that contains `assets`. Personal music and scores still use the
 working directory.
 
+### Windows installer
+
+Download the Windows x64 installer from
+[GitHub Releases](https://github.com/satyrlord/doom-resort/releases).
+Run the installer. Open **Doom Resort** from the Start menu.
+The default folder is `%LOCALAPPDATA%\Programs\Doom Resort`.
+Uninstall keeps your scores, video options and personal music.
+
+To package a local release, install [Inno Setup 6](https://jrsoftware.org/isdl.php)
+and Python 3.12 or later.
+Run these commands from the repository root.
+
+```powershell
+cargo build --release --locked
+python tools/build-installer.py
+```
+
+The installer in `target/installer/` includes the release executable and the game files that Git tracks.
+Only `README.txt` comes from `assets/music/`.
+
+The [Quality gate workflow](.github/workflows/ci.yml) tests installation and removal on Windows.
+Pushes to `main` and manual runs provide the installer as an
+[Actions artifact](https://github.com/satyrlord/doom-resort/actions).
+To publish a release, push a matching version tag on the release commit.
+For example, Cargo version `1.1.0` gives game version `1.01` and tag `v1.01`.
+A nonzero patch adds a third number, as in `v1.01.1`.
+GitHub publishes the installer after both jobs pass.
+
 ### Quality gate
 
 Use stable Rust with Clippy and rustfmt. Rustup reads the

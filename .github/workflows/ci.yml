@@ -3,6 +3,7 @@ name: Quality gate
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]*']
   pull_request:
   workflow_dispatch:
 
@@ -46,7 +47,7 @@ jobs:
           python tools/quality-gate.py --ci --base $env:BASE
 
   release:
-    runs-on: windows-latest
+    runs-on: windows-2025
     env:
       # Compile faster than the local release profile, which uses one unit.
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -56,3 +57,38 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the game
         run: cargo build --release --locked
+      - name: Build the Windows installer
+        run: |
+          # Keep installers out of the Cargo cache.
+          $output = "$env:RUNNER_TEMP/installer"
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            python tools/build-installer.py --output $output --tag $env:GITHUB_REF_NAME
+          } else {
+            python tools/build-installer.py --output $output
+          }
+      - name: Test installation and removal
+        run: ./tools/test-installer.ps1 -Directory "$env:RUNNER_TEMP/installer"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          path: ${{ runner.temp }}/installer/Doom-Resort-*-windows-x64-setup.exe
+          archive: false
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doom-Resort-${{ github.ref_name }}-windows-x64-setup.exe
+          digest-mismatch: error
+      - name: Publish the tested installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "Doom-Resort-${GITHUB_REF_NAME}-windows-x64-setup.exe" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Doom Resort ${GITHUB_REF_NAME#v}" --generate-notes
