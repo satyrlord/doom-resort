@@ -67,6 +67,26 @@ fn visitor_value(district: District) -> u64 {
     }
 }
 
+/// Face uphill and towards the kerb. Keep the queue independent of the random
+/// stream used for the rest of the route.
+pub(super) fn spawn_passenger(
+    commands: &mut Commands,
+    terrain: &MountainTerrain,
+    district: District,
+    d: f32,
+    offset: f32,
+    index: u8,
+) {
+    let size = if index % 3 == 1 { Small } else { Big };
+    let x = terrain.center_x(d) + offset;
+    let angle = 0.4 + (f32::from(index) * 1.9).rem_euclid(2.4);
+    let phase = (-offset.signum() * angle).rem_euclid(TAU);
+    let guest = Bystander::new(Onlooker(size), x, d, phase, visitor_value(district));
+    let pose = Transform::from_xyz(x, terrain.height_at(x, d), -d)
+        .with_rotation(Quat::from_rotation_y(phase.sin() * 0.75));
+    place_guest(commands, pose, guest);
+}
+
 pub(super) fn spawn_crowd(
     commands: &mut Commands,
     terrain: &MountainTerrain,

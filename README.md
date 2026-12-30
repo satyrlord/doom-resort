@@ -40,6 +40,11 @@ Watch for skiers, sledders and bobsledders on the piste. Walkers and onlookers
 gather beside the road. Traffic cops wave their paddles. Smash a cabana,
 chalet, hotel, hostel, motel or pensiune to reveal the indoor tourists.
 
+Aim for **CABANA** to see inside the dining room. At Tier 3 you can send the
+tables and benches flying. The lodge counts as one hit. On Bulevardul Crăpați,
+take the left side past the parked cars to hit the **ZIARE** kiosk, public
+phone, bus shelter and ski bus in succession.
+
 **Yellow hats and stripes mean double points.** Small skiers, walkers,
 onlookers and indoor tourists move faster and are harder to hit.
 They count once towards the combo. The damage in lei stays the same.

@@ -4,7 +4,8 @@ import math
 
 import numpy as np
 
-from .geometry import AssetBuilder
+from .geometry import AssetBuilder, TintedBuilder
+from .materials import vertex_material
 
 
 def build_dacia(mats, paint_mat, filename):
@@ -89,7 +90,8 @@ def build_trabant(mats):
 
 
 def build_ikarus_bus(mats):
-    b = AssetBuilder("ikarus_bus")
+    b = TintedBuilder("ikarus_bus", dict(mats, paint=vertex_material("BusPaint", roughness=0.52)))
+    ink = b.paint("#1a2631")
     ochre = mats["bus_ochre"]
     b.box((2.50, 10.90, 1.15), (0, 0, 1.08), ochre, bevel=0.08, name="lower")
     b.box((2.54, 10.94, 0.20), (0, 0, 1.32), mats["crimson"], name="stripe")
@@ -102,8 +104,19 @@ def build_ikarus_bus(mats):
     b.box((2.50, 10.86, 0.30), (0, 0, 2.94), mats["cream"], bevel=0.06, name="roof")
     b.box((2.32, 10.20, 0.16), (0, 0, 3.16), mats["snow"], bevel=0.06, name="roofsnow")
     # Front fascia & destination box
-    b.box((2.32, 0.10, 0.42), (0, -5.45, 0.78), mats["concrete_dark"], name="grille")
-    b.box((1.35, 0.08, 0.24), (0, -5.44, 2.86), mats["neon_gold"], name="dest")
+    b.box((2.32, 0.10, 0.42), (0, -5.45, 0.78), ink, name="grille")
+    for z in (0.66, 0.78, 0.90):
+        b.box((1.1, 0.03, 0.04), (0, -5.52, z), mats["steel"])
+    b.box((2.42, 0.08, 1.16), (0, -5.42, 2.22), b.paint("#32546a"))
+    b.box((0.075, 0.06, 1.16), (0, -5.48, 2.22), ink)
+    b.box((2.27, 0.13, 0.51), (0, -5.46, 2.92), ink, name="dest")
+    b.lettering("20  GARA", (0, -5.54, 2.92), 2.03, 0.37, "#ffe9a4")
+    # Two folding doors on the kerb side.
+    for y in (-4.41, 0.06):
+        b.box((0.10, 1.32, 2.31), (-1.30, y, 1.62), ink)
+        for dy in (-0.30, 0.30):
+            b.box((0.055, 0.53, 2.14), (-1.37, y + dy, 1.62), mats["cream"])
+            b.box((0.035, 0.40, 1.00), (-1.41, y + dy, 2.07), b.paint("#32546a"))
     for sx in (-0.82, 0.82):
         b.cyl(0.14, 0.14, 0.10, (sx, -5.47, 0.78), mats["headlight"], segs=12, rot=(math.pi / 2, 0, 0), name="hl")
         b.box((0.30, 0.08, 0.22), (sx, 5.46, 0.90), mats["taillight"], name="tl")
@@ -119,8 +132,13 @@ def build_ikarus_bus(mats):
         b.box((0.08, 5.6, 0.28), (sx, 0.4, 3.30), mats["steel"], name="cage")
     b.box((1.95, 0.08, 0.28), (0, -2.36, 3.30), mats["steel"], name="cagef")
     b.box((1.95, 0.08, 0.28), (0, 3.16, 3.30), mats["steel"], name="cager")
-    b.box((0.18, 2.2, 0.07), (-0.35, 0.2, 3.28), mats["ski_red"], name="lski1")
-    b.box((0.18, 2.0, 0.07), (0.28, 0.4, 3.28), mats["ski_teal"], name="lski2")
+    for x, color in [(-0.49, "#b01b27"), (0.46, "#127566")]:
+        for dx in (-0.135, 0.135):
+            b.box((0.22, 2.36, 0.08), (x + dx, -0.69, 3.28), b.paint(color))
+            b.box((0.21, 0.38, 0.11), (x + dx, -0.71, 3.36), ink)
+        b.box((0.77, 1.10, 0.54), (x, 1.68, 3.51), b.paint(color), bevel=0.07, segs=1)
+        for offset in (-0.32, 0.32):
+            b.box((0.78, 0.075, 0.55), (x, 1.68 + offset, 3.51), b.paint("#efca7f"))
     b.export("ikarus_bus.glb")
 
 

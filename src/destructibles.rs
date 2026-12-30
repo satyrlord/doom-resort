@@ -261,7 +261,8 @@ impl SmashEffects<'_> {
         };
         self.debris.send(DebrisBurstEvent {
             model: model.copied(),
-            origin: pos + Vec3::new(0.0, half.y * 0.85, 0.0),
+            source: *tf,
+            burst_height: half.y * 0.85,
             velocity: Vec3::new(ball.vx * 0.45, 5.5, -ball.speed * 0.72),
             count: burst_count,
             kind: d.material_sfx,

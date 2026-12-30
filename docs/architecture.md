@@ -117,6 +117,27 @@ panel at this node and adds one mesh for the name and the stars. All lettering s
 [Blender](../tools/resort_assets/hosts.py) writes the glyph outlines to
 [sign_glyphs.json](../src/view/sign_glyphs.json).
 
+### Cabanas and bus stops
+
+The [cabana builder](../tools/resort_assets/cabana.py) gives the roof, front and side windows
+one node. The [chase camera](../src/view/camera.rs) rises on approach. For a direct
+approach, the shell fades between 44 and 35 m ahead of the ball. The back
+wall and floor stay visible. The lodge keeps its Tier 3 collision box.
+
+The [scene observer](../src/view/debris/cabana.rs) reads the table and bench meshes
+and their local positions. On impact, the view uses the original building transform
+to launch those meshes from the room. They take six slots in the normal burst.
+Only the lodge and its two released tourists can score.
+
+The [street models](../tools/resort_assets/street.py) use vertex colours for the
+panels, lettering and fittings. In the [map files](../assets/maps/), `newsstand`
+and `phone_booth` are individual targets. Use `bus_queue` for up to nine onlookers
+at 1.35 m intervals. The row follows the site's yaw like a fence line.
+The [queue](../src/world_gen/spawn.rs) uses the district's visitor value and
+leaves the random sequence for subsequent placements unchanged.
+The camera also rises near newsstands, shelters and buses. It uses the highest
+requested lift across the stop, so the view stays steady between impacts.
+
 ### Mountain scenery
 
 The [terrain renderer](../src/view/terrain.rs) builds 60 m sections out to the panorama.
@@ -165,7 +186,8 @@ The [avalanche crest](../src/view/avalanche.rs) follows the terrain at the curre
 The CPU uses fewer vertices and particles.
 
 The [debris pool](../src/view/debris.rs) reuses meshes for broken wood, branches, masonry,
-glass, body panels and tyres. Each type of fragment has its own drag and rebound.
+glass, body panels, tyres, furniture and folded newspapers.
+Each type of fragment has its own drag and rebound.
 Vertex colours match the paint on the struck vehicle. The fragments share three materials
 to limit sampler use on DirectX 12.
 

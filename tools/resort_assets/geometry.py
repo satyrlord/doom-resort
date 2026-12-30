@@ -7,7 +7,7 @@ import bmesh
 import bpy
 from mathutils import Euler, Matrix
 
-from . import MODELS_DIR
+from . import ASSETS, MODELS_DIR
 
 
 def reset_objects():
@@ -143,7 +143,7 @@ class AssetBuilder:
             bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=segs, affect="EDGES", clamp_overlap=True)
         return self._finish_bm(bm, mat, name, smooth=smooth, uv_scale=uv_scale)
 
-    def export(self, filename):
+    def join(self):
         bpy.ops.object.select_all(action="DESELECT")
         for o in self.objs:
             o.select_set(True)
@@ -152,17 +152,92 @@ class AssetBuilder:
         # Keep each model in a single object with separate material slots.
         if len(self.objs) > 1:
             bpy.ops.object.join()
-        out_path = os.path.join(MODELS_DIR, filename)
-        bpy.ops.export_scene.gltf(
-            filepath=out_path,
-            export_format="GLB",
-            use_selection=True,
-            export_apply=True,
-            export_texcoords=True,
-            export_normals=True,
-            export_materials="EXPORT",
-            export_yup=True,
-        )
-        size_kb = os.path.getsize(out_path) / 1024.0
-        print(f"  -> {filename} ({size_kb:.1f} KB)")
-        reset_objects()
+        return self.objs[0]
+
+    def export(self, filename):
+        self.join()
+        export_selection(filename)
+
+
+def export_selection(filename):
+    out_path = os.path.join(MODELS_DIR, filename)
+    bpy.ops.export_scene.gltf(
+        filepath=out_path,
+        export_format="GLB",
+        use_selection=True,
+        export_apply=True,
+        export_texcoords=True,
+        export_normals=True,
+        export_materials="EXPORT",
+        export_yup=True,
+    )
+    size_kb = os.path.getsize(out_path) / 1024.0
+    print(f"  -> {filename} ({size_kb:.1f} KB)")
+    reset_objects()
+
+
+def outline(font, text, height=None):
+    """The flat mesh of a text, as rounded coordinates and counterclockwise triangles."""
+    curve = bpy.data.curves.new("Glyph", "FONT")
+    curve.font, curve.body, curve.resolution_u = font, text, 3
+    obj = bpy.data.objects.new("Glyph", curve)
+    mesh = obj.to_mesh()
+    mesh.calc_loop_triangles()
+    raw = [(vertex.co.x, vertex.co.y) for vertex in mesh.vertices]
+    if height is None:
+        obj.to_mesh_clear()
+        bpy.data.objects.remove(obj)
+        bpy.data.curves.remove(curve)
+        return raw, []
+    scaled = [(round(x / height, 3), round(y / height, 3)) for x, y in raw]
+    remap = {}
+    points = []
+    triangles = []
+    for triangle in mesh.loop_triangles:
+        a, b, c = triangle.vertices
+        turn = (scaled[b][0] - scaled[a][0]) * (scaled[c][1] - scaled[a][1])
+        turn -= (scaled[c][0] - scaled[a][0]) * (scaled[b][1] - scaled[a][1])
+        if abs(turn) > 1e-9:
+            for index in (a, b, c) if turn > 0 else (a, c, b):
+                if index not in remap:
+                    remap[index] = len(points)
+                    points.append([scaled[index][0], scaled[index][1]])
+                triangles.append(remap[index])
+    obj.to_mesh_clear()
+    bpy.data.objects.remove(obj)
+    bpy.data.curves.remove(curve)
+    return points, triangles
+
+
+class TintedBuilder(AssetBuilder):
+    """Paint individual details with sRGB tints on shared materials."""
+
+    def __init__(self, name, m):
+        super().__init__(name)
+        self.m = m
+
+    def _finish_bm(self, bm, mat, *args, **kwargs):
+        mat, tint = mat if isinstance(mat, tuple) else (mat, "#ffffff")
+        obj = super()._finish_bm(bm, mat, *args, **kwargs)
+        colors = obj.data.color_attributes.new(name="Tint", type="BYTE_COLOR", domain="CORNER")
+        rgba = [int(tint[i : i + 2], 16) / 255 for i in (1, 3, 5)] + [1.0]
+        colors.data.foreach_set("color_srgb", rgba * len(obj.data.loops))
+        return obj
+
+    def paint(self, tint):
+        return self.m["paint"], tint
+
+    def lettering(self, text, center, width, height, ink):
+        """Fit solid lettering to the front of a panel without an extra texture."""
+        path = ASSETS.parent / "src/ui/fonts/DoomResort-Slogan.ttf"
+        font = bpy.data.fonts.load(str(path), check_existing=True)
+        points, indices = outline(font, text, height=1.0)
+        xs, ys = zip(*points)
+        cx, cz = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        scale = min(width / (max(xs) - min(xs)), height / (max(ys) - min(ys)))
+        x, y, z = center
+        bm = bmesh.new()
+        verts = [bm.verts.new((x + (u - cx) * scale, y, z + (v - cz) * scale)) for u, v in points]
+        for i in range(0, len(indices), 3):
+            bm.faces.new([verts[j] for j in indices[i:i + 3]])
+        self._finish_bm(bm, self.paint(ink), "letters")

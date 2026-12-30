@@ -15,7 +15,7 @@ import os
 import bpy
 
 from . import MODELS_DIR
-from .geometry import AssetBuilder, reset_objects
+from .geometry import TintedBuilder, outline, reset_objects
 from .materials import vertex_material
 from .town import gable
 
@@ -24,24 +24,10 @@ LEVELS = range(1, 6)
 WHITE = "#ffffff"
 
 
-def rgba(code):
-    return [int(code[i : i + 2], 16) / 255 for i in (1, 3, 5)] + [1.0]
-
-
-class HostBuilder(AssetBuilder):
-    """A material can be a pair with an sRGB tint, for example (wood, "#c0a080")."""
-
+class HostBuilder(TintedBuilder):
     def __init__(self, name, m):
-        super().__init__(name)
-        self.m = m
+        super().__init__(name, m)
         self.sign = None
-
-    def _finish_bm(self, bm, mat, *args, **kwargs):
-        mat, tint = mat if isinstance(mat, tuple) else (mat, WHITE)
-        obj = super()._finish_bm(bm, mat, *args, **kwargs)
-        colors = obj.data.color_attributes.new(name="Tint", type="BYTE_COLOR", domain="CORNER")
-        colors.data.foreach_set("color_srgb", rgba(tint) * len(obj.data.loops))
-        return obj
 
     def bare(self, tint):
         return self.m["concrete"], tint
@@ -49,17 +35,9 @@ class HostBuilder(AssetBuilder):
     def wood(self, tint=WHITE):
         return self.m["wood"], tint
 
-    def paint(self, tint):
-        return self.m["paint"], tint
-
     def scene(self):
         """Join the parts and move them to a scene that carries the model name."""
-        bpy.ops.object.select_all(action="DESELECT")
-        for obj in self.objs:
-            obj.select_set(True)
-        body = self.objs[0]
-        bpy.context.view_layer.objects.active = body
-        bpy.ops.object.join()
+        body = self.join()
         body.name = self.name
         scene = bpy.data.scenes.new(self.name)
         source = bpy.context.scene.collection
@@ -756,39 +734,6 @@ def build_hosts(mats):
 
 
 GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZĂÂÎȘȚ0123456789-'.&„”"
-
-
-def outline(font, text, height=None):
-    """The flat mesh of a text, as rounded coordinates and counterclockwise triangles."""
-    curve = bpy.data.curves.new("Glyph", "FONT")
-    curve.font, curve.body, curve.resolution_u = font, text, 3
-    obj = bpy.data.objects.new("Glyph", curve)
-    mesh = obj.to_mesh()
-    mesh.calc_loop_triangles()
-    raw = [(vertex.co.x, vertex.co.y) for vertex in mesh.vertices]
-    if height is None:
-        obj.to_mesh_clear()
-        bpy.data.objects.remove(obj)
-        bpy.data.curves.remove(curve)
-        return raw, []
-    scaled = [(round(x / height, 3), round(y / height, 3)) for x, y in raw]
-    remap = {}
-    points = []
-    triangles = []
-    for triangle in mesh.loop_triangles:
-        a, b, c = triangle.vertices
-        turn = (scaled[b][0] - scaled[a][0]) * (scaled[c][1] - scaled[a][1])
-        turn -= (scaled[c][0] - scaled[a][0]) * (scaled[b][1] - scaled[a][1])
-        if abs(turn) > 1e-9:
-            for index in (a, b, c) if turn > 0 else (a, c, b):
-                if index not in remap:
-                    remap[index] = len(points)
-                    points.append([scaled[index][0], scaled[index][1]])
-                triangles.append(remap[index])
-    obj.to_mesh_clear()
-    bpy.data.objects.remove(obj)
-    bpy.data.curves.remove(curve)
-    return points, triangles
 
 
 def build_glyphs(font_path, path):

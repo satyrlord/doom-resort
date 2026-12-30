@@ -168,6 +168,7 @@ impl PreviewScene<'_, '_> {
             let ground_y = self.terrain.height_at(x, zone.distance);
             ball.stage(zone.map, x, ground_y, zone.distance, zone.radius);
             self.rig.initialized = false;
+            self.rig.overlook = 0.0;
         }
         self.session.last_tier = base_crush_tier(zone.radius);
         self.visuals.last_track_d = None;
@@ -304,6 +305,7 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
         .insert_resource(terrain)
         .insert_resource(CameraRig {
             initialized: true,
+            overlook: 0.75,
             ..default()
         })
         .insert_resource(TerrainVisuals {
@@ -328,6 +330,7 @@ fn staging_a_zone_clears_airborne_motion_and_seats_on_terraces() {
     );
     assert!((staged.y - (pad_y + zone.radius * 0.94)).abs() < 1e-3);
     assert!(!app.world().resource::<CameraRig>().initialized);
+    assert_eq!(app.world().resource::<CameraRig>().overlook, 0.0);
     assert!(
         app.world()
             .resource::<TerrainVisuals>()

@@ -909,3 +909,210 @@ fn centru_de_agrement_gets_a_rooftop_sign_panel_and_lettering() {
     assert!(world.get::<SceneRoot>(parts[0]).is_some());
     assert!(world.get::<Mesh3d>(parts[1]).is_some());
 }
+
+#[test]
+fn cabana_furniture_follows_the_lodge_yaw_then_freezes_and_clears_on_restart() {
+    use bevy::render::view::visibility::VisibilityRange;
+    use bevy::scene::{SceneInstanceReady, SceneSpawner};
+    use doom_resort::{terrain::MountainTerrain, world_gen::Model};
+    let mut app = headless_game(GameMode::Direct, 60.0);
+    let stage = |app: &mut App, d: f32, lane: f32| {
+        let terrain = app.world().resource::<MountainTerrain>();
+        let x = terrain.center_x(d) + lane;
+        let y = terrain.height_at(x, d);
+        ball(app).stage(GameMode::Direct, x, y, d, 3.0);
+    };
+    stage(&mut app, 1232.0, -12.0);
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<CameraRig>().overlook, 0.0);
+    stage(&mut app, 1232.0, 17.0);
+    app.update();
+    assert!(app.world().resource::<CameraRig>().overlook > 0.95);
+    let world = app.world_mut();
+    let (id, _, &lodge) = world
+        .query::<(Entity, &Model, &Transform)>()
+        .iter(world)
+        .find(|(_, model, _)| **model == Model::CabanaLodge)
+        .unwrap();
+    // The headless fixture has no glTF loader. Supply the same flat nodes as Blender.
+    let local = Transform::from_xyz(2.63, 0.785, 1.17);
+    let table = world.resource_mut::<Assets<Mesh>>().add(Cuboid::default());
+    let mut node = |name, pose, mesh| {
+        let child = world.spawn((Name::new(name), pose)).set_parent(id).id();
+        world
+            .spawn((Mesh3d(mesh), bevy::render::primitives::Aabb::default()))
+            .set_parent(child)
+            .id()
+    };
+    let top = node("CabanaTable.001", local, table.clone());
+    let roof = node("CabanaShell", Transform::IDENTITY, Handle::default());
+    let instance_id = SceneSpawner::default().spawn(Handle::<Scene>::default());
+    world.trigger_targets(SceneInstanceReady { instance_id }, id);
+    world.flush();
+    assert!(!world.get::<VisibilityRange>(roof).unwrap().is_abrupt());
+    app.update();
+    let world = app.world_mut();
+    assert!(
+        world
+            .get::<VisibilityRange>(top)
+            .unwrap()
+            .is_visible_at_all(30.0)
+    );
+    assert!(
+        !world
+            .get::<VisibilityRange>(roof)
+            .unwrap()
+            .is_visible_at_all(30.0)
+    );
+    assert!(
+        world
+            .get::<VisibilityRange>(roof)
+            .unwrap()
+            .is_visible_at_all(180.0)
+    );
+
+    stage(&mut app, 1255.0, 17.0);
+    app.update();
+    let world = app.world_mut();
+    assert!(world.get_entity(id).is_err());
+    let (piece, _, _, pose) = world
+        .query::<(Entity, &DebrisChunk, &Mesh3d, &Transform)>()
+        .iter(world)
+        .find(|(_, c, mesh, _)| c.active && mesh.0 == table)
+        .unwrap();
+    assert!(
+        pose.translation
+            .distance(lodge.transform_point(local.translation))
+            < 0.5
+    );
+    assert_eq!(
+        world.resource::<RunStats>().itemized["Timber Cabana"],
+        (1, 1_250_000)
+    );
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    let frozen = *app.world().get::<Transform>(piece).unwrap();
+    app.update();
+    assert_eq!(*app.world().get::<Transform>(piece).unwrap(), frozen);
+    app.world_mut().send_event(RunCommand::Restart);
+    app.update();
+    let world = app.world_mut();
+    assert!(!world.get::<DebrisChunk>(piece).unwrap().active);
+    assert_eq!(world.get::<Visibility>(piece), Some(&Visibility::Hidden));
+    assert_eq!(world.resource::<CameraRig>().overlook, 0.0);
+}
+
+#[test]
+fn street_camera_stays_up_through_the_stop_and_returns_to_the_chase_view() {
+    use doom_resort::terrain::MountainTerrain;
+    for software in [false, true] {
+        let mut app = desktop_fixture(30.0, software);
+        app.world_mut()
+            .send_event(RunCommand::Start(GameMode::Extended));
+        app.update();
+        app.update();
+        let terrain = app.world().resource::<MountainTerrain>();
+        let x = terrain.center_x(3390.0) - 9.0;
+        let y = terrain.height_at(x, 3390.0);
+        ball(&mut app).stage(GameMode::Extended, x, y, 3390.0, 4.1);
+        app.world_mut().resource_mut::<CameraRig>().initialized = false;
+        let mut through_stop = 0;
+        for _ in 0..340 {
+            app.update();
+            let d = ball(&mut app).d;
+            let lift = app.world().resource::<CameraRig>().overlook;
+            if (3450.0..3494.0).contains(&d) {
+                assert!(lift > 0.7, "lost the view at {d} m");
+                through_stop += 1;
+            } else if d > 3540.0 {
+                assert_eq!(lift, 0.0, "followed a flying remnant at {d} m");
+            }
+        }
+        assert!(through_stop > 60);
+        assert!(ball(&mut app).d > 3540.0);
+    }
+}
+
+#[test]
+fn low_tier_cabana_bounce_keeps_the_open_dining_room_visible_past_the_stove() {
+    use bevy::render::view::visibility::VisibilityRange;
+    use bevy::scene::{SceneInstanceReady, SceneSpawner};
+    use doom_resort::{
+        config::START_RADIUS,
+        content::{Kind, MapBook},
+        terrain::MountainTerrain,
+        world_gen::Model,
+    };
+    for mode in GameMode::ALL {
+        let site = MapBook::default()
+            .zones(mode)
+            .iter()
+            .flat_map(|z| &z.sites)
+            .find(|s| s.kind == Kind::Object(Model::CabanaLodge))
+            .unwrap()
+            .clone();
+        for radius in [START_RADIUS, 2.0] {
+            let mut app = headless_game(mode, 60.0);
+            let start = f32::from(site.at) - 50.0;
+            let x = app.world().resource::<MountainTerrain>().center_x(start) + f32::from(site.x);
+            let y = app
+                .world()
+                .resource::<MountainTerrain>()
+                .height_at(x, start);
+            ball(&mut app).stage(mode, x, y, start, radius);
+            app.world_mut().resource_mut::<CameraRig>().initialized = false;
+            app.update();
+            let world = app.world_mut();
+            let lodge = world
+                .query::<(Entity, &Model)>()
+                .iter(world)
+                .find(|(_, m)| **m == Model::CabanaLodge)
+                .unwrap()
+                .0;
+            let shell = world
+                .spawn((Name::new("CabanaShell"), Transform::IDENTITY))
+                .set_parent(lodge)
+                .id();
+            let roof = world
+                .spawn((
+                    Mesh3d(Handle::default()),
+                    bevy::render::primitives::Aabb::default(),
+                ))
+                .set_parent(shell)
+                .id();
+            let instance_id = SceneSpawner::default().spawn(Handle::<Scene>::default());
+            world.trigger_targets(SceneInstanceReady { instance_id }, lodge);
+            world.flush();
+            let mut bounced = false;
+            let mut passed_stove = false;
+            for _ in 0..300 {
+                app.update();
+                let (d, cooldown) = {
+                    let b = ball(&mut app);
+                    (b.d, b.bounce_cooldown)
+                };
+                bounced |= cooldown > 0.0;
+                let gap = f32::from(site.at) - d;
+                let world = app.world();
+                if (-7.0..=10.0).contains(&gap) {
+                    passed_stove |= gap < -4.0;
+                    assert_eq!(
+                        world.get::<Visibility>(lodge),
+                        Some(&Visibility::Inherited),
+                        "{mode:?} r={radius} hid open cabana at gap={gap}"
+                    );
+                    assert_eq!(
+                        world.get::<VisibilityRange>(roof).unwrap().start_margin,
+                        150.0..150.0,
+                        "{mode:?} r={radius} closed roof early at gap={gap}"
+                    );
+                }
+                if gap < -12.0 {
+                    break;
+                }
+            }
+            assert!(bounced && passed_stove, "{mode:?} r={radius}");
+        }
+    }
+}

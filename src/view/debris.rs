@@ -1,7 +1,9 @@
 //! Reuse the same debris slots for each impact.
+mod cabana;
 mod fragments;
 
 use bevy::{prelude::*, render::primitives::Aabb};
+pub(super) use cabana::{cut_away_shell, prepare_cabana};
 use doom_resort::{
     config::MAX_DEBRIS,
     state::{AppState, DebrisBurstEvent, GameClock, SmashSfxKind},
@@ -18,6 +20,7 @@ pub struct DebrisChunk {
     life: f32,
     max_life: f32,
     size: f32,
+    furniture_bounds: Option<Aabb>,
     bounce: f32,
     drag: f32,
     pub active: bool,
@@ -35,10 +38,12 @@ pub struct DebrisAssets {
     glass: Fragment,
     concrete: Fragment,
     wood: Fragment,
+    newspaper: Fragment,
     branch: Fragment,
     panel: Fragment,
     tyre: Fragment,
     paint: HashMap<Model, Handle<Mesh>>,
+    furniture: Vec<cabana::Piece>,
     pool: Vec<Entity>,
     next_slot: usize,
 }
@@ -107,6 +112,7 @@ pub fn setup_debris_pool(
         0.48,
     );
     let branch = fragment(fragments::branch(), rough.clone(), 0.24, 1.20);
+    let newspaper = fragment(fragments::newspaper(), rough.clone(), 0.10, 1.92);
     let panel = fragment(
         fragments::panel(),
         materials.add(StandardMaterial {
@@ -138,7 +144,7 @@ pub fn setup_debris_pool(
             MeshMaterial3d(concrete.material.clone()),
             Visibility::Hidden,
             // Bevy retains the first bounds when a pool slot changes mesh.
-            Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(1.0)),
+            Aabb::from_min_max(Vec3::splat(-1.3), Vec3::splat(1.3)),
             DebrisChunk::default(),
         ));
         pool.push(entity.id());
@@ -148,10 +154,12 @@ pub fn setup_debris_pool(
         glass,
         concrete,
         wood,
+        newspaper,
         branch,
         panel,
         tyre,
         paint,
+        furniture: Vec::new(),
         pool,
         next_slot: 0,
     });
@@ -159,6 +167,9 @@ pub fn setup_debris_pool(
 
 impl DebrisAssets {
     fn fragment(&self, ev: &DebrisBurstEvent, i: u32) -> &Fragment {
+        if ev.model == Some(Model::Newsstand) && !i.is_multiple_of(3) {
+            return &self.newspaper;
+        }
         match ev.kind {
             SmashSfxKind::Concrete => &self.concrete,
             SmashSfxKind::Tree if !i.is_multiple_of(3) => &self.branch,
@@ -206,10 +217,15 @@ pub fn spawn_debris_bursts(
             assets.next_slot = (assets.next_slot + 1) % assets.pool.len();
             let ent = assets.pool[slot];
             if let Ok((mut tf, mut vis, mut chunk, mut mesh, mut mat)) = q.get_mut(ent) {
-                let piece = assets.fragment(ev, i);
-                mesh.0 = assets.mesh(piece, ev.model);
-                mat.0 = piece.material.clone();
-                chunk.launch(&mut tf, ev, piece, &mut rng);
+                let fragment = assets.fragment(ev, i);
+                mat.0 = fragment.material.clone();
+                chunk.launch(&mut tf, ev, fragment, &mut rng);
+                if let Some(piece) = assets.furniture_piece(ev, i) {
+                    mesh.0 = piece.mesh.clone();
+                    piece.toss(&mut chunk, &mut tf, ev);
+                } else {
+                    mesh.0 = assets.mesh(fragment, ev.model);
+                }
                 *vis = Visibility::Inherited;
             }
         }
@@ -224,7 +240,9 @@ impl DebrisChunk {
         piece: &Fragment,
         rng: &mut impl Rng,
     ) {
-        tf.translation = ev.origin
+        self.furniture_bounds = None;
+        tf.translation = ev.source.translation
+            + Vec3::Y * ev.burst_height
             + Vec3::new(
                 rng.gen_range(-ev.scale..ev.scale),
                 rng.gen_range(0.2..ev.scale * 1.4 + 0.8),
@@ -258,7 +276,13 @@ impl DebrisChunk {
         tf.rotate(Quat::from_scaled_axis(self.ang_vel * dt));
         let scale = self.size * ((self.max_life - self.life) / 0.35).min(1.0);
         tf.scale = Vec3::splat(scale);
-        let floor = terrain.height_at(tf.translation.x, -tf.translation.z) + 0.22 * scale;
+        // A table's pivot is below the centre of its crockery and legs.
+        // Project its rotated box onto the vertical through the pivot.
+        let clearance = self.furniture_bounds.map_or(0.22, |bounds| {
+            let up = tf.rotation.inverse() * Vec3::Y;
+            up.abs().dot(bounds.half_extents.into()) - up.dot(bounds.center.into())
+        });
+        let floor = terrain.height_at(tf.translation.x, -tf.translation.z) + clearance * scale;
         if tf.translation.y < floor {
             tf.translation.y = floor;
             self.vel.y = self.vel.y.abs() * self.bounce;
@@ -309,7 +333,8 @@ fn the_pool_reuses_distinct_fragments_and_matches_the_struck_cars_paint() {
     let burst = |kind, model| DebrisBurstEvent {
         kind,
         model,
-        origin: Vec3::ZERO,
+        source: Transform::IDENTITY,
+        burst_height: 0.0,
         velocity: Vec3::ZERO,
         count: 12,
         scale: 1.0,
@@ -333,6 +358,10 @@ fn the_pool_reuses_distinct_fragments_and_matches_the_struck_cars_paint() {
     let tree = burst(SmashSfxKind::Tree, Some(Model::SpruceTall));
     assert_eq!(assets.fragment(&tree, 0).mesh, assets.wood.mesh);
     assert_eq!(assets.fragment(&tree, 1).mesh, assets.branch.mesh);
+    let kiosk = burst(SmashSfxKind::Wood, Some(Model::Newsstand));
+    assert_eq!(assets.fragment(&kiosk, 0).mesh, assets.wood.mesh);
+    assert_eq!(assets.fragment(&kiosk, 1).mesh, assets.newspaper.mesh);
+    assert!(assets.newspaper.drag > assets.wood.drag);
     let mesh = assets.paint[&Model::DaciaBlue].id();
     let enamel = assets.panel.material.id();
     assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), 3);

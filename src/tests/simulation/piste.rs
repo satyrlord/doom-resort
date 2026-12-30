@@ -3,6 +3,56 @@ use destructibles::Destructible;
 use world_gen::Model;
 
 #[test]
+fn each_route_has_a_level_cabana_with_a_clear_dining_room() {
+    use crate::content::{Kind, MapBook};
+    for mode in GameMode::ALL {
+        let mut app = headless_game(mode, 60.0);
+        let lodge = app
+            .world()
+            .resource::<MapBook>()
+            .zones(mode)
+            .iter()
+            .flat_map(|z| &z.sites)
+            .find(|s| s.kind == Kind::Object(Model::CabanaLodge))
+            .unwrap()
+            .clone();
+        let at = f32::from(lodge.at);
+        for seed in [31, 1984, 1985, 1986, 1987, 1988, 1989] {
+            app.insert_resource(RunSeed(Some(seed)));
+            transition(&mut app, RunCommand::Pause, AppState::Paused);
+            transition(&mut app, RunCommand::Restart, AppState::Playing);
+            ball(&mut app).d = at - 90.0;
+            app.update();
+            let world = app.world_mut();
+            let mut props = world.query::<(&Model, &Transform, &Destructible)>();
+            let (_, tf, cabin) = props
+                .iter(world)
+                .find(|(model, tf, _)| **model == Model::CabanaLodge && -tf.translation.z == at)
+                .unwrap();
+            assert_eq!(cabin.required_tier, 3);
+            let terrain = world.resource::<MountainTerrain>();
+            for x in [-5.2, 5.2] {
+                for z in [-4.5, 4.5] {
+                    let p = tf.transform_point(Vec3::new(x, 0.0, z));
+                    assert!((terrain.height_at(p.x, -p.z) - p.y).abs() < 0.01);
+                }
+            }
+            let local = tf.compute_affine().inverse();
+            for (model, pose, _) in props.iter(world) {
+                if let Some((r, _)) = model.canopy() {
+                    let p = local.transform_point3(pose.translation);
+                    let radius = r * pose.scale.x;
+                    assert!(
+                        p.x.abs() > 5.2 + radius || p.z.abs() > 4.5 + radius,
+                        "{mode:?} seed {seed}: {model:?} inside lodge at {p:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_whole_ball_stays_inside_both_walls_and_can_steer_away_immediately() {
     for mode in GameMode::ALL {
         let mut app = headless_game(mode, 30.0);

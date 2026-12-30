@@ -208,7 +208,9 @@ pub struct BystanderReactionEvent {
 #[derive(Event, Clone, Debug)]
 pub struct DebrisBurstEvent {
     pub model: Option<crate::world_gen::Model>,
-    pub origin: Vec3,
+    /// Loose fittings use the original pose, including the building's yaw.
+    pub source: Transform,
+    pub burst_height: f32,
     pub velocity: Vec3,
     pub count: u32,
     pub kind: SmashSfxKind,

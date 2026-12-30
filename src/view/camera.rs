@@ -10,6 +10,19 @@ use doom_resort::{
 
 pub(crate) const CHASE_FOV: f32 = 52.0_f32.to_radians();
 
+#[derive(Component)]
+pub(super) enum Approach {
+    Cabana { open: f32 },
+    Street,
+}
+
+type Approaches<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Transform, &'static mut Approach),
+    (With<Destructible>, Without<Camera3d>),
+>;
+
 #[derive(Resource, Default)]
 pub struct CameraRig {
     pub pos: Vec3,
@@ -17,6 +30,7 @@ pub struct CameraRig {
     pub shake: f32,
     pub initialized: bool,
     pub menu_time: f32,
+    pub(crate) overlook: f32,
 }
 
 fn apply_menu_camera(
@@ -63,7 +77,7 @@ fn finish_view(ball: &Snowball, remaining: f32, position: Vec3, look: Vec3) -> (
     (camera, look.lerp(subject, (progress * 2.5).min(1.0)))
 }
 
-pub(crate) fn chase_view(terrain: &MountainTerrain, ball: &Snowball) -> (Vec3, Vec3) {
+pub(crate) fn chase_view(terrain: &MountainTerrain, ball: &Snowball, lift: f32) -> (Vec3, Vec3) {
     // Keep the crest and the smaller ball in view as snow moves between them.
     let surge = ball.avalanche().map_or(0.0, |wave| wave.strength());
     let radius = ball.radius + (ball.full_radius() - ball.radius) * surge;
@@ -76,7 +90,8 @@ pub(crate) fn chase_view(terrain: &MountainTerrain, ball: &Snowball) -> (Vec3, V
     // when the player carves along the edge of the piste.
     let eye_x = ball.x - terrain.center_slope_dx(ball.d) * back * 0.8;
     let eye_y = ball.y + up + back * terrain.grade(ball.d) * 0.85;
-    let eye = Vec3::new(eye_x, eye_y, -ball.d + back);
+    let offset = Vec3::new(0.0, 5.0 + 1.55 * radius, -2.35 * radius) * lift;
+    let eye = Vec3::new(eye_x, eye_y, -ball.d + back) + offset;
     let look_d = ball.d + ahead;
     let look_x = terrain.center_x(look_d) + lateral * 0.92;
     let look_y = terrain.height_at(look_x, look_d) + 1.7 + radius * 0.85;
@@ -112,11 +127,44 @@ fn chase_fov(ball: &Snowball) -> f32 {
     }
 }
 
-pub fn update_camera_rig(
+// Rise over the ball to show the floor or kerb. Use the strongest lift
+// across a row of targets so the camera stays steady between impacts.
+fn update_overlook(
+    terrain: &MountainTerrain,
+    ball: &Snowball,
+    approaches: &mut Approaches,
+    rig: &mut CameraRig,
+    dt: f32,
+) {
+    let lane = ball.x - terrain.center_x(ball.d);
+    let mut target = 0.0_f32;
+    for (pose, mut approach) in approaches {
+        let d = -pose.translation.z;
+        let gap = d - ball.d;
+        let offset = pose.translation.x - terrain.center_x(d);
+        let aim = ((16.0 - (offset - lane).abs()) / 7.0).clamp(0.0, 1.0);
+        let exit = ((gap + 18.0) / 18.0).clamp(0.0, 1.0);
+        let (height, distance) = match &mut *approach {
+            Approach::Cabana { open } => {
+                // Keep the cutaway open until the ball clears the rotated rear wall and stove.
+                let passed = ((gap + 18.0) / 10.0).clamp(0.0, 1.0);
+                let reveal = aim * passed * ((44.0 - gap) / 9.0).clamp(0.0, 1.0);
+                *open = reveal.max(*open - dt * 3.0);
+                (1.0, 62.0)
+            }
+            Approach::Street => (0.78, 71.0),
+        };
+        let rise = ((distance - gap) / 33.0).clamp(0.0, 1.0);
+        target = target.max(height * aim * exit * rise * rise * (3.0 - 2.0 * rise));
+    }
+    rig.overlook = target.max(rig.overlook - dt * 0.85);
+}
+
+pub(super) fn update_camera_rig(
     (clock, session): (Res<GameClock>, Res<doom_resort::state::GameSession>),
     state: Res<State<AppState>>,
     terrain: Res<MountainTerrain>,
-    ball_q: Query<&Snowball>,
+    (ball_q, mut approaches): (Query<&Snowball>, Approaches),
     mut rig: ResMut<CameraRig>,
     mut shake_r: EventReader<ScreenShakeEvent>,
     mut cam_q: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
@@ -143,7 +191,8 @@ pub fn update_camera_rig(
         return;
     };
 
-    let (eye, look) = chase_view(&terrain, ball);
+    update_overlook(&terrain, ball, &mut approaches, &mut rig, dt);
+    let (eye, look) = chase_view(&terrain, ball, rig.overlook);
     let (target_pos, target_look) = finish_view(ball, session.finale_timer, eye, look);
 
     let zoom = if rig.initialized {
@@ -214,20 +263,41 @@ fn bounce_cutaway(tf: &Transform, half: Vec3, canopy_radius: f32, ball: &Snowbal
     (trunk_z + ball.scoop_radius() * 1.35).min(canopy_radius)
 }
 
-fn sightline_size(prop: &Destructible, model: Option<&Model>, scale: Vec3) -> Vec3 {
+fn sightline_size(
+    prop: &Destructible,
+    model: Option<&Model>,
+    approach: Option<&Approach>,
+    scale: Vec3,
+) -> Vec3 {
     let mut size = prop.half_extents * scale;
     if matches!(model, Some(Model::Host(..) | Model::SpaHotel)) {
         // Rooftop host signs rise up to ~2.8 m above the main building box.
         size.y += 1.4 * scale.y;
+    } else if let Some(&Approach::Cabana { open }) = approach {
+        // With the shell cut away, only the 1.55 m side walls stand beside the
+        // tables and stove; blocks_sightline adds a 1.0 m top margin.
+        size.y += (0.28 - prop.half_extents.y) * open * scale.y;
     }
     size
 }
 
+type SightlineObjects<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Transform,
+        &'static Destructible,
+        Option<&'static Model>,
+        Option<&'static Approach>,
+        &'static mut Visibility,
+    ),
+>;
+
 /// Cut away scenery only while it blocks the chase view. Its collision and score stay in the simulation.
-pub fn clear_sightline(
+pub(super) fn clear_sightline(
     ball: Single<&Snowball>,
     rig: Res<CameraRig>,
-    mut objects: Query<(&Transform, &Destructible, Option<&Model>, &mut Visibility)>,
+    mut objects: SightlineObjects,
     mut remnants: Query<&mut Visibility, (Added<FlyingRemnant>, Without<Destructible>)>,
 ) {
     for mut visible in &mut remnants {
@@ -238,7 +308,7 @@ pub fn clear_sightline(
     }
     let origin = ball.pos();
     let eye = rig.pos - origin;
-    for (tf, prop, model, mut visible) in &mut objects {
+    for (tf, prop, model, approach, mut visible) in &mut objects {
         let delta = tf.translation - origin;
         let scale = tf.scale.abs();
         let blocked = match model.and_then(Model::canopy) {
@@ -247,7 +317,7 @@ pub fn clear_sightline(
                 let trunk = bounce_cutaway(tf, prop.half_extents * scale, radius, &ball);
                 behind_branches(eye, delta, radius, h * scale.y, trunk)
             }
-            None => blocks_sightline(eye, delta, sightline_size(prop, model, scale)),
+            None => blocks_sightline(eye, delta, sightline_size(prop, model, approach, scale)),
         };
         let visibility = if blocked {
             Visibility::Hidden
@@ -282,14 +352,16 @@ fn the_camera_sees_over_the_downhill_lip_of_directs_jump_platforms() {
         let mut ball = Snowball::default();
         let x = terrain.center_x(d) + offset;
         ball.stage(terrain.mode, x, terrain.height_at(x, d), d, radius);
-        let (mut eye, _) = chase_view(&terrain, &ball);
-        clear_terrain(&terrain, ball.pos(), &mut eye);
-        for i in 1..=32 {
-            let ray = ball.pos().lerp(eye, i as f32 / 32.0);
-            assert!(
-                ray.y > terrain.height_at(ray.x, -ray.z),
-                "hidden at {ray:?}"
-            );
+        for lift in [0.0, 1.0] {
+            let (mut eye, _) = chase_view(&terrain, &ball, lift);
+            clear_terrain(&terrain, ball.pos(), &mut eye);
+            for i in 1..=32 {
+                let ray = ball.pos().lerp(eye, i as f32 / 32.0);
+                assert!(
+                    ray.y > terrain.height_at(ray.x, -ray.z),
+                    "hidden at {ray:?} with lift {lift}"
+                );
+            }
         }
     }
 }
@@ -310,16 +382,18 @@ fn chase_view_keeps_the_ball_in_frame_on_bends_and_terraces() {
                 let x = terrain.center_x(d) + offset;
                 for radius in [START_RADIUS, 3.0, MAX_RADIUS] {
                     ball.stage(mode, x, terrain.height_at(x, d), d, radius);
-                    let (eye, look) = chase_view(&terrain, &ball);
-                    let mut camera = Transform::from_translation(eye);
-                    frame_ball(&mut camera, look, &ball);
-                    let local = camera.rotation.inverse() * (ball.pos() - eye);
-                    let (sin, cos) = (CHASE_FOV * 0.5).sin_cos();
-                    let clearance = local.y * cos - local.z * sin;
-                    assert!(
-                        clearance > radius && local.y < 0.0,
-                        "{mode:?} at {d} m, x={offset}, r={radius}, clearance={clearance}"
-                    );
+                    for lift in [0.0, 1.0] {
+                        let (eye, look) = chase_view(&terrain, &ball, lift);
+                        let mut camera = Transform::from_translation(eye);
+                        frame_ball(&mut camera, look, &ball);
+                        let local = camera.rotation.inverse() * (ball.pos() - eye);
+                        let (sin, cos) = (CHASE_FOV * 0.5).sin_cos();
+                        let clearance = local.y * cos - local.z * sin;
+                        assert!(
+                            clearance > radius && local.y < 0.0,
+                            "{mode:?} at {d} m, x={offset}, r={radius}, lift={lift}, clearance={clearance}"
+                        );
+                    }
                 }
             }
         }
@@ -349,7 +423,7 @@ fn low_motel_rooftop_signs_clear_the_chase_sightline() {
     assert!(blocks_sightline(
         eye,
         delta,
-        sightline_size(&prop, Some(&motel), Vec3::ONE)
+        sightline_size(&prop, Some(&motel), None, Vec3::ONE)
     ));
 }
 

@@ -1,6 +1,6 @@
 //! Features are positioned by downhill distance and signed offset from the route.
 use super::catalog::property;
-use super::spawn::{spawn_crowd, spawn_property, spawn_riders};
+use super::spawn::{spawn_crowd, spawn_passenger, spawn_property, spawn_riders};
 use super::*;
 use crate::config::PISTE_HALF_WIDTH;
 use crate::routes::District;
@@ -45,7 +45,6 @@ impl Placer<'_, '_, '_> {
         let d = f32::from(site.at);
         let offset = f32::from(site.x);
         let yaw = f32::from(site.yaw).to_radians();
-        let count = usize::from(site.count);
         match site.kind {
             Kind::Object(model) => {
                 self.object(model, d, offset, yaw, 1.0);
@@ -56,15 +55,23 @@ impl Placer<'_, '_, '_> {
                 spawn_riders(self.commands, self.terrain, site, self.rng);
             }
             Kind::Guests => spawn_crowd(self.commands, self.terrain, site, district, self.rng),
-            Kind::Parking | Kind::Orchard | Kind::FenceLine => {
-                for i in 0..count {
-                    let model = self.row_item(site.kind);
-                    let step = site.kind.spacing();
-                    let u = (i as f32 - (count - 1) as f32 * 0.5) * step;
-                    let x = offset + u * yaw.cos();
-                    let at = d + u * yaw.sin();
-                    self.object(model, at, x, yaw, 1.0);
-                }
+            Kind::Parking | Kind::Orchard | Kind::FenceLine | Kind::BusQueue => {
+                self.row(site, district, yaw);
+            }
+        }
+    }
+
+    fn row(&mut self, site: &Site, district: District, yaw: f32) {
+        let mid = f32::from(site.count - 1) * 0.5;
+        for i in 0..site.count {
+            let u = (f32::from(i) - mid) * site.kind.spacing();
+            let x = f32::from(site.x) + u * yaw.cos();
+            let at = f32::from(site.at) + u * yaw.sin();
+            if site.kind == Kind::BusQueue {
+                spawn_passenger(self.commands, self.terrain, district, at, x, i);
+            } else {
+                let model = self.row_item(site.kind);
+                self.object(model, at, x, yaw, 1.0);
             }
         }
     }
@@ -115,6 +122,7 @@ impl Placer<'_, '_, '_> {
         } else {
             let depth = match (model, prop.category) {
                 (Model::Outcrop, _) => 3.8,
+                (Model::PhoneBooth, _) => 0.11,
                 (_, ItemCategory::Nature) => 0.18 * scale,
                 _ => 0.0,
             };
@@ -202,7 +210,7 @@ impl Placer<'_, '_, '_> {
             // Sample the complete placement before clipping it. Skipping a
             // backdrop tree must not change the next car, rider or fence.
             if x.abs() <= PISTE_HALF_WIDTH
-                && !self.blocks_sign(model, scale, d, x)
+                && !self.blocks_site(model, scale, d, x)
                 && !self.blocks_ramp(model, scale, d, x)
             {
                 self.object(model, d, x, yaw, scale);
@@ -221,7 +229,7 @@ impl Placer<'_, '_, '_> {
         })
     }
 
-    fn blocks_sign(&self, model: Model, scale: f32, d: f32, offset: f32) -> bool {
+    fn blocks_site(&self, model: Model, scale: f32, d: f32, offset: f32) -> bool {
         let radius = model.canopy().map_or(0.0, |(r, _)| r * scale);
         // Check the whole approach, even if it crosses a zone boundary.
         let reach = (SIGN_HALF_WIDTH + radius).hypot(SIGN_APPROACH + radius);
@@ -230,23 +238,24 @@ impl Placer<'_, '_, '_> {
             zone.sites[first..]
                 .iter()
                 .take_while(|s| f32::from(s.at) <= d + reach)
-                .any(|s| {
-                    let Kind::Object(board) = s.kind else {
-                        return false;
-                    };
-                    board.is_billboard() && self.in_front_of_board(s, d, offset, radius)
-                })
+                .any(|s| self.overlaps_site(s, d, offset, radius))
         })
     }
 
-    fn in_front_of_board(&self, site: &Site, d: f32, offset: f32, radius: f32) -> bool {
+    fn overlaps_site(&self, site: &Site, d: f32, offset: f32, radius: f32) -> bool {
+        let (width, back, front) = match site.kind {
+            Kind::Object(Model::CabanaLodge) => (6.0, 5.0, 12.0),
+            Kind::Object(Model::Newsstand | Model::Shelter) => (2.3, 1.75, 3.0),
+            Kind::Object(Model::PhoneBooth) => (0.9, 0.9, 1.5),
+            Kind::Object(board) if board.is_billboard() => (SIGN_HALF_WIDTH, 0.5, SIGN_APPROACH),
+            _ => return false,
+        };
         let at = f32::from(site.at);
         let x = self.terrain.center_x(d) + offset - self.terrain.center_x(at) - f32::from(site.x);
         let (sin, cos) = f32::from(site.yaw).to_radians().sin_cos();
         let across = x * cos + (d - at) * sin;
         let uphill = x * sin - (d - at) * cos;
-        across.abs() < SIGN_HALF_WIDTH + radius
-            && (-radius - 0.5..=SIGN_APPROACH + radius).contains(&uphill)
+        across.abs() < width + radius && (-radius - back..=front + radius).contains(&uphill)
     }
 
     fn tree(&mut self, biome: Biome) -> (Model, f32) {

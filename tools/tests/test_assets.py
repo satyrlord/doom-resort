@@ -185,6 +185,58 @@ class ModelTests(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertLessEqual(triangles(model), limit)
 
+    def test_cabana_cutaway_and_loose_furniture_share_a_level_floor(self):
+        model = read_model(MODELS / "cabana_lodge.glb")
+        nodes = [model["nodes"][i] for i in model["scenes"][0]["nodes"]]
+        self.assertLessEqual(len(model["materials"]), 5)
+        parts = [n["name"].split(".")[0] for n in nodes]
+        self.assertCountEqual(
+            parts,
+            ["CabanaHall", "CabanaShell", "CabanaFittings"] + ["CabanaTable"] * 2 + ["CabanaBench"] * 4,
+        )
+        total = 0
+        positions = set()
+        for node, part in zip(nodes, parts):
+            meshes = model["meshes"][node["mesh"]]["primitives"]
+            total += sum(model["accessors"][p["indices"]]["count"] // 3 for p in meshes)
+            if part in ("CabanaTable", "CabanaBench"):
+                self.assertEqual(len(meshes), 1)
+                self.assertIn("COLOR_0", meshes[0]["attributes"])
+                x, y, z = node["translation"]
+                bounds = model["accessors"][meshes[0]["attributes"]["POSITION"]]
+                self.assertAlmostEqual(bounds["min"][1] + y, 0.32, places=4)
+                self.assertLess(abs(x) + bounds["max"][0], 4.7)
+                self.assertLess(abs(z) + bounds["max"][2], 4.0)
+                self.assertNotIn((x, z), positions)
+                positions.add((x, z))
+            else:
+                self.assertEqual(node.get("translation", [0, 0, 0]), [0, 0, 0])
+        self.assertLessEqual(total, 3800)
+
+    def test_the_side_windows_cut_away_before_a_small_ball_bounces(self):
+        model, blob = read_glb(MODELS / "cabana_lodge.glb")
+        for node in model["nodes"]:
+            if node["name"] != "CabanaHall":
+                continue
+            for part in model["meshes"][node["mesh"]]["primitives"]:
+                for x, y, z in read_accessor(model, blob, part["attributes"]["POSITION"]):
+                    if abs(x) > 4.7 and z > -3.8:
+                        self.assertLess(y, 1.6, "side wall blocks the ball after a bounce")
+
+    def test_street_furniture_uses_solid_lettering_and_one_paint_material(self):
+        for name, limit in (("newsstand", 1200), ("phone_booth", 700)):
+            model = read_model(MODELS / f"{name}.glb")
+            self.assertEqual(len(model["materials"]), 1)
+            parts = model["meshes"][0]["primitives"]
+            self.assertEqual(len(parts), 1)
+            self.assertIn("COLOR_0", parts[0]["attributes"])
+            self.assertLessEqual(model["accessors"][parts[0]["indices"]]["count"] // 3, limit)
+            position = model["accessors"][parts[0]["attributes"]["POSITION"]]
+            self.assertAlmostEqual(position["min"][1], 0.0, places=4)
+        bus = read_model(MODELS / "ikarus_bus.glb")
+        self.assertLessEqual(len(bus["materials"]), 10)
+        self.assertIn("BusPaint", {mat["name"] for mat in bus["materials"]})
+
     def test_spruce_levels_keep_one_coloured_mesh_and_a_matching_outline(self):
         def spruce(name):
             model = read_model(MODELS / f"{name}.glb")

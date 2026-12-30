@@ -1,5 +1,6 @@
 mod avalanche;
 mod piste;
+mod street;
 
 use super::common::*;
 use crate::*;

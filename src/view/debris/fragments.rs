@@ -92,6 +92,32 @@ pub(super) fn panel() -> Mesh {
     )
 }
 
+/// Two leaves folded down the spine, with a masthead and columns on each side.
+pub(super) fn newspaper() -> Mesh {
+    let mut faces = Facets::default();
+    let paper = Vec3::new(0.92, 0.85, 0.65);
+    for sign in [-1.0, 1.0] {
+        let point = |x: f32, y| Vec3::new(x * sign, y, x * 0.42);
+        for (start, end, color) in [
+            (-0.38, -0.07, paper),
+            (-0.07, 0.12, Vec3::splat(0.19)),
+            (0.12, 0.19, paper),
+            (0.19, 0.30, Vec3::new(0.68, 0.04, 0.02)),
+            (0.30, 0.38, paper),
+        ] {
+            let a = point(0.0, start);
+            let b = point(0.49, start);
+            let c = point(0.49, end);
+            let d = point(0.0, end);
+            faces.triangle(a, b, c, color);
+            faces.triangle(a, c, d, color);
+            faces.triangle(a, c, b, color);
+            faces.triangle(a, d, c, color);
+        }
+    }
+    faces.mesh()
+}
+
 pub(super) fn branch() -> Mesh {
     let mut faces = Facets::default();
     let pine = Vec3::new(0.04, 0.17, 0.10);
@@ -138,4 +164,10 @@ fn broken_edges_have_finite_normals_and_face_outwards() {
             .sum();
         assert!(volume > 0.0);
     }
+    let paper = newspaper();
+    let Some(VertexAttributeValues::Float32x3(normals)) = paper.attribute(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        panic!("Missing newspaper normals")
+    };
+    assert!(normals.iter().all(|n| Vec3::from_array(*n).is_normalized()));
 }

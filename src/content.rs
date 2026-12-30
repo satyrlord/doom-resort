@@ -35,6 +35,7 @@ pub enum Kind {
     Sledders,
     Bobsledders,
     Guests,
+    BusQueue,
     Parking,
     Orchard,
     FenceLine,
@@ -242,7 +243,9 @@ impl Site {
             Kind::Guests => margin >= 3.0,
             Kind::Lift => (self.x, self.yaw) == (0, 0),
             Kind::Object(Model::GrandArch) => self.yaw == 0,
-            Kind::Parking | Kind::Orchard | Kind::FenceLine => self.row_fits(n, start, end),
+            Kind::Parking | Kind::Orchard | Kind::FenceLine | Kind::BusQueue => {
+                self.row_fits(n, start, end)
+            }
             Kind::Object(Model::TownHall) => margin >= 20.0,
             _ => true,
         }
@@ -253,7 +256,7 @@ impl Kind {
     fn max_count(self) -> u8 {
         match self {
             Kind::Object(_) | Kind::Host(_) | Kind::Lift => 1,
-            Kind::Parking | Kind::FenceLine => 9,
+            Kind::Parking | Kind::FenceLine | Kind::BusQueue => 9,
             Kind::Orchard => 12,
             _ => 24,
         }
@@ -264,6 +267,7 @@ impl Kind {
             Kind::Parking => 3.45,
             Kind::Orchard => 5.2,
             Kind::FenceLine => 3.94,
+            Kind::BusQueue => 1.35,
             _ => 0.0,
         }
     }

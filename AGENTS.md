@@ -5,6 +5,9 @@
 - Read the [README](README.md) for the game, controls, and build procedure.
   To select a workflow, use the [skill index](.github/skills/SKILLS.md).
 - Try to use simple English when you answer the user.
+- Agents are allowed to open visible browser windows only when asked by the
+  owner or with the explicit permission of the owner. Use headless browsing
+  when possible.
 - Check staged, unstaged, and untracked files before edits. Read the affected
   code, tests, and current user decisions. Recheck each path before you write.
 - Define an observable result. Preserve unrelated work. Keep reviews read-only

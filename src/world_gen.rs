@@ -30,6 +30,8 @@ pub enum Model {
     IkarusBus,
     TractorPlow,
     KioskMici,
+    Newsstand,
+    PhoneBooth,
     CabanaLodge,
     HotelPanelak,
     GrandArch,

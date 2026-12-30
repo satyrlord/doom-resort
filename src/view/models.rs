@@ -1,6 +1,8 @@
 //! Attach Bevy scenes and lights to objects that the simulation places.
 
+use super::camera::Approach;
 use crate::preview::RequiredAssets;
+use bevy::ecs::system::EntityCommands;
 use bevy::prelude::*;
 use doom_resort::bystanders::{
     BystanderKind::*,
@@ -10,7 +12,7 @@ use doom_resort::hosts::HostKind;
 use doom_resort::world_gen::{Cable, LampLight, Model};
 use std::collections::HashMap;
 
-const MODELS: [(Model, &str); 49] = [
+const MODELS: [(Model, &str); 51] = [
     (Model::DaciaCream, "dacia_cream.glb"),
     (Model::DaciaBlue, "dacia_blue.glb"),
     (Model::DaciaRed, "dacia_red.glb"),
@@ -19,6 +21,8 @@ const MODELS: [(Model, &str); 49] = [
     (Model::IkarusBus, "ikarus_bus.glb"),
     (Model::TractorPlow, "tractor_plow.glb"),
     (Model::KioskMici, "kiosk_mici.glb"),
+    (Model::Newsstand, "newsstand.glb"),
+    (Model::PhoneBooth, "phone_booth.glb"),
     (Model::CabanaLodge, "cabana_lodge.glb"),
     (Model::HotelPanelak, "hotel_panelak.glb"),
     (Model::GrandArch, "grand_arch.glb"),
@@ -179,7 +183,24 @@ pub fn attach_resort_scenes(
             continue;
         }
         object.insert(SceneRoot(assets.scenes[model].clone()));
-        if *model == Model::SpaHotel {
+        attach_details(&mut object, *model);
+        if let Some(light) = light.filter(|_| assets.point_lights) {
+            object.with_child(street_light(light));
+        }
+    }
+}
+
+fn attach_details(object: &mut EntityCommands, model: Model) {
+    match model {
+        Model::CabanaLodge => {
+            object
+                .insert(Approach::Cabana { open: 0.0 })
+                .observe(super::debris::prepare_cabana);
+        }
+        Model::Newsstand | Model::Shelter | Model::IkarusBus => {
+            object.insert(Approach::Street);
+        }
+        Model::SpaHotel => {
             // Mirror Hotel Crăpați by placing the enamel plate opposite the rooftop penthouse.
             object.with_child((
                 Name::new("Sign"),
@@ -187,22 +208,24 @@ pub fn attach_resort_scenes(
                 Visibility::default(),
             ));
         }
-        if let Some(light) = light.filter(|_| assets.point_lights) {
-            let (color, intensity, range, y) = match light {
-                LampLight::Iron => (Color::srgb(1.0, 0.64, 0.29), 190_000.0, 19.0, 4.0),
-                LampLight::Boulevard => (Color::srgb(1.0, 0.72, 0.32), 280_000.0, 26.0, 5.8),
-            };
-            object.with_child((
-                PointLight {
-                    color,
-                    intensity,
-                    range,
-                    ..default()
-                },
-                Transform::from_xyz(0.0, y, 0.0),
-            ));
-        }
+        _ => {}
     }
+}
+
+fn street_light(light: &LampLight) -> (PointLight, Transform) {
+    let (color, intensity, range, y) = match light {
+        LampLight::Iron => (Color::srgb(1.0, 0.64, 0.29), 190_000.0, 19.0, 4.0),
+        LampLight::Boulevard => (Color::srgb(1.0, 0.72, 0.32), 280_000.0, 26.0, 5.8),
+    };
+    (
+        PointLight {
+            color,
+            intensity,
+            range,
+            ..default()
+        },
+        Transform::from_xyz(0.0, y, 0.0),
+    )
 }
 
 #[cfg(test)]

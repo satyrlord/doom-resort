@@ -75,6 +75,7 @@ impl Plugin for ResortViewPlugin {
                         )
                             .chain(),
                         update_snowfall,
+                        cut_away_shell.after(update_camera_rig),
                         powder::update.after(update_camera_rig),
                         avalanche::update.after(update_camera_rig),
                         roll_snowball,

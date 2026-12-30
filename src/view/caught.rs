@@ -48,13 +48,37 @@ fn large_ball_front_hits_are_not_landings() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn occasional_catches_are_symmetric_across_both_sides_of_the_road() {
+    use doom_resort::bystanders::{BystanderKind::Onlooker, GuestSize::Big};
+    use std::f32::consts::TAU;
+    let ball = Snowball::default();
+    let catches = |sign: f32| {
+        (0..9_u8)
+            .filter(|i| i % 3 != 1)
+            .filter(|&i| {
+                let angle = 0.4 + (f32::from(i) * 1.9).rem_euclid(2.4);
+                let phase = (sign * angle).rem_euclid(TAU);
+                let guest = Bystander::new(Onlooker(Big), 0.0, 0.0, phase, 100);
+                ride_pose(&guest, &ball, Vec3::ZERO) == Some(false)
+            })
+            .count()
+    };
+    let left = catches(1.0);
+    let right = catches(-1.0);
+    assert!(left > 0 && left < 6);
+    assert_eq!(left, right);
+}
+
 fn ride_pose(guest: &Bystander, ball: &Snowball, offset: Vec3) -> Option<bool> {
     if guest.kind.is_small() || offset.xz().length() > ball.radius + guest.kind.contact_radius() {
         return None;
     }
     let legs_out = landing(ball, offset);
     // The guest's seeded phase keeps the gag independent of gameplay random draws.
-    let occasional = guest.phase < std::f32::consts::FRAC_PI_2;
+    // Fold by pi so passengers facing either kerb share the same 25% rate.
+    let occasional = guest.phase.rem_euclid(std::f32::consts::PI) < std::f32::consts::FRAC_PI_4;
     (legs_out || occasional).then_some(legs_out)
 }
 

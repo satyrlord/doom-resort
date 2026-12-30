@@ -298,11 +298,13 @@ fn shadows_cover_the_largest_ball_and_keep_the_distant_splits() {
             let d = d as f32;
             let x = terrain.center_x(d);
             ball.stage(mode, x, terrain.height_at(x, d), d, radius);
-            let (eye, _) = chase_view(&terrain, &ball);
-            assert!(
-                c.bounds[0] >= eye.distance(ball.pos()) + radius,
-                "{mode:?} at {d} m"
-            );
+            for lift in [0.0, 1.0] {
+                let (eye, _) = chase_view(&terrain, &ball, lift);
+                assert!(
+                    c.bounds[0] >= eye.distance(ball.pos()) + radius,
+                    "{mode:?} at {d} m with lift {lift}"
+                );
+            }
         }
     }
     assert!((c.bounds[1] - 127.0).abs() < 0.1);

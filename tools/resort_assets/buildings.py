@@ -32,41 +32,6 @@ def build_kiosk_mici(mats):
     b.export("kiosk_mici.glb")
 
 
-def build_cabana_lodge(mats):
-    b = AssetBuilder("cabana_lodge")
-    # Stone basement foundation + porch deck
-    b.box((10.4, 9.2, 2.2), (0, 0, 1.1), mats["stone"], bevel=0.06, uv_scale=0.25, name="stonebase")
-    b.box((10.6, 2.4, 0.35), (0, -5.6, 0.175), mats["wood_dark"], bevel=0.04, name="porch")
-    for s in range(3):
-        b.box((4.4, 0.45, 0.14), (0, -6.9 - s * 0.42, 0.30 - s * 0.11), mats["wood"], name="step")
-    # Upper stacked timber cabin body
-    b.box((9.8, 8.6, 3.2), (0, 0, 3.8), mats["wood"], bevel=0.05, uv_scale=0.28, name="timber")
-    # Second floor balcony facing -Y with railing
-    b.box((8.6, 1.65, 0.22), (0, -5.05, 2.45), mats["wood_dark"], bevel=0.03, name="balcony")
-    b.box((8.6, 0.14, 0.95), (0, -5.80, 3.00), mats["wood_dark"], name="rail")
-    for px in (-4.1, -2.0, 2.0, 4.1):
-        b.box((0.26, 0.26, 2.45), (px, -5.65, 1.32), mats["wood_dark"], name="post")
-    # Steep Carpathian gable roof + thick snow pillow overhang
-    roof_pts = [(-5.8, 5.2), (0.0, 8.8), (5.8, 5.2)]
-    b.prism_y(roof_pts, 10.6, (0, -0.35, 0), mats["wood_dark"], bevel=0.04, name="roof")
-    snow_pts = [(-5.95, 5.38), (0.0, 9.25), (5.95, 5.38)]
-    b.prism_y(snow_pts, 10.75, (0, -0.35, 0.16), mats["snow"], bevel=0.10, name="roofsnow")
-    # Warm glowing windows on front, back, and sides
-    for wx in (-2.9, 0.0, 2.9):
-        b.box((1.55, 0.12, 1.35), (wx, -4.32, 3.85), mats["win_warm"], name="fw")
-        b.box((1.55, 0.12, 1.35), (wx, 4.32, 3.85), mats["win_warm"], name="bw")
-    b.box((1.70, 0.14, 1.95), (0, -4.62, 1.18), mats["wood_dark"], name="door")
-    for wx in (-3.0, 3.0):
-        b.box((1.45, 0.14, 1.25), (wx, -4.62, 1.35), mats["win_warm"], name="lw")
-    for wy in (-2.2, 2.2):
-        for sx in (-4.92, 4.92):
-            b.box((0.12, 1.50, 1.30), (sx, wy, 3.85), mats["win_warm"], name="sw")
-    # Stone chimney + snow rim
-    b.box((1.35, 1.35, 4.0), (2.8, 1.8, 7.6), mats["stone"], bevel=0.05, name="chimney")
-    b.box((1.55, 1.55, 0.25), (2.8, 1.8, 9.7), mats["snow"], bevel=0.06, name="chimsnow")
-    b.export("cabana_lodge.glb")
-
-
 def build_hotel_panelak(mats):
     b = AssetBuilder("hotel_panelak")
     rng = random.Random(1984)
